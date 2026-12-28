@@ -53,6 +53,70 @@
       (store pos 0 (add p 1))
       (ret (load_u8 b p))))
 
+  (fn oci_b64_char
+    (params (val idx i64))
+    (eff)
+    (ret i64)
+    (body
+      (let tbl "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/")
+      (let c (band idx 63))
+      (ret (load_u8 tbl c))))
+
+  (fn oci_base64_encode
+    (params (ref src bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len src))
+      (let out (call sb::str_buf_new 128))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let b0 (load_u8 src i))
+        (let has1 (lt (add i 1) n))
+        (let has2 (lt (add i 2) n))
+        (let_mut b1 0)
+        (if has1 (then (set b1 (load_u8 src (add i 1)))))
+        (let_mut b2 0)
+        (if has2 (then (set b2 (load_u8 src (add i 2)))))
+        (let trip (bor (shl b0 16) (bor (shl b1 8) b2)))
+        (do (call sb::str_buf_push_u8 out (call oci_b64_char (shr_u trip 18))))
+        (do (call sb::str_buf_push_u8 out (call oci_b64_char (shr_u trip 12))))
+        (do (call sb::str_buf_push_u8 out (select has1 (call oci_b64_char (shr_u trip 6)) 61)))
+        (do (call sb::str_buf_push_u8 out (select has2 (call oci_b64_char trip) 61)))
+        (let rem (sub n i))
+        (set i (add i (select (ge rem 3) 3 rem))))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn oci_env_token
+    (params (ref bearer0 bytes))
+    (eff alloc io)
+    (ret bytes)
+    (body
+      (if (gt (len bearer0) 0) (then (ret bearer0)))
+      (let t1 (host io.env_get "TERRANE_OCI_TOKEN"))
+      (if (gt (len t1) 0) (then (ret t1)))
+      (ret (host io.env_get "GITHUB_TOKEN"))))
+
+  (fn oci_build_basic_hdrs
+    (params (ref user bytes) (ref pass bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (eq (len pass) 0) (then (ret (call oci_build_hdrs "" "" ""))))
+      (let up (call sb::str_buf_new 128))
+      (do (call sb::str_buf_push_bytes up (select (gt (len user) 0) user "terrane")))
+      (do (call sb::str_buf_push_u8 up 58))
+      (do (call sb::str_buf_push_bytes up pass))
+      (let b64 (call oci_base64_encode (call sb::str_buf_finish up)))
+      (let av (call sb::str_buf_new 160))
+      (do (call sb::str_buf_push_bytes av "Basic "))
+      (do (call sb::str_buf_push_bytes av b64))
+      (let b (call sb::str_buf_new 192))
+      (do (call sb::str_buf_push_u32_le b 1))
+      (do (call sb::str_buf_push_u32_bytes b "Authorization"))
+      (do (call sb::str_buf_push_u32_bytes b (call sb::str_buf_finish av)))
+      (ret (call sb::str_buf_finish b))))
+
   (fn oci_build_hdrs
     (params (ref k1 bytes) (ref v1 bytes) (ref bearer bytes))
     (eff alloc)
@@ -201,8 +265,14 @@
                     (if (and (le (len realm) 4096) (le (len svc_s) 1024) (le (len sc_s) 1024))
                       (then
                         (let turl (call cli/oci/manifest::oci_build_token_url realm svc_s sc_s))
-                        (let tresp (call oci_curl_once "GET" turl (call oci_build_hdrs "" "" bearer0) false ""))
-                        (if (and (ge (len tresp) 7) (eq (load_u8 tresp 0) 0))
+                        (let env_tok (call oci_env_token bearer0))
+                        (let u1 (host io.env_get "TERRANE_OCI_USER"))
+                        (let env_user (select (gt (len u1) 0) u1 (host io.env_get "GITHUB_ACTOR")))
+                        (let_mut tresp (call oci_curl_once "GET" turl (call oci_build_basic_hdrs env_user env_tok) false ""))
+                        (if (and (gt (len env_tok) 0)
+                                 (or (lt (len tresp) 7) (ne (load_u8 tresp 0) 0) (ne (call oci_resp_status tresp) 200)))
+                          (then (set tresp (call oci_curl_once "GET" turl (call oci_build_hdrs "" "" env_tok) false ""))))
+                        (if (and (ge (len tresp) 7) (eq (load_u8 tresp 0) 0) (eq (call oci_resp_status tresp) 200))
                           (then
                             (let tbody (call oci_resp_body tresp))
                             (if (le (len tbody) 1048576)
@@ -285,7 +355,7 @@
       (if (and (ge (len hresp) 7) (eq (load_u8 hresp 0) 0) (eq (call oci_resp_status hresp) 200))
         (then (ret true)))
       (let init_url (call oci_base_url scheme reg repo "/blobs/uploads/"))
-      (let presp (call oci_http_follow "POST" init_url "" "" "" false ""))
+      (let presp (call oci_http_follow "POST" init_url "Content-Length" "0" "" false ""))
       (if (or (lt (len presp) 7) (ne (load_u8 presp 0) 0)) (then (ret false)))
       (let pst (call oci_resp_status presp))
       (if (and (ne pst 202) (ne pst 201)) (then (ret false)))
