@@ -42,7 +42,7 @@ Builds a valid DWARF v4 `.debug_info` compilation unit with `DW_TAG_subprogram` 
 functions in `TRNSYMT1` at `ro[sym_off..]` paired with declaration lines from `TRNLINE1` at
 `ro[line_off..]`. Returns empty bytes if either table is absent or malformed.
 
-- Given `len(ro) <= 524288 and 0 <= text_vaddr <= 1000000000000 and 0 <= clen <= 67108864`
+- Given `len(ro) <= 1048576 and 0 <= text_vaddr <= 1000000000000 and 0 <= clen <= 67108864`
 - Returns `len(result) >= 0`
 
 | ro | text_vaddr | clen | sym_off | line_off | returns |
@@ -56,7 +56,7 @@ Builds a valid DWARF v4 `.debug_line` line-number program from `TRNLINE1` at `ro
 mapping each compiled instruction offset to `<module>.trn:line` with `DW_LNE_set_address`,
 `DW_LNS_advance_pc`, `DW_LNS_advance_line`, `DW_LNS_copy`, and `DW_LNE_end_sequence`.
 
-- Given `len(ro) <= 524288 and 0 <= text_vaddr <= 1000000000000 and 0 <= clen <= 67108864`
+- Given `len(ro) <= 1048576 and 0 <= text_vaddr <= 1000000000000 and 0 <= clen <= 67108864`
 - Returns `len(result) >= 0`
 
 | ro | text_vaddr | clen | line_off | returns |

@@ -25,7 +25,7 @@ Packs ARM64 machine `code` (placed at file offset `0x1000`, `vmaddr = 0x10000100
 ad-hoc SHA-256 signed Mach-O 64-bit executable for `aarch64-apple-darwin`.
 Returns empty bytes if `code` is empty or `code + rodata` exceeds `65273856` bytes.
 
-- Given `len(code) <= 65011712 and len(rodata) <= 524288`
+- Given `len(code) <= 65011712 and len(rodata) <= 1048576`
 - Returns `len(result) >= 0`
 
 | code | rodata | returns |
@@ -38,7 +38,7 @@ Packs ARM64 machine `code` and `rodata` into a Mach-O 64-bit executable. When `n
 is `true`, adds a 16 KB `__DATA` (`__got`) segment and `LC_DYLD_INFO_ONLY` bind table binding
 `_pthread_create` (`__DATA+0`) and `_pthread_join` (`__DATA+8`) from `/usr/lib/libSystem.B.dylib`.
 
-- Given `len(code) <= 65011712 and len(rodata) <= 524288`
+- Given `len(code) <= 65011712 and len(rodata) <= 1048576`
 - Returns `len(result) >= 0`
 
 ### `pack_macho_arm64_syms(code: bytes, rodata: bytes, need_pthreads: bool, sym_off: int) -> bytes`
@@ -48,7 +48,7 @@ Packs ARM64 machine `code` and `rodata` into a self-signed Mach-O 64-bit executa
 (`nlist_64` entries + string table) inside `__LINKEDIT` covered by `LC_CODE_SIGNATURE` so
 `nm`, `otool`, Instruments, and `lldb` resolve all Terrane functions.
 
-- Given `len(code) <= 65011712 and len(rodata) <= 524288`
+- Given `len(code) <= 65011712 and len(rodata) <= 1048576`
 - Returns `len(result) >= 0`
 
 | code | rodata | need_pthreads | sym_off | returns |
@@ -66,7 +66,7 @@ link-time-invariant `ADRP+ADD` page deltas), `LC_BUILD_VERSION` (`platform`: `1`
 `2`=iOS device, `7`=iOS Simulator), `LC_SYMTAB` exporting `_pave_ios_main` and importing
 `_pave_ios_darwin_syscall`, and one `ARM64_RELOC_BRANCH26` relocation at `bl_bridge_off`.
 
-- Given `len(code) <= 65011712 and len(rodata) <= 524288 and bl_bridge_off >= 0 and (platform == 1 or platform == 2 or platform == 7)`
+- Given `len(code) <= 65011712 and len(rodata) <= 1048576 and bl_bridge_off >= 0 and (platform == 1 or platform == 2 or platform == 7)`
 - Returns `len(result) >= 0`
 
 | code | rodata | bl_bridge_off | platform | returns |

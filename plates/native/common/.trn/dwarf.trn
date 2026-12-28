@@ -131,7 +131,7 @@
   (fn build_dwarf_info
     (params (ref ro bytes) (val text_vaddr i64) (val clen i64) (val sym_off i64) (val line_off i64))
     (eff alloc)
-    (req (and (le (len ro) 524288) (ge text_vaddr 0) (le text_vaddr 1000000000000) (ge clen 0) (le clen 67108864)))
+    (req (and (le (len ro) 1048576) (ge text_vaddr 0) (le text_vaddr 1000000000000) (ge clen 0) (le clen 67108864)))
     (ret bytes)
     (body
       (let rlen (len ro))
@@ -189,7 +189,7 @@
   (fn build_dwarf_line
     (params (ref ro bytes) (val text_vaddr i64) (val clen i64) (val line_off i64))
     (eff alloc)
-    (req (and (le (len ro) 524288) (ge text_vaddr 0) (le text_vaddr 1000000000000) (ge clen 0) (le clen 67108864)))
+    (req (and (le (len ro) 1048576) (ge text_vaddr 0) (le text_vaddr 1000000000000) (ge clen 0) (le clen 67108864)))
     (ret bytes)
     (body
       (let rlen (len ro))

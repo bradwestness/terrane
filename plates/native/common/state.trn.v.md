@@ -6,7 +6,7 @@ target-isolated native backends.
 
 ## Constants
 - `MAX_CODE = 6291456`
-- `MAX_RO = 524288`
+- `MAX_RO = 1048576`
 - `MAX_FNS = 4096`
 - `MAX_CONSTS = 2048`
 - `MAX_LOCALS = 256`
@@ -61,7 +61,7 @@ target-isolated native backends.
 - Overflow: checked
 
 ## Invariants
-- `EmitState`: `len(st) == 160 and len(code) == 6291456 and len(ro) == 524288 and len(tables) == 286720`
+- `EmitState`: `len(st) == 160 and len(code) == 6291456 and len(ro) == 1048576 and len(tables) == 286720`
 
 ## Behavior
 
@@ -212,7 +212,7 @@ Returns a copy of `ctx.ro[0..ro_pos]` with every static string descriptor's `ptr
 `ro_base_va + desc_off + 16` for fixed-VA ELF64/PE64 executables.
 
 - Given `0 <= ro_base_va <= 1000000000000`
-- Returns `len(result) <= 524288`
+- Returns `len(result) <= 1048576`
 
 ### `append_pie_ro_index(ctx: EmitState) -> int`
 
@@ -239,7 +239,7 @@ Appends an 8-byte-aligned `.rodata` source line table (`TRNLINE1` magic, `u32` e
 file-label length, `(u32 code_off, u32 line)` pairs, and UTF-8 `<module>.trn` label) for DWARF v4
 emission and `terrane symbolize`, recording its offset in `ctx.st[159]` and returning it or `-1`.
 
-- Returns `-1 <= result <= 524288`
+- Returns `-1 <= result <= 1048576`
 - Unchecked: `appends TRNLINE1 table into EmitState.ro (verified end-to-end via DWARF and terrane symbolize)`
 
 ### `resolve_bytes_const(ctx: EmitState, src: bytes, ci: int) -> int`

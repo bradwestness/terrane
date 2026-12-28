@@ -17,6 +17,8 @@
     (body
       (let argv (host io.args))
       (if (gt (len argv) 65536) (then (ret 2)))
+      (if (and (ge (len argv) 13) (call cur::slices_eq argv 0 13 "__oci_bundle\x00" 0 13))
+        (then (ret (call run_internal_oci_bundle argv 13))))
       (let res (call rtr::parse_argv argv (call os::active_version)))
       (if (eq (len res) 0) (then (ret 2)))
       (let st (load_u8 res 0))

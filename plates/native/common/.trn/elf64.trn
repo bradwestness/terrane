@@ -11,7 +11,7 @@
   (fn pack_elf64_inner
     (params (ref code bytes) (ref rodata bytes) (val e_machine i64) (val code_off i64) (val p_align i64))
     (eff alloc)
-    (req (and (le (len code) 67108864) (le (len rodata) 524288) (ge code_off HDR_SIZE) (le code_off ARM64_CODE_OFF)))
+    (req (and (le (len code) 67108864) (le (len rodata) 1048576) (ge code_off HDR_SIZE) (le code_off ARM64_CODE_OFF)))
     (ret bytes)
     (body
       (let clen (len code))
@@ -74,7 +74,7 @@
   (fn pack_elf64_x86_64
     (params (ref code bytes) (ref rodata bytes))
     (eff alloc)
-    (req (and (le (len code) 67108864) (le (len rodata) 524288)))
+    (req (and (le (len code) 67108864) (le (len rodata) 1048576)))
     (ret bytes)
     (body
       (ret (call pack_elf64_inner code rodata 62 HDR_SIZE 4096))))
@@ -82,7 +82,7 @@
   (fn pack_elf64_arm64
     (params (ref code bytes) (ref rodata bytes))
     (eff alloc)
-    (req (and (le (len code) 67108864) (le (len rodata) 524288)))
+    (req (and (le (len code) 67108864) (le (len rodata) 1048576)))
     (ret bytes)
     (body
       (ret (call pack_elf64_inner code rodata 183 ARM64_CODE_OFF 65536))))
@@ -129,7 +129,7 @@
   (fn pack_elf64_dyn_inner
     (params (ref code bytes) (ref rodata bytes) (val e_machine i64) (val p_align i64) (val rela_type i64) (ref interp bytes))
     (eff alloc)
-    (req (and (le (len code) 67108864) (le (len rodata) 524288) (ge p_align 4096) (le p_align 65536) (le (len interp) 64)))
+    (req (and (le (len code) 67108864) (le (len rodata) 1048576) (ge p_align 4096) (le p_align 65536) (le (len interp) 64)))
     (ret bytes)
     (body
       (let clen (len code))
@@ -327,7 +327,7 @@
   (fn append_elf64_syms
     (params (ref bin bytes) (ref rodata bytes) (val code_off i64) (val clen i64) (val sym_off i64) (val line_off i64))
     (eff alloc)
-    (req (and (le (len rodata) 524288) (ge code_off HDR_SIZE) (le code_off ARM64_CODE_OFF) (ge clen 0) (le clen 67108864)))
+    (req (and (le (len rodata) 1048576) (ge code_off HDR_SIZE) (le code_off ARM64_CODE_OFF) (ge clen 0) (le clen 67108864)))
     (ret bytes)
     (body
       (let blen (len bin))
@@ -434,7 +434,7 @@
   (fn pack_elf64_x86_64_dyn
     (params (ref code bytes) (ref rodata bytes))
     (eff alloc)
-    (req (and (le (len code) 67108864) (le (len rodata) 524288)))
+    (req (and (le (len code) 67108864) (le (len rodata) 1048576)))
     (ret bytes)
     (body
       (ret (call pack_elf64_dyn_inner code rodata 62 4096 6 "/lib64/ld-linux-x86-64.so.2\x00"))))
@@ -442,7 +442,7 @@
   (fn pack_elf64_arm64_dyn
     (params (ref code bytes) (ref rodata bytes))
     (eff alloc)
-    (req (and (le (len code) 67108864) (le (len rodata) 524288)))
+    (req (and (le (len code) 67108864) (le (len rodata) 1048576)))
     (ret bytes)
     (body
       (ret (call pack_elf64_dyn_inner code rodata 183 65536 1025 "/lib/ld-linux-aarch64.so.1\x00"))))
@@ -450,7 +450,7 @@
   (fn pack_elf64_x86_64_syms
     (params (ref code bytes) (ref rodata bytes) (val sym_off i64))
     (eff alloc)
-    (req (and (le (len code) 67108864) (le (len rodata) 524288)))
+    (req (and (le (len code) 67108864) (le (len rodata) 1048576)))
     (ret bytes)
     (body
       (let bin (call pack_elf64_x86_64 code rodata))
@@ -460,7 +460,7 @@
   (fn pack_elf64_arm64_syms
     (params (ref code bytes) (ref rodata bytes) (val sym_off i64))
     (eff alloc)
-    (req (and (le (len code) 67108864) (le (len rodata) 524288)))
+    (req (and (le (len code) 67108864) (le (len rodata) 1048576)))
     (ret bytes)
     (body
       (let bin (call pack_elf64_arm64 code rodata))
@@ -470,7 +470,7 @@
   (fn pack_elf64_x86_64_dyn_syms
     (params (ref code bytes) (ref rodata bytes) (val sym_off i64))
     (eff alloc)
-    (req (and (le (len code) 67108864) (le (len rodata) 524288)))
+    (req (and (le (len code) 67108864) (le (len rodata) 1048576)))
     (ret bytes)
     (body
       (let bin (call pack_elf64_x86_64_dyn code rodata))
@@ -480,7 +480,7 @@
   (fn pack_elf64_arm64_dyn_syms
     (params (ref code bytes) (ref rodata bytes) (val sym_off i64))
     (eff alloc)
-    (req (and (le (len code) 67108864) (le (len rodata) 524288)))
+    (req (and (le (len code) 67108864) (le (len rodata) 1048576)))
     (ret bytes)
     (body
       (let bin (call pack_elf64_arm64_dyn code rodata))
@@ -490,7 +490,7 @@
   (fn pack_elf64_x86_64_debug
     (params (ref code bytes) (ref rodata bytes) (val sym_off i64) (val line_off i64))
     (eff alloc)
-    (req (and (le (len code) 67108864) (le (len rodata) 524288)))
+    (req (and (le (len code) 67108864) (le (len rodata) 1048576)))
     (ret bytes)
     (body
       (let bin (call pack_elf64_x86_64 code rodata))
@@ -500,7 +500,7 @@
   (fn pack_elf64_arm64_debug
     (params (ref code bytes) (ref rodata bytes) (val sym_off i64) (val line_off i64))
     (eff alloc)
-    (req (and (le (len code) 67108864) (le (len rodata) 524288)))
+    (req (and (le (len code) 67108864) (le (len rodata) 1048576)))
     (ret bytes)
     (body
       (let bin (call pack_elf64_arm64 code rodata))
@@ -510,7 +510,7 @@
   (fn pack_elf64_x86_64_dyn_debug
     (params (ref code bytes) (ref rodata bytes) (val sym_off i64) (val line_off i64))
     (eff alloc)
-    (req (and (le (len code) 67108864) (le (len rodata) 524288)))
+    (req (and (le (len code) 67108864) (le (len rodata) 1048576)))
     (ret bytes)
     (body
       (let bin (call pack_elf64_x86_64_dyn code rodata))
@@ -520,7 +520,7 @@
   (fn pack_elf64_arm64_dyn_debug
     (params (ref code bytes) (ref rodata bytes) (val sym_off i64) (val line_off i64))
     (eff alloc)
-    (req (and (le (len code) 67108864) (le (len rodata) 524288)))
+    (req (and (le (len code) 67108864) (le (len rodata) 1048576)))
     (ret bytes)
     (body
       (let bin (call pack_elf64_arm64_dyn code rodata))

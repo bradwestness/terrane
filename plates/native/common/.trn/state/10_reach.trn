@@ -474,7 +474,7 @@
   (fn append_line_table
     (params (mut ctx EmitState) (ref src bytes))
     (eff)
-    (ens (and (ge result -1) (le result 524288)))
+    (ens (and (ge result -1) (le result 1048576)))
     (ret i64)
     (body
       (let tbl (get ctx tables))

@@ -10,7 +10,6 @@ Entrypoint for `terrane-build` (`emit`, `build`, `bundle`, `install`, `run`, `pr
 - `std` (allow: `alloc, async, clock, fs, proc`)
 - `cli/argv` (allow: `alloc`)
 - `cli/component` (allow: `alloc`)
-- `cli/oci` (allow: `alloc`)
 - `cli/plate` (allow: `alloc, fs`)
 - `cli/spec` (allow: `alloc`)
 - `compiler` (allow: `alloc`)

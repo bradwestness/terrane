@@ -30715,13 +30715,29 @@ Exercises lazy HWM zeroing and returns `0` on success.
                 "--services", "postgres,redis", "-o", str(dev_proj),
             ], cwd=self.repo_root)
             cli_log = ws / "compose_cli.log"
-            if platform.system() == "Windows":
-                mock_cli = ws / "mock_docker.cmd"
-                mock_cli.write_text(f'@echo off\r\necho %* >> "{cli_log}"\r\nexit /b 0\r\n', encoding="utf-8")
-            else:
-                mock_cli = ws / "mock_docker.sh"
-                mock_cli.write_text(f'#!/bin/sh\necho "$@" >> "{cli_log}"\nexit 0\n', encoding="utf-8")
-                mock_cli.chmod(0o755)
+            cli_log_lit = str(cli_log).replace("\\", "\\\\")
+            mock_src = ws / "mock_docker.trn"
+            mock_src.write_text(
+                "(module mock_docker\n"
+                "  (fn main (params) (eff alloc io fs) (ret i64) (body\n"
+                "    (let argv (host io.args))\n"
+                f'    (let prev (select (host fs.exists "{cli_log_lit}") (host fs.read_bytes "{cli_log_lit}") ""))\n'
+                "    (let pn (len prev))\n"
+                "    (let an (len argv))\n"
+                "    (let out (alloc_bytes (add (add pn an) 1)))\n"
+                "    (if (gt pn 0) (then (copy_bytes out 0 prev 0 pn)))\n"
+                "    (let_mut i 0)\n"
+                "    (while (inv (and (ge i 0) (le i an))) (decreases (sub an i)) (lt i an)\n"
+                "      (let ch (load_u8 argv i))\n"
+                "      (store_u8 out (add pn i) (select (eq ch 0) 32 ch))\n"
+                "      (set i (add i 1)))\n"
+                "    (store_u8 out (add pn an) 10)\n"
+                f'    (let _w (host fs.write_bytes "{cli_log_lit}" out))\n'
+                "    (ret 0))))\n",
+                encoding="utf-8",
+            )
+            mock_cli = ws / exe("mock_docker")
+            run_cmd([self.terrane, "emit", str(mock_src), "--native", "--no-verify", "--no-cache", "-o", str(mock_cli)], cwd=self.repo_root)
 
             env = dict(os.environ)
             env["TERRANE_CONTAINER_CLI"] = str(mock_cli)
