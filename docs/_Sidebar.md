@@ -50,6 +50,7 @@
 
 ### Concepts & Internals
 - [[Compatibility & Support Policy|Compatibility-Policy]]
+- [[Security & 1.0 TCB Threat Model|Security-and-Threat-Model]]
 - [[Agentic Confidence (5 Pillars)|Agentic-Confidence]]
 - [[Terranes & Plates|Modules-and-Packages]]
 - [[Verification, Wasm & Native AOT|Verification-and-Wasm]]

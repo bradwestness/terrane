@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Pre-1.0 TCB Fuzzing Harness, SLSA Release Attestations & 1.0 Security Threat Model (`scripts/run-tcb-fuzz.py`, `.github/workflows/nightly-tcb-fuzz.yml`, `.github/workflows/release.yml`, `SECURITY.md`, `docs/Security-and-Threat-Model.md`):**
+  - Added deterministic, seedable 3-track TCB fuzzing & differential oracle harness (`scripts/run-tcb-fuzz.py`) covering: (1) randomized Wasm-vs-Native AOT differential fuzzing (`i64`, shifts, `f64`, 128-bit SIMD, structs/enums/`match`, closures, `arena_scope`, `switch`/`br_table`) + 4-target bit-exact determinism, (2) `ir_opt` Alive2-style `QF_BV` translation validation across curated production specs and randomized optimizer-stressing IR, and (3) untrusted-input crash/hang/OOM/path-traversal fuzzing across 12 parser families (HTTP/1.1, HTTP/2 + HPACK, TLS/X.509, JSON, XML, TOML, Protobuf, Deflate/Zlib/Gzip/Zstd, OCI Tar/Manifest/Ref, ELF64/Mach-O/PE32+ symbolizers, corrupted SQLite `.db` files, and the S-expr/VerifiedMark compiler front-end).
+  - Added `.github/workflows/nightly-tcb-fuzz.yml` running deep daily TCB fuzzing sweeps across all 4 release platforms (`linux-x86_64`, `linux-arm64`, `macos-arm64`, `windows-x86_64`) with JSON artifact reports, plus a fast `--quick` PR smoke test in `scripts/test-native-cli.py`.
+  - Upgraded `.github/workflows/release.yml` with **SLSA Build Provenance** (`actions/attest-build-provenance@v2`) attestations for all release archives, `SHA256SUMS.txt`, the portable VerifiedMark linter `.wasm`, a new structured `terrane-release-manifest-<tag>.json`, and the multi-arch GHCR container image (with `provenance: mode=max` and `sbom: true`).
+  - Published the **1.0 TCB & Security Threat Model** in `SECURITY.md` and `docs/Security-and-Threat-Model.md` (scoping mechanically proved guarantees vs. TCB/FFI/side-channel boundaries, `std/crypto`/`ext/tls` audit status + OS-TLS escape hatches, and `gh attestation verify` release verification commands).
+
 ## [0.16.0] - 2026-12-27
 
 ### Fixed

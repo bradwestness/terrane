@@ -105,3 +105,7 @@ Every release archive (`terrane-native-<triple>.tar.gz` or `.zip`) ships:
   revocation checks). Treat them as experimental for high-assurance production secrets until
   independently audited, or route TLS through a terminating reverse proxy / capability-gated
   OS FFI library where FIPS or audited TLS is required.
+
+For the full **1.0 TCB & Security Threat Model**, continuous differential/parser fuzzing harness,
+and SLSA release provenance verification commands, see [[Security & 1.0 TCB Threat Model|Security-and-Threat-Model]]
+and [`SECURITY.md`](https://github.com/bradwestness/terrane/blob/main/SECURITY.md).

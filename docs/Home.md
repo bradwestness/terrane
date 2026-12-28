@@ -42,7 +42,8 @@
 
 ## Concepts & Internals
 
-- **[[Compatibility & Support Policy|Compatibility-Policy]]** — Pre-1.0 experimental status, supported pre-built platforms, and verification/cryptography boundaries.
+- **[[Compatibility & Support Policy|Compatibility-Policy]]** — 1.0 stability freeze, intentional non-goals, automated compatibility ratchet, and supported pre-built platforms.
+- **[[Security & 1.0 TCB Threat Model|Security-and-Threat-Model]]** — What `terrane verify` proves vs. runtime/TCB assumptions, continuous differential/parser fuzzing, crypto audit status, and SLSA release verification.
 
 - **[[Agentic Confidence (5 Pillars)|Agentic-Confidence]]** — Why mechanical verification replaces manual code-review loops.
 - **[[Terranes & Plates|Modules-and-Packages]]** — Standalone Plate layout, BLAKE3 Merkle pinning, capability attenuation, and tree-shaking.
