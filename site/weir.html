@@ -198,10 +198,10 @@
           </p>
         </div>
 
-        <!-- Engraved Monograph Diagram: Fig. 1 — Hydraulic Weir to Event Service -->
+        <!-- Engraved Monograph Diagram: Figure 1 — Hydraulic Weir to Event Service -->
         <figure id="fig-weir-hydraulic" class="geo-figure">
           <div class="geo-plate">
-            <svg class="geo-svg" viewBox="0 0 820 292" role="img" aria-label="Fig. 1: Cross-section comparing a hydraulic weir crest and spillway to a Weir event-routing pipeline with Signals, Valves, Bounded Buffers, Sinks, and a DLQ Spillway">
+            <svg class="geo-svg" viewBox="0 0 820 292" role="img" aria-label="Figure 1: Cross-section comparing a hydraulic weir crest and spillway to a Weir event-routing pipeline with Signals, Valves, Bounded Buffers, Sinks, and a DLQ Spillway">
               <defs>
                 <pattern id="weir-pat-water" width="16" height="10" patternUnits="userSpaceOnUse">
                   <path d="M0 5 Q 4 2 8 5 T 16 5" fill="none" stroke="var(--slate)" stroke-width="0.9" opacity="0.34" />
@@ -274,7 +274,7 @@
             </svg>
           </div>
           <figcaption class="geo-figcaption">
-            <span class="geo-fig-num">Fig. 1</span>
+            <span class="geo-fig-num">Figure 1</span>
             Just as a hydraulic weir measures discharge and routes excess water cleanly over a spillway, Terrane's Weir framework routes multi-protocol events through verified valves and bounded buffers, shedding downstream failures safely to a durable DLQ.
           </figcaption>
         </figure>
@@ -292,10 +292,10 @@
           </p>
         </div>
 
-        <!-- Engraved Monograph Diagram: Fig. 2 — Multi-Source Host & Isolation -->
+        <!-- Engraved Monograph Diagram: Figure 2 — Multi-Source Host & Isolation -->
         <figure id="fig-weir-host" class="geo-figure">
           <div class="geo-plate">
-            <svg class="geo-svg" viewBox="0 0 820 336" role="img" aria-label="Fig. 2: Architecture of a single WeirHttpHost binary running isolated Kafka, AMQP, NATS, Cron/Jobs, and Webhook sources alongside a custom HTTP API, thread-safe WeirEngine, per-sink breakers, and SQLite outbox DLQ">
+            <svg class="geo-svg" viewBox="0 0 820 336" role="img" aria-label="Figure 2: Architecture of a single WeirHttpHost binary running isolated Kafka, AMQP, NATS, Cron/Jobs, and Webhook sources alongside a custom HTTP API, thread-safe WeirEngine, per-sink breakers, and SQLite outbox DLQ">
               <defs>
                 <pattern id="weir-pat-host-grid" width="14" height="14" patternUnits="userSpaceOnUse">
                   <path d="M14 0H0v14" fill="none" stroke="var(--ink-muted)" stroke-width="0.5" opacity="0.22" />
@@ -395,7 +395,7 @@
             </svg>
           </div>
           <figcaption class="geo-figcaption">
-            <span class="geo-fig-num">Fig. 2</span>
+            <span class="geo-fig-num">Figure 2</span>
             A single <code>WeirHttpHost</code> binary isolates every source consumer on its own supervised worker thread. Even if an AMQP broker goes offline, sibling workers and the HTTP API keep serving while failed downstream sink writes spill safely into the SQLite outbox DLQ.
           </figcaption>
         </figure>
@@ -467,7 +467,7 @@
 
         <div class="exhibit">
           <div class="exhibit-caption exhibit-caption-row">
-            <span><span class="exhibit-label">Listing 1</span> Scaffold, Generate, Verify, Simulate &amp; Build a Weir Service</span>
+            <span><span class="exhibit-label">Example 1</span> Scaffold, Generate, Verify, Simulate &amp; Build a Weir Service</span>
             <a class="inline-ref" href="docs/Weir.html">Full Weir Quick Start</a>
           </div>
           <pre class="code-plate"><code># Scaffold a Weir service (topology.md, starter rules, offline tests, weir-architect skill)
@@ -554,6 +554,7 @@ terrane build . --native -o ./my-router</code></pre>
           <a href="docs/">Docs</a>
           <a href="videos.html">Videos</a>
           <a href="api/index.html">API Docs</a>
+          <a href="https://github.com/bradwestness/terrane/discussions">Discussions</a>
           <a href="https://github.com/bradwestness/terrane/releases">Releases</a>
           <a href="https://github.com/bradwestness/terrane">GitHub</a>
           <a href="https://westness.cc/discord" title="Join #terrane on the westness.cc Discord">Discord (#terrane)</a>

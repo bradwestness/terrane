@@ -1,4 +1,4 @@
-# GraphQL, OData v4 & Unified QueryPushdown (`ext/query`, `ext/graphql`, `ext/odata`)
+# GraphQL, OData v4 & Unified Query Pushdown (`ext/query`, `ext/graphql`, `ext/odata`)
 
 Terrane provides first-class, **100% pure-allocation (`Only: alloc`), Z3-verified** Plates for
 building public **GraphQL**, **OData v4**, and **REST** APIs without over-fetching, SQL injection,

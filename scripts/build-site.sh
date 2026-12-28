@@ -80,7 +80,7 @@ out_path = pathlib.Path(sys.argv[2])
 
 presets = {
     "z3_counterexample": {
-        "label": "Z3 Counterexample: Transfer Guard (bug -> proof -> 1-click fix)",
+        "label": "Transfer Guard — Z3 Counterexample",
         "specPath": "examples/snippets/transfer_guard.trn.v.md",
         "modulePath": "examples/snippets/.trn/transfer_guard.trn",
         "spec": (root / "examples/snippets/transfer_guard.trn.v.md").read_text(encoding="utf-8"),
@@ -107,7 +107,7 @@ presets = {
         "argHint": "clamp_transfer(amount, balance, daily_limit) -> must never exceed balance OR daily_limit (try 15000, 3000, 10000 -> 3000)",
     },
     "cap_confinement": {
-        "label": "Capability Confinement: Pure Billing Blocked from fs (Only: pure)",
+        "label": "Billing Calc — Capability Confinement (Only: pure)",
         "specPath": "examples/snippets/billing_calc.trn.v.md",
         "modulePath": "examples/snippets/.trn/billing_calc.trn",
         "spec": (root / "examples/snippets/billing_calc.trn.v.md").read_text(encoding="utf-8"),
@@ -136,7 +136,7 @@ presets = {
         "argHint": "net_cents(subtotal, discount_bps) applies a 0..10000 bps discount with zero ambient fs/net/io authority",
     },
     "order_fsm": {
-        "label": "Order Fulfillment Lifecycle (FSM + Z3)",
+        "label": "Order Lifecycle — FSM + Z3",
         "specPath": "examples/snippets/order_fsm.trn.v.md",
         "modulePath": "examples/snippets/.trn/order_fsm.trn",
         "spec": (root / "examples/snippets/order_fsm.trn.v.md").read_text(encoding="utf-8"),
