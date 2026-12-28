@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-27
+
 ### Fixed
 - **Native Codegen `EmitState.st[]` Slot Collisions (`plates/native/{common,x86_64_elf,arm64_elf,arm64_macho,x86_64_pe}`):** Moved `ftype_cnt` from `st[119]` -> `st[157]` (previously overwritten by `__rt_net_writev` whenever `net.writev` was reachable, breaking `(call_fn ...)` struct-return field inference in `ext/http/app` / Pave / Weir HTTP binaries) and `__rt_oom_abort` from `st[120]` -> `st[158]` (previously overwritten by `__rt_fs_sendfile`), and refreshed `cli.wasm` + bit-exact `Stage 2 == Stage 3` native binaries.
 
