@@ -80,7 +80,7 @@ jobs:
           fi
 
       - name: Verify Homebrew tap formula install & test (macOS, live release)
-        if: matrix.shell_kind == 'macos' && inputs.release_tag != ''
+        if: matrix.shell_kind == 'macos' && inputs.release_tag != '' && !contains(inputs.release_tag, '-')
         run: |
           set -euo pipefail
           brew tap bradwestness/tap
@@ -97,14 +97,14 @@ jobs:
           if ($env:RELEASE_TAG) {
             python scripts/clean-room-gate.py `
               --release-tag "$env:RELEASE_TAG" `
-              --json-out "$env:TEMP\clean-room-${{ matrix.target }}.json"
+              --json-out "$env:RUNNER_TEMP\clean-room-${{ matrix.target }}.json"
           } else {
             $boot = "$env:TEMP\terrane-boot"
             .\scripts\bootstrap-stage0.ps1 -OutDir $boot
             if ($LASTEXITCODE -ne 0) { throw "bootstrap-stage0.ps1 failed ($LASTEXITCODE)" }
             python scripts/clean-room-gate.py `
               --bin-dir "$boot\bin" `
-              --json-out "$env:TEMP\clean-room-${{ matrix.target }}.json"
+              --json-out "$env:RUNNER_TEMP\clean-room-${{ matrix.target }}.json"
           }
           if ($LASTEXITCODE -ne 0) { throw "clean-room-gate.py failed ($LASTEXITCODE)" }
 

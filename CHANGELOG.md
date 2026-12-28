@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-rc.1] - 2026-12-28
+
 ### Changed
 - **1.0 Community Home, First-5-Minutes Onboarding Polish, Refreshed 1.0 API Baseline & CI Hardening (`README.md`, `docs/Getting-Started.md`, `docs/Home.md`, `.terrane/api-compat-1.0-baseline.json`, `.github/workflows/{ci,nightly-tcb-fuzz,publish-vscode}.yml`):**
   - Enabled **GitHub Discussions** (Q&A, Show & Tell, Design RFCs) and updated `README.md`, `docs/Getting-Started.md`, and `docs/Home.md` with an end-to-end 5-minute tour covering `terrane init` -> `verify` -> `build --native` -> daemonless `17 KB FROM scratch` OCI bundles (`terrane bundle --target oci`), `terrane outdated`/`update`/`audit`, editor & LSP setup, `examples/orderhub/`, GraphQL/OData guides, and up-to-date Plate counts (`97` `std/` modules across `23` sub-plates; `45` `ext/*` + `2` `ffi/*` Plates published to GHCR).
