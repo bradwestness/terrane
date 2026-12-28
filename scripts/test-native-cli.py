@@ -31297,7 +31297,7 @@ Exercises lazy HWM zeroing and returns `0` on success.
                 for rel, content in fdict.items():
                     fp = pdir / rel
                     fp.parent.mkdir(parents=True, exist_ok=True)
-                    fp.write_text(content, encoding="utf-8")
+                    fp.write_text(content, encoding="utf-8", newline="\n")
 
             b3_v1 = inspect_b3(root / "stage_v1", "acme/calc")
             b3_v1b = inspect_b3(root / "stage_v1b", "acme/calc")
