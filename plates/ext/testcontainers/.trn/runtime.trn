@@ -6,6 +6,7 @@
   (use std/net/tcp as tcp)
   (use std/proc/cmd as cmd)
   (use ext/testcontainers/spec as tc)
+  (use ext/testcontainers/presets as pr)
 
   (struct Container
     (field ok bool)
@@ -13,6 +14,14 @@
     (field id bytes)
     (field host bytes)
     (field port i64)
+    (field err bytes))
+
+  (struct ServiceBusStack
+    (field ok bool)
+    (field cli bytes)
+    (field net_name bytes)
+    (field sql Container)
+    (field emu Container)
     (field err bytes))
 
   (fn_type ContainerTestFn (params Container) (eff alloc clock fs io net proc rng) (ret i64))
@@ -284,4 +293,108 @@
           (do (call con::eprintln "--- container logs on failure ---"))
           (do (call con::eprintln logs))))
       (let _st (call tc_stop c))
+      (ret rc)))
+
+  (fn tc_network_create
+    (params (ref cli bytes) (ref name bytes))
+    (eff alloc proc)
+    (ret bool)
+    (body
+      (if (or (eq (len cli) 0) (eq (len name) 0) (gt (len name) 128)) (then (ret false)))
+      (let argv (call cmd::argv_join3 "network" "create" name))
+      (let out (call cmd::run_capture cli argv ""))
+      (ret (and (get out ok) (eq (get out exit_code) 0)))))
+
+  (fn tc_network_remove
+    (params (ref cli bytes) (ref name bytes))
+    (eff alloc proc)
+    (ret bool)
+    (body
+      (if (or (eq (len cli) 0) (eq (len name) 0) (gt (len name) 128)) (then (ret false)))
+      (let argv (call cmd::argv_join3 "network" "rm" name))
+      (let out (call cmd::run_capture cli argv ""))
+      (ret (and (get out ok) (eq (get out exit_code) 0)))))
+
+  (fn make_ephem_name
+    (params (ref prefix bytes) (val nonce i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let b (call sb::str_buf_new 64))
+      (let _0 (call sb::str_buf_push_bytes b prefix))
+      (let _1 (call sb::str_buf_push_i64 b (select (lt nonce 0) 0 nonce)))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn tc_start_servicebus_with_config
+    (params (ref config_host_path bytes))
+    (eff alloc clock fs io net proc)
+    (ret ServiceBusStack)
+    (body
+      (let empty_c (call fail_container "" ""))
+      (let cli (call tc_detect_cli))
+      (if (eq (len cli) 0)
+        (then (ret (new ServiceBusStack false "" "" empty_c empty_c "no docker or podman CLI found on PATH"))))
+      (let nonce (call clk::mono_ms))
+      (let net_name (call make_ephem_name "tr-sb-net-" nonce))
+      (let sql_name (call make_ephem_name "tr-sb-sql-" nonce))
+      (let emu_name (call make_ephem_name "tr-sb-emu-" nonce))
+      (if (not (call tc_network_create cli net_name))
+        (then (ret (new ServiceBusStack false cli net_name empty_c empty_c "failed to create Service Bus test network"))))
+      (let sa_pass "TerranePass1!")
+      (let sql_spec (call tc::tc_spec_with_network (call pr::tc_mssql_spec sa_pass) net_name sql_name))
+      (let_mut sql_c (call tc_start sql_spec))
+      (if (not (get sql_c ok))
+        (then
+          (let e (get sql_c err))
+          (let _rn (call tc_network_remove cli net_name))
+          (ret (new ServiceBusStack false cli net_name sql_c empty_c e))))
+      (let_mut emu_spec (call tc::tc_spec_with_network (call pr::tc_servicebus_emulator_spec sql_name sa_pass) net_name emu_name))
+      (if (gt (len config_host_path) 0)
+        (then
+          (let mb (call sb::str_buf_new 256))
+          (let _m0 (call sb::str_buf_push_bytes mb config_host_path))
+          (let _m1 (call sb::str_buf_push_bytes mb ":/ServiceBus_Emulator/ConfigFiles/Config.json:ro,z"))
+          (set emu_spec (call tc::tc_spec_with_mount emu_spec (call sb::str_buf_finish mb)))))
+      (let_mut emu_c (call tc_start emu_spec))
+      (if (not (get emu_c ok))
+        (then
+          (let e (get emu_c err))
+          (let _s1 (call tc_stop sql_c))
+          (let _rn (call tc_network_remove cli net_name))
+          (ret (new ServiceBusStack false cli net_name sql_c emu_c e))))
+      (ret (new ServiceBusStack true cli net_name sql_c emu_c ""))))
+
+  (fn tc_start_servicebus
+    (params)
+    (eff alloc clock fs io net proc)
+    (ret ServiceBusStack)
+    (body (ret (call tc_start_servicebus_with_config ""))))
+
+  (fn tc_stop_servicebus
+    (params (mut st ServiceBusStack))
+    (eff alloc proc)
+    (ens (not (get st ok)))
+    (ret bool)
+    (body
+      (let _s0 (call tc_stop (get st emu)))
+      (let _s1 (call tc_stop (get st sql)))
+      (let ok_net (call tc_network_remove (get st cli) (get st net_name)))
+      (set_field st ok false)
+      (ret ok_net)))
+
+  (fn tc_with_servicebus
+    (params (val body ContainerTestFn))
+    (eff alloc clock fs io net proc rng)
+    (ret i64)
+    (body
+      (let_mut st (call tc_start_servicebus))
+      (if (not (get st ok))
+        (then (do (call con::eprintln (get st err))) (ret -1)))
+      (let rc (call_fn body (get st emu)))
+      (if (ne rc 0)
+        (then
+          (let logs (call tc_logs (get st emu) 80))
+          (do (call con::eprintln "--- servicebus-emulator logs on failure ---"))
+          (do (call con::eprintln logs))))
+      (let _td (call tc_stop_servicebus st))
       (ret rc))))

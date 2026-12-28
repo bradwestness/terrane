@@ -1,0 +1,155 @@
+; Opt-in Azure Service Bus (AMQP 1.0) standard & Session Mode connectors (`ext/weir/conn_servicebus`).
+(module ext/weir/conn_servicebus
+  (use std/alloc/str_buf as sbuf)
+  (use std/time/clock as clk)
+  (use ext/servicebus/session as sess)
+  (use ext/servicebus/client as sb)
+  (use ext/weir/envelope as env)
+
+  (fn append_session_hdr
+    (params (ref hdrs bytes) (ref sid bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (eq (len sid) 0) (then (ret hdrs)))
+      (let b (call sbuf::str_buf_new 128))
+      (if (gt (len hdrs) 0)
+        (then
+          (let _0 (call sbuf::str_buf_push_bytes b hdrs))
+          (let _1 (call sbuf::str_buf_push_u8 b 10))))
+      (let _2 (call sbuf::str_buf_push_bytes b "x-sb-session-id="))
+      (let _3 (call sbuf::str_buf_push_bytes b sid))
+      (ret (call sbuf::str_buf_finish b))))
+
+  (fn sb_poll_step
+    (params (val ingest env::IngestFn) (ref cfg sess::SbConfig) (ref entity_path bytes)
+            (ref signal_id bytes) (val timeout_ms i64))
+    (eff alloc async clock fs io net rng)
+    (ret i64)
+    (body
+      (let_mut conn (call sb::sb_connect cfg))
+      (if (not (call sb::sb_is_open conn)) (then (ret env::STEP_TRANSIENT)))
+      (let msg (call sb::sb_receive conn entity_path timeout_ms))
+      (if (not (get msg ok))
+        (then
+          (let is_empty (get msg empty))
+          (do (call sb::sb_close conn))
+          (if is_empty (then (ret 0)))
+          (ret env::STEP_TRANSIENT)))
+      (let mid (get msg message_id))
+      (let cid (get msg correlation_id))
+      (let key (select (gt (len mid) 0) mid (select (gt (len cid) 0) cid entity_path)))
+      (let ev (call env::envelope_new signal_id env::SRC_SERVICEBUS entity_path key "" 1
+                    (get msg app_props_kv) (get msg body) (call clk::now_ms)))
+      (let routed (call_fn ingest ev))
+      (if (ge routed 0)
+        (then
+          (let _ok (call sb::sb_complete conn (get msg delivery_id)))
+          (do (call sb::sb_close conn))
+          (ret 1)))
+      (let _ab (call sb::sb_abandon conn (get msg delivery_id)))
+      (do (call sb::sb_close conn))
+      (ret env::STEP_TRANSIENT)))
+
+  (fn sb_session_poll_step
+    (params (val ingest env::IngestFn) (ref cfg sess::SbConfig) (ref entity_path bytes)
+            (ref session_id bytes) (ref signal_id bytes) (val timeout_ms i64))
+    (eff alloc async clock fs io net rng)
+    (ret i64)
+    (body
+      (let_mut conn (call sb::sb_connect cfg))
+      (if (not (call sb::sb_is_open conn)) (then (ret env::STEP_TRANSIENT)))
+      (let_mut processed 0)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i 32) (ge processed 0) (le processed i))) (decreases (sub 32 i)) (lt i 32)
+        (let step_to (select (eq i 0) timeout_ms 150))
+        (let msg (call sb::sb_receive_session conn entity_path session_id step_to))
+        (if (not (get msg ok))
+          (then
+            (let is_empty (get msg empty))
+            (let _rel (call sb::sb_release_session conn))
+            (do (call sb::sb_close conn))
+            (if (gt processed 0) (then (ret processed)))
+            (if is_empty (then (ret 0)))
+            (ret env::STEP_TRANSIENT)))
+        (let msid (get msg session_id))
+        (let active_sid (select (gt (len msid) 0) msid (call sb::sb_active_session_id conn)))
+        (let key (select (gt (len active_sid) 0) active_sid (select (gt (len (get msg message_id)) 0) (get msg message_id) entity_path)))
+        (let hdrs (call append_session_hdr (get msg app_props_kv) active_sid))
+        (let ev (call env::envelope_new signal_id env::SRC_SERVICEBUS entity_path key "" 1
+                      hdrs (get msg body) (call clk::now_ms)))
+        (let routed (call_fn ingest ev))
+        (if (ge routed 0)
+          (then
+            (let _ok (call sb::sb_complete conn (get msg delivery_id)))
+            (set processed (add processed 1))
+            (set i (add i 1)))
+          (else
+            (let _ab (call sb::sb_abandon conn (get msg delivery_id)))
+            (let _rel (call sb::sb_release_session conn))
+            (do (call sb::sb_close conn))
+            (ret env::STEP_TRANSIENT))))
+      (let _rel2 (call sb::sb_release_session conn))
+      (do (call sb::sb_close conn))
+      (ret processed)))
+
+  (fn servicebus_source_poll
+    (params (val ingest env::IngestFn) (ref cfg sess::SbConfig) (ref entity_path bytes)
+            (ref signal_id bytes) (val timeout_ms i64))
+    (eff alloc async clock fs io net rng)
+    (ret env::SourcePollFn)
+    (body
+      (ret (lambda env::SourcePollFn
+             (cap (ingest env::IngestFn) (cfg sess::SbConfig) (entity_path bytes)
+                  (signal_id bytes) (timeout_ms i64))
+             (params)
+             (ret (call sb_poll_step ingest cfg entity_path signal_id timeout_ms))))))
+
+  (fn servicebus_session_source_poll
+    (params (val ingest env::IngestFn) (ref cfg sess::SbConfig) (ref entity_path bytes)
+            (ref session_id bytes) (ref signal_id bytes) (val timeout_ms i64))
+    (eff alloc async clock fs io net rng)
+    (ret env::SourcePollFn)
+    (body
+      (ret (lambda env::SourcePollFn
+             (cap (ingest env::IngestFn) (cfg sess::SbConfig) (entity_path bytes)
+                  (session_id bytes) (signal_id bytes) (timeout_ms i64))
+             (params)
+             (ret (call sb_session_poll_step ingest cfg entity_path session_id signal_id timeout_ms))))))
+
+  (fn sb_sink_once
+    (params (ref cfg sess::SbConfig) (ref entity_path bytes) (ref content_type bytes)
+            (val use_session bool) (ref r env::RouteResult))
+    (eff alloc clock fs net rng)
+    (ret i64)
+    (body
+      (let _k (call env::sink_kind_name env::SINK_SERVICEBUS))
+      (let_mut conn (call sb::sb_connect cfg))
+      (if (not (call sb::sb_is_open conn)) (then (ret -1)))
+      (let ct (select (gt (len content_type) 0) content_type "application/json"))
+      (let sid (select use_session (select (gt (len (get r out_key)) 0) (get r out_key) "default") ""))
+      (let ok (call sb::sb_send_session conn entity_path sid (get r out_key) "" (get r out_key)
+                    ct (get r out_headers_kv) (get r out_payload)))
+      (do (call sb::sb_close conn))
+      (ret (select ok 0 -1))))
+
+  (fn servicebus_sink_write
+    (params (ref cfg sess::SbConfig) (ref entity_path bytes) (ref content_type bytes))
+    (eff alloc async clock fs io net rng)
+    (ret env::SinkWriteFn)
+    (body
+      (ret (lambda env::SinkWriteFn
+             (cap (cfg sess::SbConfig) (entity_path bytes) (content_type bytes))
+             (params (val r env::RouteResult))
+             (ret (call sb_sink_once cfg entity_path content_type false r))))))
+
+  (fn servicebus_session_sink_write
+    (params (ref cfg sess::SbConfig) (ref entity_path bytes) (ref content_type bytes))
+    (eff alloc async clock fs io net rng)
+    (ret env::SinkWriteFn)
+    (body
+      (ret (lambda env::SinkWriteFn
+             (cap (cfg sess::SbConfig) (entity_path bytes) (content_type bytes))
+             (params (val r env::RouteResult))
+             (ret (call sb_sink_once cfg entity_path content_type true r))))))
+)

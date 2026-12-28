@@ -17,7 +17,10 @@
     (field wait_kind i64)
     (field wait_target bytes)
     (field timeout_ms i64)
-    (field label_val bytes))
+    (field label_val bytes)
+    (field network_name bytes)
+    (field container_name bytes)
+    (field mount_lines bytes))
 
   (fn has_ctrl_or_nl
     (params (ref s bytes))
@@ -57,7 +60,7 @@
     (ens (and (eq (get result exposed_port) exposed_port) (eq (get result wait_kind) 0) (eq (get result timeout_ms) 60000)))
     (ret ContainerSpec)
     (body
-      (ret (new ContainerSpec image exposed_port "" "" WAIT_TCP "" DEFAULT_TIMEOUT_MS "terrane"))))
+      (ret (new ContainerSpec image exposed_port "" "" WAIT_TCP "" DEFAULT_TIMEOUT_MS "terrane" "" "" ""))))
 
   (fn tc_spec_with_env
     (params (ref spec ContainerSpec) (ref key bytes) (ref val bytes))
@@ -77,7 +80,8 @@
       (let next_env (call append_line (get spec env_lines) kv))
       (ret (new ContainerSpec
         (get spec image) (get spec exposed_port) next_env (get spec cmd_lines)
-        (get spec wait_kind) (get spec wait_target) (get spec timeout_ms) (get spec label_val)))))
+        (get spec wait_kind) (get spec wait_target) (get spec timeout_ms) (get spec label_val)
+        (get spec network_name) (get spec container_name) (get spec mount_lines)))))
 
   (fn tc_spec_with_arg
     (params (ref spec ContainerSpec) (ref arg bytes))
@@ -90,7 +94,8 @@
       (let next_cmd (call append_line (get spec cmd_lines) arg))
       (ret (new ContainerSpec
         (get spec image) (get spec exposed_port) (get spec env_lines) next_cmd
-        (get spec wait_kind) (get spec wait_target) (get spec timeout_ms) (get spec label_val)))))
+        (get spec wait_kind) (get spec wait_target) (get spec timeout_ms) (get spec label_val)
+        (get spec network_name) (get spec container_name) (get spec mount_lines)))))
 
   (fn tc_spec_with_wait_tcp
     (params (ref spec ContainerSpec) (val timeout_ms i64))
@@ -101,7 +106,8 @@
       (let t (select (lt timeout_ms 1000) 1000 timeout_ms))
       (ret (new ContainerSpec
         (get spec image) (get spec exposed_port) (get spec env_lines) (get spec cmd_lines)
-        WAIT_TCP "" t (get spec label_val)))))
+        WAIT_TCP "" t (get spec label_val)
+        (get spec network_name) (get spec container_name) (get spec mount_lines)))))
 
   (fn tc_spec_with_wait_log
     (params (ref spec ContainerSpec) (ref needle bytes) (val timeout_ms i64))
@@ -112,7 +118,8 @@
       (let t (select (lt timeout_ms 1000) 1000 timeout_ms))
       (ret (new ContainerSpec
         (get spec image) (get spec exposed_port) (get spec env_lines) (get spec cmd_lines)
-        WAIT_LOG needle t (get spec label_val)))))
+        WAIT_LOG needle t (get spec label_val)
+        (get spec network_name) (get spec container_name) (get spec mount_lines)))))
 
   (fn tc_spec_with_wait_exec
     (params (ref spec ContainerSpec) (ref exec_lines bytes) (val timeout_ms i64))
@@ -123,7 +130,8 @@
       (let t (select (lt timeout_ms 1000) 1000 timeout_ms))
       (ret (new ContainerSpec
         (get spec image) (get spec exposed_port) (get spec env_lines) (get spec cmd_lines)
-        WAIT_EXEC exec_lines t (get spec label_val)))))
+        WAIT_EXEC exec_lines t (get spec label_val)
+        (get spec network_name) (get spec container_name) (get spec mount_lines)))))
 
   (fn tc_spec_with_label
     (params (ref spec ContainerSpec) (ref label_val bytes))
@@ -133,7 +141,35 @@
     (body
       (ret (new ContainerSpec
         (get spec image) (get spec exposed_port) (get spec env_lines) (get spec cmd_lines)
-        (get spec wait_kind) (get spec wait_target) (get spec timeout_ms) label_val))))
+        (get spec wait_kind) (get spec wait_target) (get spec timeout_ms) label_val
+        (get spec network_name) (get spec container_name) (get spec mount_lines)))))
+
+  (fn tc_spec_with_network
+    (params (ref spec ContainerSpec) (ref network_name bytes) (ref container_name bytes))
+    (eff alloc)
+    (ens (eq (get result exposed_port) (get spec exposed_port)))
+    (ret ContainerSpec)
+    (body
+      (let nn (select (or (gt (len network_name) 128) (call has_ctrl_or_nl network_name)) (get spec network_name) network_name))
+      (let cn (select (or (gt (len container_name) 128) (call has_ctrl_or_nl container_name)) (get spec container_name) container_name))
+      (ret (new ContainerSpec
+        (get spec image) (get spec exposed_port) (get spec env_lines) (get spec cmd_lines)
+        (get spec wait_kind) (get spec wait_target) (get spec timeout_ms) (get spec label_val)
+        nn cn (get spec mount_lines)))))
+
+  (fn tc_spec_with_mount
+    (params (ref spec ContainerSpec) (ref mount_spec bytes))
+    (eff alloc)
+    (ens (and (eq (get result exposed_port) (get spec exposed_port)) (ge (len (get result mount_lines)) (len (get spec mount_lines)))))
+    (ret ContainerSpec)
+    (body
+      (if (or (eq (len mount_spec) 0) (call has_ctrl_or_nl mount_spec))
+        (then (ret spec)))
+      (let next_m (call append_line (get spec mount_lines) mount_spec))
+      (ret (new ContainerSpec
+        (get spec image) (get spec exposed_port) (get spec env_lines) (get spec cmd_lines)
+        (get spec wait_kind) (get spec wait_target) (get spec timeout_ms) (get spec label_val)
+        (get spec network_name) (get spec container_name) next_m))))
 
   (fn push_argv_slice
     (params (mut b sb::StrBuf) (mut cnt buf) (ref src bytes) (val start i64) (val length i64))
@@ -195,8 +231,8 @@
         (set i (add i 1)))
       (ret out)))
 
-  (fn push_lines_argv
-    (params (mut b sb::StrBuf) (mut cnt buf) (ref lines bytes) (val prefix_e bool))
+  (fn push_lines_flagged
+    (params (mut b sb::StrBuf) (mut cnt buf) (ref lines bytes) (ref flag bytes))
     (eff alloc)
     (req (ge (len cnt) 1))
     (ens (implies (and (eq (len lines) 0) (le (old (get b count)) MAX_ARGV_BYTES)) (and result (eq (get b count) (old (get b count))) (eq (load cnt 0) (load (old cnt) 0)))))
@@ -213,9 +249,9 @@
         (let seg_len (sub end pos))
         (if (gt seg_len 0)
           (then
-            (if prefix_e
+            (if (gt (len flag) 0)
               (then
-                (if (not (call push_argv_str b cnt "-e")) (then (ret false)))))
+                (if (not (call push_argv_str b cnt flag)) (then (ret false)))))
             (if (not (call push_argv_slice b cnt lines pos seg_len)) (then (ret false)))))
         (set pos (select (lt end n) (add end 1) n)))
       (ret true)))
@@ -226,7 +262,9 @@
     (ens (and (le (len result) MAX_ARGV_BYTES)
               (implies (and (ge (get spec exposed_port) 1) (le (get spec exposed_port) 65535)
                             (eq (len (get spec image)) 1) (ge (load_u8 (get spec image) 0) 32)
-                            (eq (len (get spec env_lines)) 0) (eq (len (get spec cmd_lines)) 0) (eq (len (get spec label_val)) 0))
+                            (eq (len (get spec env_lines)) 0) (eq (len (get spec cmd_lines)) 0)
+                            (eq (len (get spec label_val)) 0) (eq (len (get spec network_name)) 0)
+                            (eq (len (get spec container_name)) 0) (eq (len (get spec mount_lines)) 0))
                        (gt (len result) 0))))
     (ret bytes)
     (body
@@ -250,15 +288,26 @@
           (let _l1 (call sb::str_buf_push_bytes lb lv))
           (if (not (call push_argv_str b cnt "--label")) (then (ret "")))
           (if (not (call push_argv_str b cnt (call sb::str_buf_finish lb))) (then (ret "")))))
+      (let nn (get spec network_name))
+      (if (and (gt (len nn) 0) (le (len nn) 128) (not (call has_ctrl_or_nl nn)))
+        (then
+          (if (not (call push_argv_str b cnt "--network")) (then (ret "")))
+          (if (not (call push_argv_str b cnt nn)) (then (ret "")))))
+      (let cn (get spec container_name))
+      (if (and (gt (len cn) 0) (le (len cn) 128) (not (call has_ctrl_or_nl cn)))
+        (then
+          (if (not (call push_argv_str b cnt "--name")) (then (ret "")))
+          (if (not (call push_argv_str b cnt cn)) (then (ret "")))))
       (let pstr (call format_port_u16 port))
       (let pb (call sb::str_buf_new 24))
       (let _p0 (call sb::str_buf_push_bytes pb "127.0.0.1::"))
       (let _p1 (call sb::str_buf_push_bytes pb pstr))
       (if (not (call push_argv_str b cnt "-p")) (then (ret "")))
       (if (not (call push_argv_str b cnt (call sb::str_buf_finish pb))) (then (ret "")))
-      (if (not (call push_lines_argv b cnt (get spec env_lines) true)) (then (ret "")))
+      (if (not (call push_lines_flagged b cnt (get spec mount_lines) "-v")) (then (ret "")))
+      (if (not (call push_lines_flagged b cnt (get spec env_lines) "-e")) (then (ret "")))
       (if (not (call push_argv_str b cnt img)) (then (ret "")))
-      (if (not (call push_lines_argv b cnt (get spec cmd_lines) false)) (then (ret "")))
+      (if (not (call push_lines_flagged b cnt (get spec cmd_lines) "")) (then (ret "")))
       (let out (call sb::str_buf_finish b))
       (if (gt (len out) MAX_ARGV_BYTES) (then (ret "")))
       (ret out)))
@@ -276,7 +325,7 @@
       (store cnt 0 0)
       (if (not (call push_argv_str b cnt "exec")) (then (ret "")))
       (if (not (call push_argv_str b cnt container_id)) (then (ret "")))
-      (if (not (call push_lines_argv b cnt exec_lines false)) (then (ret "")))
+      (if (not (call push_lines_flagged b cnt exec_lines "")) (then (ret "")))
       (if (le (load cnt 0) 2) (then (ret "")))
       (let out (call sb::str_buf_finish b))
       (if (gt (len out) MAX_ARGV_BYTES) (then (ret "")))

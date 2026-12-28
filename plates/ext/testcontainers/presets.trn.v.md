@@ -101,3 +101,10 @@ in automated setup mode with `(org, bucket, token)` and `influx ping` exec readi
 Returns a `ContainerSpec` for `ghcr.io/tursodatabase/libsql-server:latest` (`sqld`) on port `8080`
 with `SQLD_NODE=primary` and log readiness waiting for `"listening for incoming user HTTP connection"`.
 - Returns `result.exposed_port == 8080 and result.wait_kind == 1`
+
+### `tc_servicebus_emulator_spec(sql_host: bytes, sa_password: bytes) -> ext/testcontainers/spec::ContainerSpec`
+Returns a `ContainerSpec` for `mcr.microsoft.com/azure-messaging/servicebus-emulator:latest` on
+AMQP 1.0 port `5672` configured with `SQL_SERVER=sql_host`, `MSSQL_SA_PASSWORD=sa_password`,
+`ACCEPT_EULA=Y`, `SQL_WAIT_INTERVAL=1`, and log readiness waiting for
+`"Emulator Service is Successfully Up"`.
+- Returns `result.exposed_port == 5672 and result.wait_kind == 1`

@@ -67,3 +67,35 @@ Starts a container from `spec`, runs closure `body(c)`, dumps tail container log
 returns `body`'s exit code (or `-1` if container startup failed).
 - When `spec.exposed_port < 1 or spec.exposed_port > 65535`, returns `result == -1`
 - Unchecked: `orchestrates live container lifecycle around closure body via proc/net/clock effects`
+
+### `tc_network_create(cli: bytes, name: bytes) -> bool`
+Creates a container bridge network `<name>` via `<cli> network create <name>`.
+- Unchecked: `spawns container CLI network create via proc effect`
+
+### `tc_network_remove(cli: bytes, name: bytes) -> bool`
+Removes container bridge network `<name>` via `<cli> network rm <name>`.
+- Unchecked: `spawns container CLI network rm via proc effect`
+
+### `tc_start_servicebus_with_config(config_host_path: bytes) -> ServiceBusStack`
+Starts an ephemeral multi-container **Azure Service Bus Emulator** stack (bridge network +
+`mcr.microsoft.com/mssql/server:2022-latest` + `mcr.microsoft.com/azure-messaging/servicebus-emulator:latest`).
+When `config_host_path` is non-empty, bind-mounts it read-only (`:ro,z`) at
+`/ServiceBus_Emulator/ConfigFiles/Config.json` so custom queues, topics, subscriptions, and
+`RequiresSession: true` entities are provisioned automatically. Always pair with `tc_stop_servicebus`.
+- Unchecked: `starts live multi-container Service Bus Emulator stack via proc/net/clock effects`
+
+### `tc_start_servicebus() -> ServiceBusStack`
+Convenience wrapper around `tc_start_servicebus_with_config("")` using the Emulator's built-in
+default `Config.json`.
+- Unchecked: `starts live multi-container Service Bus Emulator stack via proc/net/clock effects`
+
+### `tc_stop_servicebus(st: ServiceBusStack) -> bool`
+Stops and removes the Service Bus Emulator container, SQL Server container, and bridge network in `st`.
+- Returns `not st.ok`
+- Unchecked: `tears down live multi-container Service Bus Emulator stack via proc effect`
+
+### `tc_with_servicebus(body: ContainerTestFn) -> int`
+Starts an ephemeral multi-container **Azure Service Bus Emulator** stack via `tc_start_servicebus`,
+invokes `body(st.emu)`, dumps emulator logs on non-zero exit, and always tears down the stack via
+`tc_stop_servicebus`.
+- Unchecked: `orchestrates live multi-container Service Bus Emulator lifecycle via proc/net/clock effects`

@@ -29,12 +29,13 @@ Import only the connectors your service uses—unused broker drivers are never l
 | :--- | :--- | :--- | :--- |
 | **`ext/weir/conn_kafka`** | `kafka_source_poll(ingest, cfg, topic, part, start_off, sig_id)` | `kafka_sink_write(cfg, topic, part, codec)` | Maintains offset cursor outside `arena_scope`; advances offset only after `ingest(ev) >= 0`. |
 | **`ext/weir/conn_amqp`** | `amqp_source_poll(ingest, cfg, queue, sig_id)` | `amqp_sink_write(cfg, exchange, routing_key)` | Pulls via AMQP 0-9-1 `Basic.Get` and sends `Basic.Ack` only after successful ingestion. |
+| **`ext/weir/conn_servicebus`** | `servicebus_source_poll(...)` / `servicebus_session_source_poll(...)` | `servicebus_sink_write(...)` / `servicebus_session_sink_write(...)` | Consumes standard & **Session Mode** (`RequiresSession: true`) Azure Service Bus Queues & Topic Subscriptions over OASIS AMQP 1.0 (`ext/servicebus`) in Peek-Lock FIFO mode (`sb_complete` / `sb_abandon` / `sb_release_session`) and forwards `out_key` (`SessionId`) & `out_headers_kv` (`ApplicationProperties`). |
 | **`ext/weir/conn_nats`** | `nats_source_poll(ingest, cfg, subject, queue_group, sig_id)` | `nats_sink_write(cfg, subject)` | Preserves NATS headers (`out_headers_kv`) for W3C `traceparent` and decision metadata. |
 | **`ext/weir/conn_jobs`** | `sqlite_jobs_source_poll(ingest, db_dir, db_file, queue, worker_id, lease_ms, sig_id)` | `sqlite_outbox_sink_write(db_dir, db_file, topic)` | Claims durable `ext/jobs` rows with lease heartbeats and acks/fails atomically; outbox writer makes an ideal crash-safe DLQ sink. |
 | **`ext/weir/conn_http`** | Built into `ext/weir/http_host` (`POST /webhooks/:signal_id`) | `webhook_sink_write(url, timeout_ms)` | Outbound HTTP/HTTPS POST forwarding `X-Weir-Key` and `out_payload`. |
 | **Built-in Timers** | `weir_host_spawn_interval(...)` / `weir_host_spawn_cron(...)` | — | Cancel-aware interval and 5-field cron pollers (e.g., periodic inbox checks, reconciliation sweeps). |
 
-Writing a custom connector (e.g., IMAP email polling, Azure Service Bus, or an S3 bucket watcher) is just a single `SourcePollFn` lambda that reads a batch, wraps each item in `env::envelope_new(...)`, calls `(call_fn ingest ev)`, and returns the processed count or `env::STEP_TRANSIENT` / `env::STEP_FATAL`.
+Writing a custom connector (e.g., IMAP email polling, Cosmos change feed, or an S3 bucket watcher) is just a single `SourcePollFn` lambda that reads a batch, wraps each item in `env::envelope_new(...)`, calls `(call_fn ingest ev)`, and returns the processed count or `env::STEP_TRANSIENT` / `env::STEP_FATAL`.
 
 ---
 

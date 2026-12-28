@@ -1,0 +1,376 @@
+; High-level Azure Service Bus AMQP 1.0 messaging & Session Mode API (`ext/servicebus/client`).
+(module ext/servicebus/client
+  (use std/core/cursor as cur)
+  (use std/time/clock as clk)
+  (use std/net/tcp as tcp)
+  (use ext/tls/conn as tls)
+  (use ext/cel/eval as ceval)
+  (use ext/servicebus/amqp1_codec as ac)
+  (use ext/servicebus/auth as au)
+  (use ext/servicebus/wire as wr)
+  (use ext/servicebus/wire_session as ws)
+  (use ext/servicebus/session as sess)
+
+  (struct SbMessage
+    (field ok bool)
+    (field empty bool)
+    (field delivery_id i64)
+    (field delivery_tag bytes)
+    (field message_id bytes)
+    (field subject bytes)
+    (field correlation_id bytes)
+    (field content_type bytes)
+    (field session_id bytes)
+    (field app_props_kv bytes)
+    (field body bytes)
+    (field error_msg bytes))
+
+  (fn sb_config_default
+    (params (ref host bytes) (val port i64) (ref key_name bytes) (ref key_value bytes))
+    (eff alloc)
+    (ens (and (eq (get result port) port) (not (get result use_tls))))
+    (ret sess::SbConfig)
+    (body
+      (let tc (call tls::tls_config_default))
+      (ret (new sess::SbConfig host port key_name key_value "" "" false tc 10000))))
+
+  (fn sb_config_tls
+    (params (ref host bytes) (val port i64) (ref key_name bytes) (ref key_value bytes) (val tls_cfg tls::TlsConfig))
+    (eff alloc)
+    (ens (and (eq (get result port) port) (get result use_tls)))
+    (ret sess::SbConfig)
+    (body
+      (ret (new sess::SbConfig host port key_name key_value "" "" true tls_cfg 10000))))
+
+  (fn sb_config_from_connection_string
+    (params (ref conn_str bytes) (val tls_cfg tls::TlsConfig))
+    (eff alloc)
+    (ens (implies (eq (len conn_str) 0) (eq (get result port) 0)))
+    (ret sess::SbConfig)
+    (body
+      (let p (call au::sb_parse_connection_string conn_str))
+      (if (not (get p ok))
+        (then (ret (new sess::SbConfig "" 0 "" "" "" "" false tls_cfg 10000))))
+      (ret (new sess::SbConfig (get p host) (get p port) (get p key_name) (get p key_value) "" (get p entity_path) (get p use_tls) tls_cfg 10000))))
+
+  (fn sb_config_with_bearer_token
+    (params (ref cfg sess::SbConfig) (ref jwt_token bytes))
+    (eff alloc)
+    (ens (and (eq (get result port) (get cfg port)) (eq (get result use_tls) (get cfg use_tls))))
+    (ret sess::SbConfig)
+    (body
+      (ret (new sess::SbConfig (get cfg host) (get cfg port) (get cfg key_name) (get cfg key_value) jwt_token
+                         (get cfg entity_path) (get cfg use_tls) (get cfg tls_cfg) (get cfg timeout_ms)))))
+
+  (fn empty_msg
+    (params (val is_empty bool) (ref err bytes))
+    (eff alloc)
+    (ens (not (get result ok)))
+    (ret SbMessage)
+    (body
+      (ret (new SbMessage false is_empty -1 "" "" "" "" "" "" "" "" err))))
+
+  (fn sb_connect
+    (params (ref cfg sess::SbConfig))
+    (eff alloc clock fs net rng)
+    (ens (implies (or (lt (get cfg port) 1) (gt (get cfg port) 65535)) (not (get result ok))))
+    (ret sess::SbConn)
+    (body (ret (call sess::sb_session_connect cfg))))
+
+  (fn sb_is_open
+    (params (ref conn sess::SbConn))
+    (eff)
+    (ens (eq result (get conn ok)))
+    (ret bool)
+    (body (ret (get conn ok))))
+
+  (fn sb_last_error
+    (params (ref conn sess::SbConn))
+    (eff)
+    (ret bytes)
+    (body (ret (get conn last_err))))
+
+  (fn sb_active_session_id
+    (params (ref conn sess::SbConn))
+    (eff)
+    (ret bytes)
+    (body (ret (get conn rx_session_id))))
+
+  (fn sb_close
+    (params (mut conn sess::SbConn))
+    (eff alloc net)
+    (ens (not (get conn ok)))
+    (ret unit)
+    (body (do (call sess::sb_session_close conn)) (ret)))
+
+  (fn sb_cbs_auth
+    (params (mut conn sess::SbConn) (ref entity_path bytes))
+    (eff alloc clock net)
+    (ens (implies (not (old (get conn ok))) (not result)))
+    (ret bool)
+    (body (ret (call sess::sb_session_cbs_auth conn entity_path))))
+
+  (fn sb_send_session
+    (params (mut conn sess::SbConn) (ref entity_path bytes) (ref session_id bytes) (ref message_id bytes)
+            (ref subject bytes) (ref correlation_id bytes) (ref content_type bytes)
+            (ref app_props_kv bytes) (ref body bytes))
+    (eff alloc clock net)
+    (ens (implies (not (old (get conn ok))) (not result)))
+    (ret bool)
+    (body
+      (if (or (not (get conn ok)) (eq (len entity_path) 0)) (then (ret false)))
+      (if (not (call cur::bytes_eq (get conn last_auth_entity) entity_path))
+        (then (if (not (call sess::sb_session_cbs_auth conn entity_path)) (then (ret false)))))
+      (let h (get conn next_handle))
+      (if (or (lt h 0) (gt h 1000000000)) (then (ret false)))
+      (set_field conn next_handle (add h 1))
+      (let lname (call sess::sb_format_link_name "tx-" h))
+      (if (not (call sess::sb_tr_write conn (call wr::sb_attach_sender_frame lname h entity_path)))
+        (then (set_field conn last_err "sender Attach write failed") (ret false)))
+      (let_mut got_att false)
+      (let_mut got_fl false)
+      (let_mut st 0)
+      (while (inv (and (ge st 0) (le st 8))) (decreases (sub 8 st)) (and (lt st 8) (or (not got_att) (not got_fl)))
+        (let fr (call sess::sb_read_frame conn))
+        (if (not (get fr ok)) (then (ret false)))
+        (let d (call ac::amqp1_read_descriptor (get fr payload) 0))
+        (if (and (get d ok) (eq (get d code) ac::DESC_ATTACH)) (then (set got_att true)))
+        (if (and (get d ok) (eq (get d code) ac::DESC_FLOW)) (then (set got_fl true)))
+        (if (and (get d ok) (eq (get d code) ac::DESC_DETACH))
+          (then (set_field conn last_err "broker detached sender link") (ret false)))
+        (set st (add st 1)))
+      (let did (get conn next_out_id))
+      (if (or (lt did 0) (gt did 1000000000)) (then (ret false)))
+      (set_field conn next_out_id (add did 1))
+      (let xf (call ws::sb_transfer_session_message_frame h did session_id message_id subject correlation_id content_type app_props_kv body))
+      (if (not (call sess::sb_tr_write conn xf)) (then (set_field conn last_err "Transfer write failed") (ret false)))
+      (let_mut accepted false)
+      (let_mut dsteps 0)
+      (while (inv (and (ge dsteps 0) (le dsteps 12))) (decreases (sub 12 dsteps)) (and (lt dsteps 12) (not accepted))
+        (let fr (call sess::sb_read_frame conn))
+        (if (not (get fr ok)) (then (ret false)))
+        (let disp (call wr::sb_parse_disposition_accepted (get fr payload)))
+        (if (eq disp 1) (then (set accepted true)))
+        (if (eq disp 0)
+          (then (set_field conn last_err "broker rejected message") (let _dt (call sess::sb_session_detach_and_drain conn h)) (ret false)))
+        (set dsteps (add dsteps 1)))
+      (let _det (call sess::sb_session_detach_and_drain conn h))
+      (ret (and accepted (get conn ok)))))
+
+  (fn sb_send_with_props
+    (params (mut conn sess::SbConn) (ref entity_path bytes) (ref message_id bytes) (ref subject bytes)
+            (ref correlation_id bytes) (ref content_type bytes) (ref app_props_kv bytes) (ref body bytes))
+    (eff alloc clock net)
+    (ens (implies (not (old (get conn ok))) (not result)))
+    (ret bool)
+    (body (ret (call sb_send_session conn entity_path "" message_id subject correlation_id content_type app_props_kv body))))
+
+  (fn sb_send
+    (params (mut conn sess::SbConn) (ref entity_path bytes) (ref message_id bytes) (ref content_type bytes) (ref body bytes))
+    (eff alloc clock net)
+    (ens (implies (not (old (get conn ok))) (not result)))
+    (ret bool)
+    (body (ret (call sb_send_session conn entity_path "" message_id "" "" content_type "" body))))
+
+  (fn close_active_rx
+    (params (mut conn sess::SbConn))
+    (eff alloc net)
+    (ret bool)
+    (body
+      (if (not (get conn rx_open)) (then (ret true)))
+      (let old_h (get conn rx_handle))
+      (let ok_d (call sess::sb_session_detach_and_drain conn old_h))
+      (set_field conn rx_open false)
+      (set_field conn rx_session_mode false)
+      (set_field conn rx_session_id "")
+      (ret ok_d)))
+
+  (fn sb_release_session
+    (params (mut conn sess::SbConn))
+    (eff alloc net)
+    (ens (implies (not (get conn ok)) (not result)))
+    (ret bool)
+    (body
+      (if (not (get conn ok)) (then (ret false)))
+      (let ok (call close_active_rx conn))
+      (ret (and ok (get conn ok)))))
+
+  ; Returns 1 on attached, 0 on empty/no-session-available timeout, -1 on transport error.
+  (fn ensure_rx_link_mode
+    (params (mut conn sess::SbConn) (ref entity_path bytes) (val sess_mode bool) (ref session_id bytes) (val wait_ms i64))
+    (eff alloc clock net)
+    (ret i64)
+    (body
+      (let same_ent (and (get conn rx_open) (eq (get conn rx_session_mode) sess_mode) (call cur::bytes_eq (get conn rx_entity) entity_path)))
+      (if (and same_ent (or (not sess_mode) (eq (len session_id) 0) (call cur::bytes_eq (get conn rx_session_id) session_id)))
+        (then (ret 1)))
+      (if (get conn rx_open) (then (let _c (call close_active_rx conn))))
+      (if (not (call cur::bytes_eq (get conn last_auth_entity) entity_path))
+        (then (if (not (call sess::sb_session_cbs_auth conn entity_path)) (then (ret -1)))))
+      (let h (get conn next_handle))
+      (if (or (lt h 0) (gt h 1000000000)) (then (ret -1)))
+      (set_field conn next_handle (add h 1))
+      (let lname (call sess::sb_format_link_name (select sess_mode "srx-" "rx-") h))
+      (let att (select sess_mode
+        (call ws::sb_attach_session_receiver_frame lname h entity_path session_id true)
+        (call wr::sb_attach_receiver_frame lname h entity_path true)))
+      (if (not (call sess::sb_tr_write conn att))
+        (then (set_field conn last_err "receiver Attach write failed") (ret -1)))
+      (let start_ms (call clk::mono_ms))
+      (let sfd (call sess::sb_conn_sock_fd conn))
+      (let_mut st 0)
+      (while (inv (and (ge st 0) (le st 32))) (decreases (sub 32 st)) (lt st 32)
+        (let now_ms (call clk::mono_ms))
+        (let el (select (and (ge now_ms start_ms) (ge start_ms 0)) (sub now_ms start_ms) 0))
+        (let rem (sub wait_ms (select (gt el wait_ms) wait_ms el)))
+        (if (le rem 0)
+          (then (let _dt (call sess::sb_session_detach_and_drain conn h)) (ret 0)))
+        (let pr (call tcp::poll_ready sfd false (select (gt rem 250) 250 rem)))
+        (if (lt pr 0) (then (set_field conn ok false) (set_field conn last_err "attach poll error") (ret -1)))
+        (if (gt pr 0)
+          (then
+            (let fr (call sess::sb_read_frame conn))
+            (if (not (get fr ok)) (then (ret -1)))
+            (let d (call ac::amqp1_read_descriptor (get fr payload) 0))
+            (if (and (get d ok) (eq (get d code) ac::DESC_ATTACH))
+              (then
+                (let rh (call wr::sb_parse_attach_handle (get fr payload)))
+                (let srv_sid (select sess_mode (call ws::sb_parse_attach_session_id (get fr payload)) ""))
+                (let locked_sid (select (gt (len srv_sid) 0) srv_sid session_id))
+                (set_field conn rx_open true)
+                (set_field conn rx_handle h)
+                (set_field conn rx_remote_handle (select (ge rh 0) rh h))
+                (set_field conn rx_entity entity_path)
+                (set_field conn rx_session_mode sess_mode)
+                (set_field conn rx_session_id locked_sid)
+                (set_field conn rx_deliv_cnt 0)
+                (ret 1)))
+            (if (and (get d ok) (eq (get d code) ac::DESC_DETACH))
+              (then (set_field conn rx_open false) (ret 0)))))
+        (set st (add st 1)))
+      (let _dt2 (call sess::sb_session_detach_and_drain conn h))
+      (ret 0)))
+
+  (fn receive_core
+    (params (mut conn sess::SbConn) (ref entity_path bytes) (val sess_mode bool) (ref session_id bytes) (val timeout_ms i64))
+    (eff alloc clock net)
+    (ens (implies (not (get conn ok)) (not (get result ok))))
+    (ret SbMessage)
+    (body
+      (if (or (not (get conn ok)) (eq (len entity_path) 0))
+        (then (ret (call empty_msg false "connection not open"))))
+      (let wait_ms (select (lt timeout_ms 10) 10 (select (gt timeout_ms 60000) 60000 timeout_ms)))
+      (let att_rc (call ensure_rx_link_mode conn entity_path sess_mode session_id wait_ms))
+      (if (eq att_rc 0) (then (ret (call empty_msg true "empty"))))
+      (if (lt att_rc 0) (then (ret (call empty_msg false (get conn last_err)))))
+      (let rxh (get conn rx_handle))
+      (let nin (get conn next_in_id))
+      (let nout (get conn next_out_id))
+      (let dcnt (get conn rx_deliv_cnt))
+      (if (or (lt rxh 0) (lt nin 0) (lt nout 0) (lt dcnt 0))
+        (then (ret (call empty_msg false "invalid AMQP 1.0 receiver state"))))
+      (if (not (call sess::sb_tr_write conn (call wr::sb_flow_frame nin nout rxh dcnt 1)))
+        (then (ret (call empty_msg false "receiver Flow write failed"))))
+      (let start_ms (call clk::mono_ms))
+      (let sfd (call sess::sb_conn_sock_fd conn))
+      (let_mut rounds 0)
+      (while (inv (and (ge rounds 0) (le rounds 64))) (decreases (sub 64 rounds)) (lt rounds 64)
+        (let now_ms (call clk::mono_ms))
+        (let elapsed (select (and (ge now_ms start_ms) (ge start_ms 0)) (sub now_ms start_ms) 0))
+        (let rem (sub wait_ms (select (gt elapsed wait_ms) wait_ms elapsed)))
+        (if (le rem 0)
+          (then (let _c (call close_active_rx conn)) (ret (call empty_msg true "empty"))))
+        (let pr (call tcp::poll_ready sfd false (select (gt rem 250) 250 rem)))
+        (if (lt pr 0)
+          (then (set_field conn ok false) (set_field conn last_err "socket poll error") (ret (call empty_msg false "socket poll error"))))
+        (if (gt pr 0)
+          (then
+            (let fr (call sess::sb_read_frame conn))
+            (if (not (get fr ok)) (then (ret (call empty_msg false (get conn last_err)))))
+            (let d (call ac::amqp1_read_descriptor (get fr payload) 0))
+            (if (and (get d ok) (eq (get d code) ac::DESC_TRANSFER))
+              (then
+                (let tr (call wr::sb_parse_transfer (get fr payload)))
+                (if (and (get tr ok) (eq (get tr handle) (get conn rx_remote_handle)))
+                  (then
+                    (let rdid (get tr delivery_id))
+                    (if (and (ge rdid 0) (lt rdid 1000000000)) (then (set_field conn next_in_id (add rdid 1))))
+                    (let cur_dc (get conn rx_deliv_cnt))
+                    (if (and (ge cur_dc 0) (lt cur_dc 1000000000)) (then (set_field conn rx_deliv_cnt (add cur_dc 1))))
+                    (if (not (get conn ok)) (then (ret (call empty_msg false (get conn last_err)))))
+                    (let m_sid (select (gt (len (get tr session_id)) 0) (get tr session_id) (get conn rx_session_id)))
+                    (ret (new SbMessage true false rdid (get tr delivery_tag)
+                              (get tr message_id) (get tr subject) (get tr correlation_id)
+                              (get tr content_type) m_sid (get tr app_props_kv) (get tr body) ""))))))
+            (if (and (get d ok) (eq (get d code) ac::DESC_DETACH))
+              (then (set_field conn rx_open false) (set_field conn rx_session_mode false) (set_field conn rx_session_id "")
+                    (ret (call empty_msg (select sess_mode true false) "receiver detached by broker"))))))
+        (set rounds (add rounds 1)))
+      (let _c2 (call close_active_rx conn))
+      (ret (call empty_msg true "empty"))))
+
+  (fn sb_receive
+    (params (mut conn sess::SbConn) (ref entity_path bytes) (val timeout_ms i64))
+    (eff alloc clock net)
+    (ens (implies (not (get conn ok)) (not (get result ok))))
+    (ret SbMessage)
+    (body (ret (call receive_core conn entity_path false "" timeout_ms))))
+
+  (fn sb_receive_session
+    (params (mut conn sess::SbConn) (ref entity_path bytes) (ref session_id bytes) (val timeout_ms i64))
+    (eff alloc clock net)
+    (ens (implies (not (get conn ok)) (not (get result ok))))
+    (ret SbMessage)
+    (body (ret (call receive_core conn entity_path true session_id timeout_ms))))
+
+  (fn sb_complete
+    (params (mut conn sess::SbConn) (val delivery_id i64))
+    (eff alloc net)
+    (ens (implies (not (old (get conn ok))) (not result)))
+    (ret bool)
+    (body
+      (if (or (not (get conn ok)) (lt delivery_id 0)) (then (ret false)))
+      (ret (call sess::sb_tr_write conn (call wr::sb_disposition_frame delivery_id wr::OUTCOME_ACCEPTED "" "")))))
+
+  (fn sb_abandon
+    (params (mut conn sess::SbConn) (val delivery_id i64))
+    (eff alloc net)
+    (ens (implies (not (old (get conn ok))) (not result)))
+    (ret bool)
+    (body
+      (if (or (not (get conn ok)) (lt delivery_id 0)) (then (ret false)))
+      (ret (call sess::sb_tr_write conn (call wr::sb_disposition_frame delivery_id wr::OUTCOME_ABANDON "" "")))))
+
+  (fn sb_dead_letter
+    (params (mut conn sess::SbConn) (val delivery_id i64) (ref reason bytes) (ref description bytes))
+    (eff alloc net)
+    (ens (implies (not (old (get conn ok))) (not result)))
+    (ret bool)
+    (body
+      (if (or (not (get conn ok)) (lt delivery_id 0)) (then (ret false)))
+      (ret (call sess::sb_tr_write conn (call wr::sb_disposition_frame delivery_id wr::OUTCOME_DEAD_LETTER reason description)))))
+
+  (fn sb_receive_cel
+    (params (mut conn sess::SbConn) (ref entity_path bytes) (ref cel_expr bytes) (val max_skip i64) (val abandon_skipped bool) (val timeout_ms i64))
+    (eff alloc clock net)
+    (ens (implies (not (old (get conn ok))) (not (get result ok))))
+    (ret SbMessage)
+    (body
+      (if (not (get conn ok)) (then (ret (call empty_msg false "connection not open"))))
+      (let lim (select (lt max_skip 0) 0 (select (gt max_skip 256) 256 max_skip)))
+      (let_mut seen 0)
+      (while (inv (and (ge seen 0) (le seen (add lim 1)))) (decreases (sub (add lim 1) seen)) (le seen lim)
+        (let m (call sb_receive conn entity_path timeout_ms))
+        (if (not (get m ok)) (then (ret m)))
+        (let ev (call ceval::eval_json_bool cel_expr (get m body)))
+        (if (eq ev 1) (then (ret m)))
+        (if (lt ev 0)
+          (then
+            (let _ab (call sb_abandon conn (get m delivery_id)))
+            (ret (call empty_msg false "invalid CEL expression"))))
+        (if abandon_skipped
+          (then (let _a (call sb_abandon conn (get m delivery_id))))
+          (else (let _c (call sb_complete conn (get m delivery_id)))))
+        (set seen (add seen 1)))
+      (ret (call empty_msg false "max_skip exceeded without CEL match"))))
+)

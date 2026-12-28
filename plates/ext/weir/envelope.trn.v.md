@@ -14,6 +14,7 @@ cron/interval pollers, durable `ext/jobs` queues, and HTTP API ingestion) and si
 - `SRC_JOBS = 5`
 - `SRC_HTTP_API = 6`
 - `SRC_CUSTOM = 7`
+- `SRC_SERVICEBUS = 8`
 - `SINK_KAFKA = 0`
 - `SINK_AMQP = 1`
 - `SINK_NATS = 2`
@@ -22,6 +23,7 @@ cron/interval pollers, durable `ext/jobs` queues, and HTTP API ingestion) and si
 - `SINK_JOBS = 5`
 - `SINK_DLQ = 6`
 - `SINK_CUSTOM = 7`
+- `SINK_SERVICEBUS = 8`
 - `WORKER_STARTING = 0`
 - `WORKER_HEALTHY = 1`
 - `WORKER_BACKOFF = 2`
@@ -96,8 +98,8 @@ stateDiagram-v2
 ## Behavior
 
 ### `source_kind_name(kind: int) -> bytes`
-Maps a `SRC_*` constant (`0..=7`) to its canonical lowercase label (`"kafka"`, `"amqp"`,
-`"nats"`, `"webhook"`, `"cron"`, `"jobs"`, `"http_api"`, `"custom"`).
+Maps a `SRC_*` constant (`0..=8`) to its canonical lowercase label (`"kafka"`, `"amqp"`,
+`"nats"`, `"webhook"`, `"cron"`, `"jobs"`, `"http_api"`, `"custom"`, `"servicebus"`).
 - Returns `len(result) >= 4`
 
 | kind | returns |
@@ -110,11 +112,12 @@ Maps a `SRC_*` constant (`0..=7`) to its canonical lowercase label (`"kafka"`, `
 | 5 | "jobs" |
 | 6 | "http_api" |
 | 7 | "custom" |
+| 8 | "servicebus" |
 | 99 | "custom" |
 
 ### `sink_kind_name(kind: int) -> bytes`
-Maps a `SINK_*` constant (`0..=7`) to its canonical lowercase label (`"kafka"`, `"amqp"`,
-`"nats"`, `"webhook"`, `"sql"`, `"jobs"`, `"dlq"`, `"custom"`).
+Maps a `SINK_*` constant (`0..=8`) to its canonical lowercase label (`"kafka"`, `"amqp"`,
+`"nats"`, `"webhook"`, `"sql"`, `"jobs"`, `"dlq"`, `"custom"`, `"servicebus"`).
 - Returns `len(result) >= 3`
 
 | kind | returns |
@@ -127,6 +130,7 @@ Maps a `SINK_*` constant (`0..=7`) to its canonical lowercase label (`"kafka"`, 
 | 5 | "jobs" |
 | 6 | "dlq" |
 | 7 | "custom" |
+| 8 | "servicebus" |
 | 99 | "custom" |
 
 ### `worker_state_name(state: int) -> bytes`
@@ -197,9 +201,9 @@ else `CRIT_DEGRADABLE` (`0`).
 - Returns `(criticality != 0 implies result.criticality == 1) and (criticality == 0 implies result.criticality == 0) and result.base_backoff_ms == p.base_backoff_ms and result.max_backoff_ms == p.max_backoff_ms`
 
 ### `envelope_new(signal_id: bytes, source_kind: int, channel: bytes, key: bytes, traceparent: bytes, amount: int, headers_kv: bytes, payload_json: bytes, received_at_ms: int) -> SignalEnvelope`
-Creates a normalized `SignalEnvelope` with `source_kind` clamped to `0..=7` and `amount` clamped
+Creates a normalized `SignalEnvelope` with `source_kind` clamped to `0..=8` and `amount` clamped
 to `0..=1000000000`.
-- Returns `0 <= result.source_kind <= 7 and 0 <= result.amount <= 1000000000`
+- Returns `0 <= result.source_kind <= 8 and 0 <= result.amount <= 1000000000`
 
 ### `route_result_new(valve_node: bytes, dest_node: bytes, dlq_node: bytes, sink_id: bytes, out_key: bytes, out_payload: bytes, out_headers_kv: bytes, amount: int) -> RouteResult`
 Creates a normal (non-DLQ) `RouteResult` produced by a Valve / rules-engine router with `amount`

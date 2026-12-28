@@ -64,12 +64,22 @@ Configures in-container `exec` exit-code-0 readiness waiting with newline-separa
 Sets the `terrane.tc.suite` label value on `spec`.
 - Returns `result.exposed_port == spec.exposed_port and len(result.label_val) == len(label_val)`
 
+### `tc_spec_with_network(spec: ContainerSpec, network_name: bytes, container_name: bytes) -> ContainerSpec`
+Attaches `spec` to bridge network `network_name` (`--network`) and optional DNS alias/name
+`container_name` (`--name`) when non-empty and free of control/newline characters.
+- Returns `result.exposed_port == spec.exposed_port`
+
+### `tc_spec_with_mount(spec: ContainerSpec, mount_spec: bytes) -> ContainerSpec`
+Appends a bind mount specification (`-v <mount_spec>`) to `spec.mount_lines` when non-empty and
+free of control/newline characters.
+- Returns `result.exposed_port == spec.exposed_port and len(result.mount_lines) >= len(spec.mount_lines)`
+
 ### `tc_build_run_argv(spec: ContainerSpec) -> bytes`
-Builds the NUL-delimited `argv` for `<cli> run -d --rm --label terrane.testcontainer=1 --label terrane.tc.suite=<label> -p 127.0.0.1::<port> [-e K=V ...] <image> [cmd_args...]`.
+Builds the NUL-delimited `argv` for `<cli> run -d --rm --label terrane.testcontainer=1 [--label terrane.tc.suite=<label>] [--network <net>] [--name <name>] -p 127.0.0.1::<port> [-v <mount> ...] [-e K=V ...] <image> [cmd_args...]`.
 Returns `""` fail-closed when `spec.image` is empty, `spec.exposed_port` is outside `1..=65535`,
 or the encoded `argv` would exceed `MAX_ARGV_BYTES` (`1900`) or `MAX_ARGV_ITEMS` (`60`).
 - Returns `len(result) <= 1900`
-- When `1 <= spec.exposed_port <= 65535 and len(spec.image) == 1 and load_u8(spec.image, 0) >= 32 and len(spec.env_lines) == 0 and len(spec.cmd_lines) == 0 and len(spec.label_val) == 0`, returns `len(result) > 0`
+- When `1 <= spec.exposed_port <= 65535 and len(spec.image) == 1 and load_u8(spec.image, 0) >= 32 and len(spec.env_lines) == 0 and len(spec.cmd_lines) == 0 and len(spec.label_val) == 0 and len(spec.network_name) == 0 and len(spec.container_name) == 0 and len(spec.mount_lines) == 0`, returns `len(result) > 0`
 
 ### `tc_build_exec_argv(container_id: bytes, exec_lines: bytes) -> bytes`
 Builds the NUL-delimited `argv` for `<cli> exec <container_id> <arg0> <arg1> ...` from
