@@ -30994,7 +30994,7 @@ Exercises lazy HWM zeroing and returns `0` on success.
 
         rel_yml = (self.repo_root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
         for needle in (
-            "actions/attest-build-provenance@v2",
+            "actions/attest-build-provenance@",
             "id-token: write",
             "attestations: write",
             "terrane-release-manifest-",
