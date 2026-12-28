@@ -103,31 +103,16 @@ Browse [`examples/`](https://github.com/bradwestness/terrane/tree/main/examples)
 
 ## Documentation
 
-### Start Here
-- **[Full Documentation Portal](https://terrane.westness.cc/docs/)** — Hosted, searchable production guides for Terrane, Pave, Weir, and all **45** extension plates & **2** FFI plates (**47** GHCR-published Plates)
-- **[Getting Started](https://terrane.westness.cc/docs/Getting-Started.html)** — 5-minute tutorial: install, scaffold, watch Z3 catch a bug, build native / `FROM scratch` OCI, and connect your AI agent
-- **[Playground & Monograph](https://terrane.westness.cc)** — Interactive in-browser Wasm compiler + `z3.wasm` verifier with live counterexamples, split `.trn` editing, and shareable URL permalinks
+Browse the full searchable documentation portal at **[terrane.westness.cc/docs/](https://terrane.westness.cc/docs/)**, or jump straight to a section:
 
-### Guides
-- **[Building Apps & Extensions (`plates/ext/`)](https://terrane.westness.cc/docs/Building-Apps.html)** — `## Config`/`## Services`/`## Routes`, HTTP middleware, SQL/NoSQL, `ext/cache`, `ext/jobs`, `ext/decision`, OpenTelemetry, Polyglot `.wasm`, and cross-compilation
-- **[GraphQL, OData v4 & Unified `QueryPlan + CEL1`](https://terrane.westness.cc/docs/Ext-GraphQL-OData-and-API-Query.html)** — `ext/query`, `ext/graphql`, `ext/odata`, declarative `## GraphQL` / `## OData` codegen (`terrane gen`), CEL auth/RLS pushdown, zero-CDN Playgrounds, and `.http` companions
-- **[Docker, Compose & OCI Images](https://terrane.westness.cc/docs/Docker-and-Containers.html)** — Daemonless `FROM scratch` OCI tarballs (`terrane bundle --target oci|oci-multi`), direct GHCR image push, `terrane gen docker`, and `terrane dev --compose`
-- **[Pave Framework Family (Web · Desktop · Mobile)](https://terrane.westness.cc/docs/Pave-Web-Framework.html)** ([Monograph](https://terrane.westness.cc/pave.html)) — Agent-assisted `terrane init --pave` / `--api`, compile-time verified `views/*.{html,xml,svg}`, `~27 KB` Wasm HATEOAS, Light-DOM `<pave-*>` Web Components, OIDC, pluggable multi-pod storage & PubSub backplanes, plus **[Pave Desktop & Mobile](https://terrane.westness.cc/docs/Pave-Desktop.html)** (Linux/macOS/Windows OS WebViews + D-Bus SNI tray + Android APK + iOS `XCFramework`)
-- **[Weir Event-Processing Framework](https://terrane.westness.cc/docs/Weir.html)** ([Monograph](https://terrane.westness.cc/weir.html)) — Multi-source / multi-sink `WeirHost` runtime (Kafka, AMQP, Azure Service Bus, NATS, webhooks, cron, durable `ext/jobs`) with per-worker fault isolation, custom HTTP APIs in the same binary, deterministic `ext/rules` + vendor-agnostic `ext/decision` models, `terrane init --weir`, `terrane gen weir`, and interactive `/simulate` Control-Plane UI
-- **[MCP Compiler Oracle](https://terrane.westness.cc/docs/MCP-Oracle.html)** · **[Editor, Tree-sitter & LSP Setup](https://terrane.westness.cc/docs/Editor-Setup.html)** — Connect Claude Code, Cursor, VS Code, Neovim, Helix, or Zed to `terrane mcp` (13 tools) and `terrane lsp`
-
-### Reference
-- **[CLI Reference](https://terrane.westness.cc/docs/CLI-Reference.html)** — Every `terrane` command (35 subcommands, 86 flags), exit code, and environment variable
-- **[Human Spec Format (`.trn.v.md`)](https://terrane.westness.cc/docs/Spec-Format.html)** — Permissions, limits, contracts, quantifiers, tables, fuzzing, and executable Mermaid diagrams
-- **[Terrane Language Reference (`.trn`)](https://terrane.westness.cc/docs/Language-Reference.html)** — Canonical SSA/ANF syntax, types, ownership modes, `arena_scope`, host ops, and diagnostic codes
-- **[Standard Library & Async](https://terrane.westness.cc/docs/Standard-Library-and-Async.html)** — Capability-stratified `std/` (**97** terranes / **1,049** exports across **23** sub-plates, bundled with every release), structured `scope`/`join`/`race`, and DST
-- **[Generated API Reference](https://terrane.westness.cc/api/)** — Searchable static HTML API docs for all Plates
-
-### Concepts & Internals
-- **[Agentic Confidence (5 Pillars)](https://terrane.westness.cc/docs/Agentic-Confidence.html)** · **[Terranes & Plates](https://terrane.westness.cc/docs/Modules-and-Packages.html)** · **[Verification, Wasm & Native AOT](https://terrane.westness.cc/docs/Verification-and-Wasm.html)** · **[VerifiedMark `0.5` Conformance](https://terrane.westness.cc/docs/Spec-Format-Specification.html)**
-- **[Compatibility & Support Policy](https://terrane.westness.cc/docs/Compatibility-Policy.html)** · **[Security & 1.0 TCB Threat Model](https://terrane.westness.cc/docs/Security-and-Threat-Model.html)** — Stability guarantees, supported platforms, continuous TCB fuzzing, and SLSA release provenance (`gh attestation verify`)
-- **[Contributing & Self-Hosting](https://terrane.westness.cc/docs/Contributing-and-Self-Hosting.html)** — Building from source (`Stage 0 -> Stage 1 == Stage 2`), 12-pass `.wasm` seeds, and PR verification gates
-- **[ROADMAP.md](https://github.com/bradwestness/terrane/blob/main/ROADMAP.md)** · **[CHANGELOG.md](https://github.com/bradwestness/terrane/blob/main/CHANGELOG.md)**
+| Topic | Entry Point |
+| :--- | :--- |
+| **Start Here** | **[Getting Started (5-min Tour)](https://terrane.westness.cc/docs/Getting-Started.html)** · **[Live Browser Workbench](https://terrane.westness.cc/#playground)** · **[Editor, Tree-sitter & LSP](https://terrane.westness.cc/docs/Editor-Setup.html)** |
+| **Apps & Extensions** | **[Building Apps](https://terrane.westness.cc/docs/Building-Apps.html)** · **[Extensions Directory (47 GHCR Plates)](https://terrane.westness.cc/docs/Extensions.html)** · **[GraphQL & OData v4](https://terrane.westness.cc/docs/Ext-GraphQL-OData-and-API-Query.html)** · **[Docker & OCI](https://terrane.westness.cc/docs/Docker-and-Containers.html)** |
+| **Frameworks** | **[Pave (Web · Desktop · Mobile)](https://terrane.westness.cc/pave.html)** ([Docs](https://terrane.westness.cc/docs/Pave-Web-Framework.html)) · **[Weir (Event Routing, Rules & Decisions)](https://terrane.westness.cc/weir.html)** ([Docs](https://terrane.westness.cc/docs/Weir.html)) |
+| **Reference** | **[Human Spec (`.trn.v.md`)](https://terrane.westness.cc/docs/Spec-Format.html)** · **[Language (`.trn`)](https://terrane.westness.cc/docs/Language-Reference.html)** · **[CLI Reference](https://terrane.westness.cc/docs/CLI-Reference.html)** · **[Stdlib (97 Modules)](https://terrane.westness.cc/docs/Standard-Library-and-Async.html)** · **[API Docs](https://terrane.westness.cc/api/)** |
+| **Agents & MCP** | **[MCP Compiler Oracle (`terrane mcp`)](https://terrane.westness.cc/docs/MCP-Oracle.html)** · **[Agentic Confidence (5 Pillars)](https://terrane.westness.cc/docs/Agentic-Confidence.html)** |
+| **Security & Governance** | **[1.0 Compatibility Policy](https://terrane.westness.cc/docs/Compatibility-Policy.html)** · **[Security & TCB Threat Model](https://terrane.westness.cc/docs/Security-and-Threat-Model.html)** · **[Contributing & Self-Hosting](https://terrane.westness.cc/docs/Contributing-and-Self-Hosting.html)** · **[ROADMAP](https://github.com/bradwestness/terrane/blob/main/ROADMAP.md)** · **[CHANGELOG](https://github.com/bradwestness/terrane/blob/main/CHANGELOG.md)** |
 
 ## Community
 

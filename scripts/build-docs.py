@@ -14,6 +14,7 @@ LUCIDE_MENU = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" vi
 LUCIDE_COPY = '<svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>'
 LUCIDE_CHEVRON_LEFT = '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>'
 LUCIDE_CHEVRON_RIGHT = '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>'
+LUCIDE_CHEVRON_DOWN = '<svg class="docs-nav-chevron" xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>'
 LUCIDE_EXT = '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>'
 LUCIDE_MOON = '<svg class="icon-moon" xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>'
 LUCIDE_SUN = '<svg class="icon-sun" xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>'
@@ -137,15 +138,26 @@ def split_table_row(line: str) -> list[str]:
     buf: list[str] = []
     i = 0
     in_code = False
+    wiki_depth = 0
     while i < len(s):
         ch = s[i]
         if ch == "`":
             in_code = not in_code
             buf.append(ch)
+        elif not in_code and s[i : i + 2] == "[[":
+            wiki_depth += 1
+            buf.append("[[")
+            i += 2
+            continue
+        elif not in_code and wiki_depth > 0 and s[i : i + 2] == "]]":
+            wiki_depth -= 1
+            buf.append("]]")
+            i += 2
+            continue
         elif ch == "\\" and i + 1 < len(s) and s[i + 1] == "|":
             buf.append("|")
             i += 1
-        elif ch == "|" and not in_code:
+        elif ch == "|" and not in_code and wiki_depth == 0:
             parts.append("".join(buf).strip())
             buf = []
         else:
@@ -363,7 +375,8 @@ def render_page(
     description: str,
 ) -> str:
     sidebar_parts: list[str] = []
-    for sec_name, items in sections:
+    for sec_idx, (sec_name, items) in enumerate(sections):
+        has_active = any(it.page_slug == slug for it in items)
         lis = []
         for it in items:
             active = ' aria-current="page" class="active"' if it.page_slug == slug else ""
@@ -371,10 +384,21 @@ def render_page(
             rel = ' target="_blank" rel="noopener"' if ext else ""
             icon = f" {LUCIDE_EXT}" if ext else ""
             lis.append(f'<li><a href="{html.escape(it.href, quote=True)}"{active}{rel}>{html.escape(it.label)}{icon}</a></li>')
-        sidebar_parts.append(
-            f'<div class="docs-nav-group"><div class="docs-nav-title">{html.escape(sec_name)}</div>'
-            f'<ul>{"".join(lis)}</ul></div>'
-        )
+        if sec_idx == 0:
+            sidebar_parts.append(
+                f'<div class="docs-nav-group docs-nav-static"><div class="docs-nav-title">{html.escape(sec_name)}</div>'
+                f'<ul>{"".join(lis)}</ul></div>'
+            )
+        else:
+            open_attr = " open" if (has_active or (slug == "Home" and sec_name == "Guides")) else ""
+            sidebar_parts.append(
+                f'<details class="docs-nav-group"{open_attr}>'
+                f'<summary class="docs-nav-summary">'
+                f'<span class="docs-nav-summary-label">{html.escape(sec_name)}</span>'
+                f'<span class="docs-nav-summary-meta"><span class="docs-nav-count">{len(items)}</span>{LUCIDE_CHEVRON_DOWN}</span>'
+                f'</summary>'
+                f'<ul>{"".join(lis)}</ul></details>'
+            )
     sidebar_html = "\n".join(sidebar_parts)
 
     toc_items = []
@@ -493,7 +517,9 @@ def render_page(
         <footer class="docs-footer">
           <a href="{edit_url}" target="_blank" rel="noopener">Edit this page on GitHub {LUCIDE_EXT}</a>
           <span>·</span>
-          <a href="../api/index.html">Generated API Reference</a>
+          <a href="https://github.com/bradwestness/terrane/discussions" target="_blank" rel="noopener">Discussions {LUCIDE_EXT}</a>
+          <span>·</span>
+          <a href="../api/index.html">API Reference</a>
           <span>·</span>
           <a href="../pave.html">Pave</a>
           <span>·</span>

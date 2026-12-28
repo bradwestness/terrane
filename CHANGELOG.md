@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **Project Site, Interactive Workbench & Docs Portal Cleanup (`site/`, `scripts/build-docs.py`, `docs/`, `README.md`):**
+  - Replaced overloaded `Plate I` / mixed `Fig.` / `Exhibit` / `Listing` labels across `site/{index,pave,weir}.html` with consistent **`FIGURE 1`–`3`**, **`Example 1`–`3`**, and **`Interactive Workbench`**, synced all stale corpus counts (`VerifiedMark 0.5`, `441` modules, `109` Plates, `97` `std/` modules, `148` test suites), unified the top navbar, and removed duplicated left-rail and §8 doc links.
+  - Streamlined the Interactive Workbench (`site/index.html`, `site/playground.js`, `site/styles.css`, `scripts/build-site.sh`): removed the redundant second "Try 1-Click Demos" toolbar and duplicate "Apply Fix" button, shortened preset labels and spec headers, compacted the bug banner, and trimmed `Under the hood` to 4 focused tabs (`Passes`, `Agent .trn`, `SMT-LIB2`, `WIT`).
+  - Made the Docs Portal sidebar groups collapsible via zero-JS `<details>` disclosures (`scripts/build-docs.py`, `site/docs.css`) auto-opening the active section, redesigned `docs/Home.md` around a scannable "Choose Your Path" hub, eliminated overlap between `docs/Building-Apps.md` and `docs/Extensions.md` (updated to all `45` `ext/*` + `2` `ffi/*` sub-plates), and tightened `README.md`.
+
 ## [1.0.0-rc.1] - 2026-12-28
 
 ### Changed

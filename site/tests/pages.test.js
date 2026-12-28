@@ -219,6 +219,10 @@ Deno.test("index.html, sitemap.xml, build-site.sh, and docs assets wire pave.htm
     "docs.css missing .docs-shell layout styles",
   );
   assert(
+    docsCss.includes(".docs-nav-summary"),
+    "docs.css missing collapsible .docs-nav-summary styles",
+  );
+  assert(
     docsSearch.includes("search-index.json"),
     "docs-search.js missing search-index.json fetch",
   );
@@ -227,16 +231,12 @@ Deno.test("index.html, sitemap.xml, build-site.sh, and docs assets wire pave.htm
       'id="pg-share-btn"',
       'id="pg-fix-btn"',
       'id="pg-witness-card"',
-      'id="pg-witness-fix-btn"',
       'data-spec-view="split"',
-      'data-showcase="z3_counterexample"',
-      'data-showcase="cap_confinement"',
-      'data-showcase="split"',
     ]
   ) {
     assert(
       indexHtml.includes(needle),
-      `index.html missing 1.0 playground showcase control: ${needle}`,
+      `index.html missing 1.0 playground control: ${needle}`,
     );
   }
   for (

@@ -144,8 +144,6 @@ function syncSplitEditorPlacement() {
       b.getAttribute("data-spec-view") === activeSpecView,
     );
   }
-  const splitShowcaseBtn = document.querySelector('[data-showcase="split"]');
-  if (splitShowcaseBtn) splitShowcaseBtn.classList.toggle("active", isSplit);
 }
 
 function renderSpecPane(preset) {
@@ -156,7 +154,11 @@ function renderSpecPane(preset) {
   const modPathEl = byId("pg-module-path");
   if (!preset) return;
 
-  if (pathEl) pathEl.textContent = preset.specPath || preset.label;
+  if (pathEl) {
+    const fullPath = preset.specPath || preset.label;
+    pathEl.textContent = fullPath.split("/").pop() || fullPath;
+    pathEl.title = fullPath;
+  }
   if (modPathEl) modPathEl.textContent = preset.modulePath || "agent.trn";
 
   const specMd = activeSpecText;
@@ -322,7 +324,6 @@ function renderWitnessCard(report) {
   const card = byId("pg-witness-card");
   const titleEl = byId("pg-witness-title");
   const pillsEl = byId("pg-witness-pills");
-  const fixBtn = byId("pg-witness-fix-btn");
   if (!card || !pillsEl) return;
 
   if (!report || report.allProved) {
@@ -358,11 +359,6 @@ function renderWitnessCard(report) {
     pill.textContent = `refuted at line ${firstFail.line ?? "?"}`;
     pillsEl.appendChild(pill);
   }
-  const preset = getCurrentPreset();
-  const canAutoFix = Boolean(
-    preset?.source && byId("pg-source")?.value !== preset.source,
-  );
-  if (fixBtn) fixBtn.hidden = !canAutoFix;
   card.hidden = false;
 }
 
@@ -840,7 +836,7 @@ async function shareCurrentPermalink() {
       clearTimeout(shareResetTimer);
       shareResetTimer = setTimeout(() => {
         shareBtn.classList.remove("copied");
-        shareLabel.textContent = "Share Link";
+        shareLabel.textContent = "Share";
       }, 2200);
     }
   } catch (err) {
@@ -931,29 +927,9 @@ function initPlaygroundControls() {
     });
   }
 
-  for (const btn of document.querySelectorAll("[data-showcase]")) {
-    btn.addEventListener("click", () => {
-      const target = btn.getAttribute("data-showcase");
-      if (target === "split") {
-        activeSpecView = activeSpecView === "split" ? "rendered" : "split";
-        renderSpecPane(getCurrentPreset());
-        return;
-      }
-      if (target && presets[target]) {
-        presetSel.value = target;
-        activeSpecView = "split";
-        applyPreset(target);
-        setAgentMode("buggy");
-      }
-    });
-  }
-
   byId("pg-share-btn")?.addEventListener("click", shareCurrentPermalink);
   byId("pg-fix-btn")?.addEventListener("click", () => {
     applyOneClickFix(Boolean(lastProofReport));
-  });
-  byId("pg-witness-fix-btn")?.addEventListener("click", () => {
-    applyOneClickFix(true);
   });
 
   let specDebounceTimer = null;
