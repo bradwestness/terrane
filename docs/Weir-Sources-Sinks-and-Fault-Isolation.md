@@ -31,7 +31,8 @@ Import only the connectors your service uses—unused broker drivers are never l
 | **`ext/weir/conn_amqp`** | `amqp_source_poll(ingest, cfg, queue, sig_id)` | `amqp_sink_write(cfg, exchange, routing_key)` | Pulls via AMQP 0-9-1 `Basic.Get` and sends `Basic.Ack` only after successful ingestion. |
 | **`ext/weir/conn_servicebus`** | `servicebus_source_poll(...)` / `servicebus_session_source_poll(...)` | `servicebus_sink_write(...)` / `servicebus_session_sink_write(...)` | Consumes standard & **Session Mode** (`RequiresSession: true`) Azure Service Bus Queues & Topic Subscriptions over OASIS AMQP 1.0 (`ext/servicebus`) in Peek-Lock FIFO mode (`sb_complete` / `sb_abandon` / `sb_release_session`) and forwards `out_key` (`SessionId`) & `out_headers_kv` (`ApplicationProperties`). |
 | **`ext/weir/conn_nats`** | `nats_source_poll(ingest, cfg, subject, queue_group, sig_id)` | `nats_sink_write(cfg, subject)` | Preserves NATS headers (`out_headers_kv`) for W3C `traceparent` and decision metadata. |
-| **`ext/weir/conn_jobs`** | `sqlite_jobs_source_poll(ingest, db_dir, db_file, queue, worker_id, lease_ms, sig_id)` | `sqlite_outbox_sink_write(db_dir, db_file, topic)` | Claims durable `ext/jobs` rows with lease heartbeats and acks/fails atomically; outbox writer makes an ideal crash-safe DLQ sink. |
+| **`ext/weir/conn_jobs`** | `sqlite_jobs_source_poll(ingest, db_dir, db_file, queue, worker_id, lease_ms, sig_id)` | `sqlite_outbox_sink_write(db_dir, db_file, topic)` | Claims durable SQLite `ext/jobs` rows with lease heartbeats and acks/fails atomically; outbox writer makes an ideal single-node crash-safe DLQ sink. |
+| **`ext/weir/conn_pg_jobs`** | `pg_jobs_source_poll(ingest, pg_cfg, queue, worker_id, lease_ms, sig_id)` | `pg_outbox_sink_write(pg_cfg, topic)` | Claims durable PostgreSQL `ext/jobs/pg_store` rows via `FOR UPDATE SKIP LOCKED` for multi-pod workers and writes transactional `_terrane_outbox` relay / DLQ rows. |
 | **`ext/weir/conn_http`** | Built into `ext/weir/http_host` (`POST /webhooks/:signal_id`) | `webhook_sink_write(url, timeout_ms)` | Outbound HTTP/HTTPS POST forwarding `X-Weir-Key` and `out_payload`. |
 | **Built-in Timers** | `weir_host_spawn_interval(...)` / `weir_host_spawn_cron(...)` | — | Cancel-aware interval and 5-field cron pollers (e.g., periodic inbox checks, reconciliation sweeps). |
 
@@ -108,3 +109,5 @@ Configure resilience per worker with `WorkerPolicy`:
 ```
 
 </details>
+
+> **Full Multi-Broker Case Study:** See **[`examples/orderhub`](https://github.com/bradwestness/terrane/tree/main/examples/orderhub)** for a runnable B2B wholesale order hub combining `conn_kafka`, `conn_nats`, `conn_pg_jobs`, PostgreSQL `pg_with_tx` persistence + outbox, Redis L2 credit caching, a rules-first hybrid decision valve, and `compose.yaml` (`terrane dev examples/orderhub --compose`) where you can stop Kafka live and watch `/healthz` and `POST /api/orders` stay `200 OK` while only the `edi-kafka` worker backs off and auto-recovers.

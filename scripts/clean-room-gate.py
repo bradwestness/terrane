@@ -54,6 +54,7 @@ ALL_EXAMPLES = (
     "notes",
     "weather",
     "ruleflow",
+    "orderhub",
     "host_telemetry",
     "mobile_notes",
     "polyglot",
@@ -509,6 +510,24 @@ def stage_reference_examples(
                 )
                 assert (out_and / "app" / "src" / "main" / "jniLibs" / "arm64-v8a" / "libpave_app.so").exists()
                 assert (out_ios / "PaveApp.xcframework").is_dir()
+            elif ex == "orderhub":
+                out_bin = ws / exe_name("ex_orderhub")
+                run_cmd(
+                    [str(installed_bin), "build", ".", "--native", "--no-verify", "-o", out_bin.as_posix()],
+                    cwd=dst_dir,
+                    env=env,
+                )
+                assert out_bin.exists() and out_bin.stat().st_size > 1024
+                r_demo = run_cmd([str(out_bin), "demo"], cwd=dst_dir, env=env)
+                assert b"conserved=true" in r_demo.stdout, r_demo.stdout
+                assert b"Rules short-circuits" in r_demo.stdout, r_demo.stdout
+                r_sim = run_cmd(
+                    [str(out_bin), "simulate", "--ticks", "10", "--inflow", "80", "--format", "json"],
+                    cwd=dst_dir,
+                    env=env,
+                )
+                sim_doc = json.loads(r_sim.stdout.decode("utf-8"))
+                assert sim_doc.get("ok") is True and sim_doc.get("conserved") is True, sim_doc
             else:
                 out_bin = ws / exe_name(f"ex_{ex}")
                 run_cmd(

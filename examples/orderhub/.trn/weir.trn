@@ -1,0 +1,127 @@
+; Weir topology, simulator, hybrid decision valve config & L1/L2 cache for `examples/orderhub`.
+(module orderhub/weir
+  (use std/core/cursor as cur)
+  (use ext/weir/graph as wg)
+  (use ext/weir/sim as wsim)
+  (use ext/weir/cache as wcache)
+  (use ext/decision/core as dc)
+  (use orderhub/core as oc)
+
+  (const NODE_CHECKOUT_API i64 0)
+  (const NODE_EDI_KAFKA i64 1)
+  (const NODE_WAREHOUSE_NATS i64 2)
+  (const NODE_ERP_PG_JOBS i64 3)
+  (const NODE_ORDER_VALVE i64 4)
+  (const NODE_FULFILLMENT_QUEUE i64 5)
+  (const NODE_OPS_REVIEW i64 6)
+  (const NODE_CREDIT_HOLD i64 7)
+  (const NODE_FULFILLMENT_SINK i64 8)
+  (const NODE_ERP_OUTBOX_SINK i64 9)
+  (const NODE_ORDER_DLQ i64 10)
+
+  (fn build_orderhub_topology
+    (params)
+    (eff alloc)
+    (ens (and (ge (get result node_count) 0) (le (get result node_count) 16)
+              (ge (get result edge_count) 0) (le (get result edge_count) 16)))
+    (ret wg::WeirGraph)
+    (body
+      (let g (call wg::graph_new))
+      (let n0 (call wg::graph_add_node g "checkout_api" "Storefront HTTP & Webhooks" wg::NODE_SIGNAL 16 false))
+      (let n1 (call wg::graph_add_node g "edi_kafka" "Partner EDI Kafka" wg::NODE_SIGNAL 8 false))
+      (let n2 (call wg::graph_add_node g "warehouse_nats" "Warehouse NATS Events" wg::NODE_SIGNAL 8 false))
+      (let n3 (call wg::graph_add_node g "erp_pg_jobs" "ERP Postgres Jobs" wg::NODE_SIGNAL 8 false))
+      (let n4 (call wg::graph_add_node g "order_valve" "B2B Order Decision Valve" wg::NODE_VALVE 1 true))
+      (let _g4 (call wg::graph_set_gate_config g n4 15 50 2))
+      (let n5 (call wg::graph_add_node g "fulfillment_queue" "Fulfillment Queue" wg::NODE_STOCK 1 false))
+      (let _s5 (call wg::graph_set_stock_bounds g n5 0 0 100000 50))
+      (let n6 (call wg::graph_add_node g "ops_review" "Manual Ops Review" wg::NODE_STOCK 1 false))
+      (let _s6 (call wg::graph_set_stock_bounds g n6 0 0 100 10))
+      (let n7 (call wg::graph_add_node g "credit_hold" "Credit Hold Vault" wg::NODE_STOCK 1 false))
+      (let _s7 (call wg::graph_set_stock_bounds g n7 0 0 50000 0))
+      (let n8 (call wg::graph_add_node g "fulfillment_sink" "Fulfillment Kafka & NATS" wg::NODE_SINK 8 false))
+      (let n9 (call wg::graph_add_node g "erp_outbox_sink" "PostgreSQL ERP Outbox" wg::NODE_SINK 8 false))
+      (let n10 (call wg::graph_add_node g "order_dlq" "Order DLQ Outbox" wg::NODE_DLQ 8 false))
+      (let _e0 (call wg::graph_add_edge g n0 n4 wg::EDGE_FLOW "ingest" 1))
+      (let _e1 (call wg::graph_add_edge g n1 n4 wg::EDGE_FLOW "ingest" 1))
+      (let _e2 (call wg::graph_add_edge g n2 n4 wg::EDGE_FLOW "ingest" 1))
+      (let _e3 (call wg::graph_add_edge g n3 n4 wg::EDGE_FLOW "ingest" 1))
+      (let _e4 (call wg::graph_add_edge g n4 n5 wg::EDGE_FLOW "fulfill" 5))
+      (let _e5 (call wg::graph_add_edge g n4 n6 wg::EDGE_FLOW "review" 2))
+      (let _e6 (call wg::graph_add_edge g n4 n7 wg::EDGE_FLOW "hold" 1))
+      (let _e7 (call wg::graph_add_edge g n5 n8 wg::EDGE_FLOW "dispatch" 1))
+      (let _e8 (call wg::graph_add_edge g n6 n9 wg::EDGE_FLOW "escalated" 1))
+      (let _e9 (call wg::graph_add_edge g n7 n9 wg::EDGE_FLOW "held" 1))
+      (let _e10 (call wg::graph_add_edge g n6 n4 wg::EDGE_FEEDBACK "backpressure" 1))
+      (let _e11 (call wg::graph_add_edge g n4 n10 wg::EDGE_DLQ "shed_or_invalid" 1))
+      (ret g)))
+
+  (fn run_orderhub_sim
+    (params (val ticks i64) (val inflow i64))
+    (eff alloc)
+    (ens (implies (or (lt ticks 1) (gt ticks 1000) (lt inflow 0) (gt inflow 1000000)) (not (get result ok))))
+    (ret wsim::SimResult)
+    (body
+      (let g (call build_orderhub_topology))
+      (ret (call wsim::sim_run_constant g ticks inflow))))
+
+  (fn orderhub_decision_choices
+    (params)
+    (eff alloc)
+    (ret dc::ChoiceTable)
+    (body
+      (let t (call dc::choice_table_new))
+      (let _c0 (call dc::choice_table_add t "fulfill" "Trusted expedite wholesale fulfillment" 8000 "fulfillment_queue" "fulfillment_sink"))
+      (let _c1 (call dc::choice_table_add t "ops_review" "Escalate borderline PO to manual ops review" 5500 "ops_review" "erp_outbox_sink"))
+      (let _c2 (call dc::choice_table_add t "credit_hold" "Hold suspicious or over-exposed PO" 7500 "credit_hold" "erp_outbox_sink"))
+      (ret t)))
+
+  (fn orderhub_decision_policy
+    (params)
+    (eff alloc)
+    (ret dc::GatePolicy)
+    (body
+      (ret (call dc::gate_policy_new 7500 1500 "ops_review" "erp_outbox_sink"))))
+
+  (fn orderhub_offline_scorer
+    (params)
+    (eff alloc)
+    (ret dc::ScorerFn)
+    (body
+      (ret (lambda dc::ScorerFn
+             (cap)
+             (params (val req dc::ScoreRequest))
+             ; Deterministic calibrated scoring for borderline wholesale POs:
+             ; - "verified-repeat" or "rush-vip" -> high confidence fulfill (88% / 8% / 4%)
+             ; - "chargeback" or "unverified" -> high confidence credit_hold (5% / 12% / 83%)
+             ; - otherwise ambiguous (54% / 42% / 4%) -> triggers Z3 margin abstention to ops_review!
+             (let prompt (get req input_text))
+             (let scores (alloc 3))
+             (if (or (ge (call cur::index_of_slice prompt 0 "verified-repeat") 0)
+                     (ge (call cur::index_of_slice prompt 0 "rush-vip") 0))
+               (then
+                 (store scores 0 8800)
+                 (store scores 1 800)
+                 (store scores 2 400)
+                 (ret (call dc::score_result_ok 3 scores 1 "orderhub-calibrated-v1"))))
+             (if (or (ge (call cur::index_of_slice prompt 0 "chargeback") 0)
+                     (ge (call cur::index_of_slice prompt 0 "unverified") 0))
+               (then
+                 (store scores 0 500)
+                 (store scores 1 1200)
+                 (store scores 2 8300)
+                 (ret (call dc::score_result_ok 3 scores 1 "orderhub-calibrated-v1"))))
+             (store scores 0 5400)
+             (store scores 1 4200)
+             (store scores 2 400)
+             (ret (call dc::score_result_ok 3 scores 1 "orderhub-calibrated-v1"))))))
+
+  (fn new_orderhub_credit_cache
+    (params (ref pod_id bytes))
+    (eff alloc)
+    (ens (ge (get result valve_node) 0))
+    (ret wcache::WeirValveCache)
+    (body
+      (let _r (call oc::route_name oc::ROUTE_FULFILL))
+      (ret (call wcache::weir_cache_new pod_id NODE_ORDER_VALVE 64 30000 300000 3 15000))))
+)

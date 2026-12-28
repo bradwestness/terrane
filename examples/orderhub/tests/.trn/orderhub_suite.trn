@@ -1,0 +1,117 @@
+; Deterministic `Only: alloc` unit & Weir/decision-gate test suite for `examples/orderhub`.
+(module orderhub/tests/orderhub_suite
+  (use std/core/slice as sl)
+  (use std/json/parser as jp)
+  (use ext/decision/core as dc)
+  (use ext/weir/graph as wg)
+  (use orderhub/core as oc)
+  (use orderhub/weir as ow)
+
+  (fn test_pricing_discounts_and_conservation
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (if (ne (call oc::discount_bps_for_qty 1) 0) (then (ret false)))
+      (if (ne (call oc::discount_bps_for_qty 10) 500) (then (ret false)))
+      (if (ne (call oc::discount_bps_for_qty 50) 1000) (then (ret false)))
+      (if (ne (call oc::discount_bps_for_qty 200) 1500) (then (ret false)))
+      ; $1,000 subtotal, qty 20 (5% off -> $950), 10% tax (+$95) = $1,045
+      (let disc (call oc::compute_discount_cents 100000 20))
+      (let tot (call oc::compute_order_total 100000 20 1000))
+      (if (or (ne disc 5000) (ne tot 104500)) (then (ret false)))
+      ; Verify exact conservation across boundary ceiling
+      (let d_max (call oc::compute_discount_cents 100000000 500))
+      (let t_max (call oc::compute_order_total 100000000 500 800))
+      (let expected_tax (div (mul (sub 100000000 d_max) 800) 10000))
+      (if (ne t_max (add (sub 100000000 d_max) expected_tax)) (then (ret false)))
+      (ret true)))
+
+  (fn test_order_rule_dominance_and_json_roundtrip
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      ; Clean in-stock order -> ROUTE_FULFILL (0)
+      (if (ne (call oc::evaluate_order_rule 120000 500000 10 false true false) oc::ROUTE_FULFILL) (then (ret false)))
+      ; Blocked buyer ALWAYS -> ROUTE_CREDIT_HOLD (2), even on $1 low-risk order
+      (if (ne (call oc::evaluate_order_rule 100 500000 0 true true false) oc::ROUTE_CREDIT_HOLD) (then (ret false)))
+      ; Over credit limit ALWAYS -> ROUTE_CREDIT_HOLD (2)
+      (if (ne (call oc::evaluate_order_rule 600000 500000 5 false true false) oc::ROUTE_CREDIT_HOLD) (then (ret false)))
+      ; Risk >= 75 ALWAYS -> ROUTE_CREDIT_HOLD (2)
+      (if (ne (call oc::evaluate_order_rule 5000 500000 75 false true false) oc::ROUTE_CREDIT_HOLD) (then (ret false)))
+      ; Bulk ($25,000+) NEVER auto-fulfills -> ROUTE_OPS_REVIEW (1)
+      (if (ne (call oc::evaluate_order_rule 2500000 10000000 0 false true false) oc::ROUTE_OPS_REVIEW) (then (ret false)))
+      ; Out-of-stock NEVER auto-fulfills -> ROUTE_OPS_REVIEW (1)
+      (if (ne (call oc::evaluate_order_rule 5000 500000 0 false false false) oc::ROUTE_OPS_REVIEW) (then (ret false)))
+      ; Borderline risk (25..74) or rush note -> ROUTE_UNDECIDED (4)
+      (if (ne (call oc::evaluate_order_rule 120000 500000 45 false true false) oc::ROUTE_UNDECIDED) (then (ret false)))
+      (if (ne (call oc::evaluate_order_rule 120000 500000 10 false true true) oc::ROUTE_UNDECIDED) (then (ret false)))
+      ; Non-positive amount -> ROUTE_DLQ (3)
+      (if (ne (call oc::evaluate_order_rule 0 500000 0 false true false) oc::ROUTE_DLQ) (then (ret false)))
+      ; JSON roundtrip + enrichment
+      (let f (call oc::parse_order_json "{\"order_id\":\"PO-901\",\"buyer_id\":\"acme\",\"subtotal_cents\":100000,\"qty\":20,\"tax_bps\":1000,\"credit_limit_cents\":500000,\"risk_score\":10,\"buyer_blocked\":false,\"in_stock\":true}"))
+      (if (or (not (get f ok)) (ne (get f total_cents) 104500)) (then (ret false)))
+      (let ej (call oc::format_evaluated_order_json f oc::ROUTE_FULFILL "deterministic_rule" "checkout_api"))
+      (if (not (call jp::validate ej)) (then (ret false)))
+      (if (ne (call jp::get_i64_or ej "total_cents" -1) 104500) (then (ret false)))
+      ; Malformed JSON -> ok == false
+      (let bad (call oc::parse_order_json "{broken"))
+      (if (get bad ok) (then (ret false)))
+      (ret true)))
+
+  (fn test_weir_topology_and_burst_conservation
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let g (call ow::build_orderhub_topology))
+      (if (or (ne (get g node_count) 11) (ne (get g edge_count) 12)) (then (ret false)))
+      (let v (call wg::graph_validate g))
+      (if (ne (get v code) 0) (then (ret false)))
+      ; Burst simulation must conserve all flow and engage damping gate
+      (let sim (call ow::run_orderhub_sim 20 80))
+      (if (or (not (get sim ok)) (not (get sim conserved))) (then (ret false)))
+      (if (or (le (get sim total_injected) 0) (le (get sim total_gate_flips) 0)) (then (ret false)))
+      ; Out-of-range args fail cleanly
+      (let bad_sim (call ow::run_orderhub_sim 0 80))
+      (if (get bad_sim ok) (then (ret false)))
+      (ret true)))
+
+  (fn test_decision_gate_confidence_and_abstention
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let choices (call ow::orderhub_decision_choices))
+      (let policy (call ow::orderhub_decision_policy))
+      ; 1. High-confidence VIP expedite (88% / 8% / 4%) -> DECIDED -> fulfillment_queue
+      (let s_vip (alloc 3))
+      (store s_vip 0 8800)
+      (store s_vip 1 800)
+      (store s_vip 2 400)
+      (let v_vip (call dc::evaluate_gate choices (call dc::score_result_ok 3 s_vip 1 "calibrated-v1") policy))
+      (if (ne (get v_vip outcome) dc::OUTCOME_DECIDED) (then (ret false)))
+      (if (not (call sl::bytes_eq (get v_vip dest_node) "fulfillment_queue")) (then (ret false)))
+      ; 2. High-confidence chargeback risk (5% / 12% / 83%) -> DECIDED -> credit_hold
+      (let s_hold (alloc 3))
+      (store s_hold 0 500)
+      (store s_hold 1 1200)
+      (store s_hold 2 8300)
+      (let v_hold (call dc::evaluate_gate choices (call dc::score_result_ok 3 s_hold 1 "calibrated-v1") policy))
+      (if (ne (get v_hold outcome) dc::OUTCOME_DECIDED) (then (ret false)))
+      (if (not (call sl::bytes_eq (get v_hold dest_node) "credit_hold")) (then (ret false)))
+      ; 3. Ambiguous borderline score (54% / 42% / 4%) -> ABSTAIN -> ops_review
+      (let s_amb (alloc 3))
+      (store s_amb 0 5400)
+      (store s_amb 1 4200)
+      (store s_amb 2 400)
+      (let v_amb (call dc::evaluate_gate choices (call dc::score_result_ok 3 s_amb 1 "calibrated-v1") policy))
+      (if (eq (get v_amb outcome) dc::OUTCOME_DECIDED) (then (ret false)))
+      (if (not (call sl::bytes_eq (get v_amb dest_node) "ops_review")) (then (ret false)))
+      ; 4. Scorer outage -> FALLBACK_ERR -> ops_review
+      (let v_err (call dc::evaluate_gate choices (call dc::score_result_err 50 "upstream timeout") policy))
+      (if (ne (get v_err outcome) dc::OUTCOME_FALLBACK_ERR) (then (ret false)))
+      (if (not (call sl::bytes_eq (get v_err dest_node) "ops_review")) (then (ret false)))
+      (ret true)))
+)
