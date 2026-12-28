@@ -135,7 +135,7 @@
 
   (fn resolve_plates_root
     (params (ref explicit_plates_dir bytes))
-    (eff alloc fs)
+    (eff alloc io fs)
     (ret bytes)
     (body
       (if (gt (len explicit_plates_dir) 0) (then (ret explicit_plates_dir)))
@@ -146,7 +146,7 @@
 
   (fn resolve_std_dir
     (params (ref explicit_plates_dir bytes))
-    (eff alloc fs)
+    (eff alloc io fs)
     (ret bytes)
     (body
       (ret (call u::path_join2 (call resolve_plates_root explicit_plates_dir) "std"))))
@@ -223,7 +223,7 @@
         (then
           (let mname (select (eq mode 1) "lib" (select (eq mode 2) "workspace" (select (eq mode 3) "web" (select (eq mode 4) "api" (select (eq mode 5) "weir" (select (eq mode 6) "desktop" (select (eq mode 7) "mobile" "app"))))))))
           (let jb (call sb::str_buf_new 512))
-          (do (call sb::str_buf_push_bytes jb "{\"project\":"))
+          (do (call sb::str_buf_push_bytes jb "{\"ok\":true,\"project\":"))
           (do (call u::push_json_str jb slug 0 (len slug)))
           (do (call sb::str_buf_push_bytes jb ",\"mode\":\""))
           (do (call sb::str_buf_push_bytes jb mname))
@@ -249,7 +249,7 @@
 
   (fn mcp_std_catalog
     (params (ref id_raw bytes) (ref args_raw bytes))
-    (eff alloc fs)
+    (eff alloc io fs)
     (req (le (len id_raw) 256))
     (ret bytes)
     (body

@@ -40,12 +40,24 @@ Returns `"."` if `./_plate.trn.v.md` exists without a `plates/` subdirectory, ot
 
 ### `bundled_plates_root() -> bytes`
 
-Locates the installed toolchain's bundled `plates/` directory (containing `std/` and `ext/`)
-relative to `(host fs.self_exe)` (checking `<exe_dir>/plates`, `<parent(exe_dir)>/plates`,
-`<parent(exe_dir)>/share/terrane/plates`, and versioned `<root>/toolchains/<current>/{bin/,}plates`),
+Locates the active `plates/` directory (containing `std/`, `ext/`, and `ffi/`), checking in order:
+1. Explicit `--plates-dir` / `--specs-dir` CLI option (if passed before `--`),
+2. `TERRANE_PLATES_DIR` environment variable (when `<dir>/std/_plate.trn.v.md` exists),
+3. Installed toolchain locations relative to `(host fs.self_exe)` (`<exe_dir>/plates`,
+   `<parent(exe_dir)>/plates`, `<parent(exe_dir)>/share/terrane/plates`, and versioned
+   `<root>/toolchains/<current>/{bin/,}plates`),
+
 returning a forward-slash-normalized path (`len <= 1024`) or `""` when not present.
 
 - Returns `len(result) <= 1024`
+
+### `argv_plates_dir_opt() -> bytes`
+
+Extracts the normalized `--plates-dir` / `--specs-dir` CLI option value from `(host io.args)`
+(stopping at `--`), or returns `""` when not supplied.
+
+- Returns `len(result) <= 1024`
+- Unchecked: `reads --plates-dir or --specs-dir from process argv up to --`
 
 ### `link_roots_for_spec(spec_path: bytes) -> bytes`
 

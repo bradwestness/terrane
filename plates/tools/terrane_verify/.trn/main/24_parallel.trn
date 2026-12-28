@@ -150,7 +150,9 @@
           (let use_c (eq (load_u8 argv s2) 49))
           (let s3 (add z3 1))
           (if (ge s3 n) (then (ret 1)))
-          (let rp (subslice_bytes argv s3 (sub n s3)))
+          (let zt (call cur::index_of_byte argv s3 n 0))
+          (let rpe (select (ge zt s3) zt n))
+          (let rp (subslice_bytes argv s3 (sub rpe s3)))
           (let ok_t (call exec_one_test_suite_to_res sp use_c "" rp))
           (ret (select ok_t 0 1))))
       (let mode_b (subslice_bytes argv s2 (sub z3 s2)))
@@ -161,7 +163,9 @@
       (let use_c (eq (load_u8 argv s3) 49))
       (let s4 (add z4 1))
       (if (ge s4 n) (then (ret 1)))
-      (let rp (subslice_bytes argv s4 (sub n s4)))
+      (let zv (call cur::index_of_byte argv s4 n 0))
+      (let rpe (select (ge zv s4) zv n))
+      (let rp (subslice_bytes argv s4 (sub rpe s4)))
       (let out (alloc 8))
       (let wit_sb (call sb::str_buf_new 64))
       (let err_sb (call sb::str_buf_new 64))
@@ -171,7 +175,7 @@
 
   (fn spawn_verify_worker
     (params (ref self_exe bytes) (ref sp bytes) (val mode i64) (val use_cache bool) (ref rp bytes))
-    (eff alloc proc)
+    (eff alloc io proc)
     (ret i64)
     (body
       (let a (call sb::str_buf_new 256))
@@ -184,11 +188,18 @@
       (do (call sb::str_buf_push_bytes a (select use_cache "1" "0")))
       (do (call sb::str_buf_push_u8 a 0))
       (do (call sb::str_buf_push_bytes a rp))
+      (let pdir (call os::argv_plates_dir_opt))
+      (if (gt (len pdir) 0)
+        (then
+          (do (call sb::str_buf_push_u8 a 0))
+          (do (call sb::str_buf_push_bytes a "--plates-dir"))
+          (do (call sb::str_buf_push_u8 a 0))
+          (do (call sb::str_buf_push_bytes a pdir))))
       (ret (host proc.spawn self_exe (call sb::str_buf_finish a)))))
 
   (fn spawn_test_worker
     (params (ref self_exe bytes) (ref sp bytes) (val use_cache bool) (ref rp bytes))
-    (eff alloc proc)
+    (eff alloc io proc)
     (ret i64)
     (body
       (let a (call sb::str_buf_new 256))
@@ -199,6 +210,13 @@
       (do (call sb::str_buf_push_bytes a (select use_cache "1" "0")))
       (do (call sb::str_buf_push_u8 a 0))
       (do (call sb::str_buf_push_bytes a rp))
+      (let pdir (call os::argv_plates_dir_opt))
+      (if (gt (len pdir) 0)
+        (then
+          (do (call sb::str_buf_push_u8 a 0))
+          (do (call sb::str_buf_push_bytes a "--plates-dir"))
+          (do (call sb::str_buf_push_u8 a 0))
+          (do (call sb::str_buf_push_bytes a pdir))))
       (ret (host proc.spawn self_exe (call sb::str_buf_finish a)))))
 
   (fn print_verify_dir_item

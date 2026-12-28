@@ -147,7 +147,7 @@
   (const M_SEED i64 262336)
   (const M_FUEL i64 64)
   (const M_COMPILER_DIR i64 256)
-  (const M_PLATES_DIR i64 17195008)
+  (const M_PLATES_DIR i64 51556802784)
   (const M_INIT_ONLY i64 65536)
   (const M_FORCE i64 2147549184)
   (const M_TEST_ONLY i64 262144)

@@ -57,7 +57,7 @@
   ; or logical Plate name across `plates/`, `examples/`, and `""`.
   (fn resolve_plate_plan
     (params (ref target bytes))
-    (eff alloc fs)
+    (eff alloc io fs)
     (ret bytes)
     (body
       (let_mut tn (len target))

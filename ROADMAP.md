@@ -21,10 +21,6 @@ Terrane is currently **experimental** (`0.x`). All five post-audit hardening pha
 
 Concrete milestones gating a `1.0.0-rc.1` -> `1.0.0` release:
 
-- **1.0 Stability Freeze, Non-Goals & Compatibility Ratchet (`docs/Compatibility-Policy.md`, `plates/std/`):**
-  - Audit and freeze the core `.trn` IR syntax/opcodes, VerifiedMark `1.0` `.trn.v.md` profile, CLI exit codes and `--json` diagnostic/report schemas (`E0001`–`E05xx`), MCP tool schemas, and `std/` public function signatures (`std/{core,alloc,io,fs,net,http,json,html,crypto,compress,time,db,async,sim,proto,toml,xml,cel,math,text,proc,cli}`).
-  - Add an automated CI compatibility ratchet checking `std/` exported signatures and CLI `--json` schemas against a frozen `1.0` baseline so breaking changes fail CI immediately.
-  - Refresh `docs/Compatibility-Policy.md` with an explicit **1.0 Stability Guarantees & Intentional Non-Goals** section (documenting monomorphic `.trn` IR, Wasm-aligned signed/unsigned ops, registry-free OCI/BLAKE3 Plate distribution, and the exact TCB + experimental cryptography boundaries).
 - **Editor & GitHub Ecosystem (`tree-sitter-terrane`, VS Code / Open VSX Extension & `github-linguist`):**
   - Publish a `tree-sitter-terrane` grammar (`grammar.js` + `highlights.scm` / `locals.scm` / `indents.scm`) covering `.trn` SSA/ANF S-expressions and `.trn.v.md` VerifiedMark spec blocks for Neovim, Helix, Zed, and GitHub highlighting.
   - Package and publish a thin VS Code / Open VSX extension (`terrane-vscode`) bundling syntax highlighting for `.trn`, `.trn.v.md`, and Pave `views/*.html` while auto-wiring `terrane lsp` (diagnostics, hover, go-to-definition, completions) and `terrane mcp`.
