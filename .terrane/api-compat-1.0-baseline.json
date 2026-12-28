@@ -1,6 +1,7 @@
 {
   "cli": {
     "commands": {
+      "audit": 40,
       "bootstrap": 8,
       "build": 5,
       "bundle": 34,
@@ -21,6 +22,7 @@
       "mcp": 15,
       "openapi": 21,
       "oracle": 102,
+      "outdated": 38,
       "parse": 12,
       "plate": 100,
       "profile": 32,
@@ -30,15 +32,29 @@
       "std": 101,
       "symbolize": 37,
       "test": 18,
+      "update": 39,
       "upgrade": 25,
       "verify": 7,
       "wit": 9
     },
     "flags": {
+      "--advisories": {
+        "commands": [
+          38,
+          40
+        ],
+        "takes_val": 1
+      },
       "--all": {
         "commands": [
           5,
           33
+        ],
+        "takes_val": 0
+      },
+      "--allow-cap-change": {
+        "commands": [
+          39
         ],
         "takes_val": 0
       },
@@ -122,6 +138,13 @@
         ],
         "takes_val": 1
       },
+      "--db": {
+        "commands": [
+          38,
+          40
+        ],
+        "takes_val": 1
+      },
       "--dep": {
         "commands": [
           22
@@ -139,6 +162,18 @@
           31
         ],
         "takes_val": 1
+      },
+      "--dir": {
+        "commands": [
+          39
+        ],
+        "takes_val": 1
+      },
+      "--dry-run": {
+        "commands": [
+          39
+        ],
+        "takes_val": 0
       },
       "--emit-proof": {
         "commands": [
@@ -224,6 +259,12 @@
         ],
         "takes_val": 1
       },
+      "--http": {
+        "commands": [
+          21
+        ],
+        "takes_val": 1
+      },
       "--hz": {
         "commands": [
           32
@@ -235,6 +276,13 @@
           24
         ],
         "takes_val": 0
+      },
+      "--index": {
+        "commands": [
+          38,
+          39
+        ],
+        "takes_val": 1
       },
       "--interval": {
         "commands": [
@@ -282,7 +330,10 @@
           34,
           35,
           36,
-          37
+          37,
+          38,
+          39,
+          40
         ],
         "takes_val": 0
       },
@@ -300,7 +351,10 @@
       },
       "--lockfile": {
         "commands": [
-          27
+          27,
+          38,
+          39,
+          40
         ],
         "takes_val": 1
       },
@@ -375,6 +429,13 @@
         ],
         "takes_val": 0
       },
+      "--offline": {
+        "commands": [
+          38,
+          40
+        ],
+        "takes_val": 0
+      },
       "--openapi": {
         "commands": [
           31
@@ -425,7 +486,10 @@
           18,
           24,
           34,
-          35
+          35,
+          38,
+          39,
+          40
         ],
         "takes_val": 1
       },
@@ -522,7 +586,10 @@
           18,
           24,
           34,
-          35
+          35,
+          38,
+          39,
+          40
         ],
         "takes_val": 1
       },

@@ -16,6 +16,7 @@ jobs:
   package-vscode:
     name: Package terrane-vscode (.vsix)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
 
@@ -40,15 +41,25 @@ jobs:
           path: editors/terrane-vscode/terrane-vscode.vsix
 
       - name: Publish to VS Code Marketplace
-        if: inputs.publish == true && secrets.VSCE_PAT != ''
+        if: inputs.publish == true
         working-directory: editors/terrane-vscode
         env:
           VSCE_PAT: ${{ secrets.VSCE_PAT }}
-        run: npx --yes @vscode/vsce publish --packagePath terrane-vscode.vsix
+        run: |
+          if [ -n "$VSCE_PAT" ]; then
+            npx --yes @vscode/vsce publish --packagePath terrane-vscode.vsix
+          else
+            echo "Skipping VS Code Marketplace publish (VSCE_PAT secret not configured)."
+          fi
 
       - name: Publish to Open VSX Registry
-        if: inputs.publish == true && secrets.OVSX_PAT != ''
+        if: inputs.publish == true
         working-directory: editors/terrane-vscode
         env:
           OVSX_PAT: ${{ secrets.OVSX_PAT }}
-        run: npx --yes ovsx publish terrane-vscode.vsix -p "$OVSX_PAT"
+        run: |
+          if [ -n "$OVSX_PAT" ]; then
+            npx --yes ovsx publish terrane-vscode.vsix -p "$OVSX_PAT"
+          else
+            echo "Skipping Open VSX publish (OVSX_PAT secret not configured)."
+          fi

@@ -21,6 +21,6 @@ Terrane is currently **experimental** (`0.x`). All five post-audit hardening pha
 
 Concrete milestones gating a `1.0.0-rc.1` -> `1.0.0` release:
 
-- **Public 1.0 Launch, Technical Post & Community Home:**
-  - Enable GitHub Discussions (Q&A, Show & Tell, Design RFCs) and polish the first-5-minutes onboarding tour in `README.md` and `docs/Getting-Started.md`.
+- **Public 1.0 Launch, Release & Launch Media:**
+  - Verify the 4-platform Clean-Room Release Gate (`.github/workflows/clean-room-gate.yml`), cut `v1.0.0-rc.1` -> `v1.0.0` with SLSA provenance attestations, and promote `scripts/stage0-toolchain.lock`.
   - Publish a concise technical launch post + 90-second launch trailer video (live Z3 proof & counterexample, 17 KB `FROM scratch` OCI image, and Pave/Weir highlights) for Show HN, Lobste.rs, and `r/ProgrammingLanguages`.

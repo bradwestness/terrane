@@ -175,7 +175,7 @@ jobs:
     needs: [plan]
     if: needs.plan.outputs.run_cross_platform == 'true'
     runs-on: macos-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v7
 
