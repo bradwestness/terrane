@@ -16,7 +16,7 @@ For structured payloads (JSON orders, payment events, telemetry records), Terran
 
 - Each rule is a small, independently reviewable VerifiedMark spec (`Only: alloc`) with explicit Z3 contracts and example tables.
 - **`ext/rules`** (`ruleset`, `session`) evaluates prioritized, deterministic rule sets with full match tracing so operators can see *which* rule routed an event.
-- **`ext/cel`** lets you evaluate portable Common Expression Language predicates (`amount > 5000 && tier == 'vip' && !country.startsWith('SANCTION')`) that can be shared across HTTP auth policies, SQL `WHERE` compilation, and Weir routing valves.
+- **`ext/cel`** lets you evaluate portable Common Expression Language predicates (`amount > 5000 && tier == 'vip' && !country.startsWith('SANCTION')`) that can be shared across HTTP auth policies, SQL `WHERE` compilation, and Weir routing valves. *(Not sure whether a rule belongs in a compile-time Z3 `.trn.v.md` contract or a runtime CEL expression? See the side-by-side guide in [[VerifiedMark Spec Format|Spec-Format]] and [[Auth, Identity & CEL Policies|Ext-Auth-and-CEL]].)*
 - **Zero-cost fast path:** Because deterministic rules run purely in-process with zero network I/O, always run hard guardrails (blocklists, monetary caps, VIP overrides, schema rejections) *before* any database lookup or AI model call.
 
 ---
