@@ -5,6 +5,7 @@
 
 ### Guides
 - [[Building Apps & Extensions|Building-Apps]]
+- [[Docker, Compose & OCI Images|Docker-and-Containers]]
 - [[MCP Compiler Oracle|MCP-Oracle]]
 
 ### Pave Framework Family

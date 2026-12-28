@@ -178,6 +178,12 @@ Returns the status byte (`0` = parsed command, `1` = help/version print, `2` = u
 | b"coverage\x00plates/std\x00--format\x00bogus" | "0.1.0" | 2 |
 | b"symbolize\x00./app\x000x401234\x00--json" | "0.1.0" | 0 |
 | b"symbolize\x00./app\x00--trace\x00crash.log\x00--base\x000x400000" | "0.1.0" | 0 |
+| b"bundle\x00examples/notes\x00--target\x00oci\x00--tag\x00v1.0.0\x00--port\x008080\x00-o\x00app.tar" | "0.1.0" | 0 |
+| b"bundle\x00examples/notes\x00--target\x00oci-multi\x00-o\x00multi.tar" | "0.1.0" | 0 |
+| b"plate\x00push\x00examples/notes\x00ghcr.io/org/notes:v1\x00--image\x00--target\x00oci-multi\x00--port\x008080" | "0.1.0" | 0 |
+| b"gen\x00docker\x00examples/notes\x00--services\x00postgres,redis\x00--port\x008080\x00-o\x00out" | "0.1.0" | 0 |
+| b"dev\x00examples/notes\x00--compose\x00--compose-file\x00compose.yaml\x00--compose-down" | "0.1.0" | 0 |
+| b"check\x00a.trn\x00--compose" | "0.1.0" | 2 |
 | b"symbolize\x00./app\x00--list" | "0.1.0" | 0 |
 | "symbolize" | "0.1.0" | 2 |
 | b"check\x00a.trn\x00--trace\x00crash.log" | "0.1.0" | 2 |

@@ -47,9 +47,9 @@ Scaffold a new capability-confined Terrane project (includes `_plate.trn.v.md`, 
 | `--force` | Overwrite existing files in the target directory |
 | `--json` | Emit machine-readable JSON output |
 
-### `terrane gen <db|client|schema|weir|--check> ...`
+### `terrane gen <db|client|schema|weir|docker|--check> ...`
 
-Generate deterministic, Z3-verified boundary Plates (`_plate.trn.v.md`, `types`, `repo`/`client`, offline `mock`, Weir `topology`/`stocks`, and BLAKE3 drift lockfile `gen.lock`) from external schemas or Mermaid Weir topologies via the `cli/gen` hub-and-spoke codegen substrate, or fail closed on drift in CI.
+Generate deterministic, Z3-verified boundary Plates (`_plate.trn.v.md`, `types`, `repo`/`client`, offline `mock`, Weir `topology`/`stocks`, and BLAKE3 drift lockfile `gen.lock`) from external schemas or Mermaid Weir topologies—or generate production `FROM scratch` `Dockerfile`, `.dockerignore`, and auto-wired `compose.yaml` files—via the `cli/gen` codegen substrate, or fail closed on drift in CI.
 
 ```text
 terrane gen db <schema.md> [--dialect sqlite|postgres|mysql|mssql] [--name <plate>] [-o <dir>] [--json]
@@ -58,6 +58,7 @@ terrane gen client --proto <file.proto> [--name <plate>] [-o <dir>] [--json]
 terrane gen client --graphql <file.graphql> [--name <plate>] [-o <dir>] [--json]
 terrane gen schema <file.json|.avsc|.xsd|.wsdl> [--name <plate>] [-o <dir>] [--json]
 terrane gen weir <topology.md> [--name <plate>] [-o <dir>] [--check] [--json]
+terrane gen docker [plate_dir] [--services <csv>] [--port <n>] [--name <app>] [-o <dir>] [--json]
 terrane gen --check <dir> [schema_file] [--json]
 ```
 
@@ -67,7 +68,9 @@ terrane gen --check <dir> [schema_file] [--json]
 | `--openapi <spec.json>` | OpenAPI 3.0/3.1 JSON specification input for `gen client` (lowers `x-kubernetes-validations` CEL rules) |
 | `--proto <file.proto>` | Protobuf v3 / gRPC `.proto` input for `gen client` (emits `std/proto` wire codecs, gRPC framing, and lowers `buf.validate` CEL rules) |
 | `--graphql <file.graphql>` | GraphQL SDL + executable operations input for `gen client` (emits typed JSON request builders) |
-| `--name <plate>` | Override the generated Plate identifier (defaults to sanitized input filename stem) |
+| `--services <csv>` | Explicit comma-separated backing services for `gen docker` (`postgres,redis,kafka,servicebus,mysql,mongo,nats,rabbitmq,s3,otel,http,tls`), merged with auto-detected Plate dependencies |
+| `--port <n>` | Exposed HTTP port for `gen docker` (auto-detected as `8080` for HTTP/Pave/Weir Plates; `0` omits `EXPOSE`) |
+| `--name <plate>` | Override the generated Plate/app identifier (defaults to sanitized input filename/directory stem) |
 | `-o, --out <dir>` | Output Plate directory (defaults to `plates/<name>`) |
 | `--check` | Verify `<dir>/gen.lock` against live disk files and input schema BLAKE3 digest (exits `1` on drift) |
 | `--json` | Emit structured JSON status output |
@@ -182,6 +185,9 @@ Watch a Plate's `.trn.v.md`, `.trn`, `topology.md`, `rules/`, `views/`, `assets/
 
 | Flag | Description |
 | :--- | :--- |
+| `--compose` | Start backing services from `compose.yaml` (skipping `app`) via Docker/Podman, rewrite container hostnames to `127.0.0.1`, and inject env vars into the live hot-reloading process |
+| `--compose-file <path>` | Explicit `compose.yaml` / `docker-compose.yml` path (implies `--compose`) |
+| `--compose-down` | Stop backing compose services when `terrane dev` exits cleanly |
 | `--interval <ms>` | File watcher polling interval in milliseconds |
 | `--verify` | Re-run Z3 verification before restarting on each change |
 | `--no-cache` | Bypass build and proof caches |
@@ -370,7 +376,7 @@ Inspect, verify, compose, and distribute capability-bounded Plates via OCI regis
 | `plate verify <name>` | Verify a Plate and its dependency ceilings (`--plates-dir`, `--z3`, `--no-cache`, `-j/--jobs`, `--json`) |
 | `plate compose <target>` | Compose a WebAssembly Component with explicit `--dep <name=path>` bindings (`-o/--out`, `--json`) |
 | `plate pull <ref>` | Pull a content-addressed Plate artifact from an OCI registry (`-o/--out`, `--hash <blake3>`, `--json`) |
-| `plate push <ref>` | Push a verified Plate or `--component` artifact to an OCI registry (`--plates-dir`, `--json`) |
+| `plate push <ref>` | Push a verified Plate (`--component`), or a daemonless `FROM scratch` OCI container image (`--image`, `--target oci\|oci-amd64\|oci-arm64\|oci-multi`, `--port <n>`, `--json`) |
 
 ### `terrane upgrade`
 
