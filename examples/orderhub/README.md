@@ -88,6 +88,23 @@ docker compose -f examples/orderhub/compose.yaml start kafka
 # edi-kafka auto-recovers via HALF_OPEN probe and resumes consuming orders.edi!
 ```
 
+### OData v4 ERP & Analytics API (`ext/odata` + `ext/query`)
+
+OrderHub exposes a first-class OData v4 read feed backed by the public top-level contract [`metadata.csdl.xml`](metadata.csdl.xml) and companion [`orderhub.http`](orderhub.http), compiling `$select` / `$filter` (`CEL1`) / `$orderby` / `$top` / `$skip` / `$count` into column-projected PostgreSQL SQL (never `SELECT *`), with automatic in-memory evaluation when running offline without `DATABASE_URL`:
+
+```bash
+# OData v4 Service Document & CSDL XML $metadata contract
+curl -s http://127.0.0.1:8080/odata
+curl -s http://127.0.0.1:8080/odata/\$metadata
+
+# Column-projected + CEL1-filtered Orders query with @odata.count
+curl -s "http://127.0.0.1:8080/odata/Orders?\$select=order_id,buyer_id,total_cents&\$filter=total_cents+ge+150000+and+route+eq+'fulfill'&\$count=true"
+
+# Enable the zero-CDN OData v4 Query Builder in dev (disabled fail-closed 404 by default)
+ORDERHUB_PLAYGROUND=1 terrane run examples/orderhub -- serve --port 8080
+# Open http://127.0.0.1:8080/odata/playground
+```
+
 ### Optional Live LLM Decision Scorer
 
 Point OrderHub at any local Ollama or OpenAI-compatible logprobs endpoint:

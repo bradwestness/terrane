@@ -1,0 +1,62 @@
+; Pure HTTP envelope & route helpers for GraphQL (`ext/graphql/http`).
+(module ext/graphql/http
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/json/parser as jp)
+  (use std/http/server as hs)
+  (use ext/graphql/core as gc)
+  (use ext/graphql/sdl as gs)
+  (use ext/graphql/playground as gp)
+
+  (fn gql_extract_request_query
+    (params (ref body_json bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (ret (call jp::get_string_or body_json "query" ""))))
+
+  (fn gql_extract_request_variables
+    (params (ref body_json bytes))
+    (eff alloc)
+    (ens (ge (len result) 2))
+    (ret bytes)
+    (body
+      (let raw (call jp::get_raw_at body_json 0 (len body_json) "variables" "{}"))
+      (if (and (ge (len raw) 2) (eq (load_u8 raw 0) 123))
+        (then (ret raw)))
+      (ret "{}")))
+
+  (fn gql_handle_meta_route
+    (params (ref method bytes) (ref path bytes) (ref endpoint bytes) (ref title bytes)
+            (ref sdl bytes) (ref sample_query bytes) (val playground_enabled bool))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (not (call cur::bytes_eq method "GET")) (then (ret "")))
+      (let sb_sdl (call sb::str_buf_new 64))
+      (do (call sb::str_buf_push_bytes sb_sdl endpoint))
+      (do (call sb::str_buf_push_bytes sb_sdl "/sdl"))
+      (let sdl_path (call sb::str_buf_finish sb_sdl))
+      (if (call cur::bytes_eq path sdl_path)
+        (then
+          (if (gt (len sdl) 0)
+            (then (ret (call hs::text_response 200 sdl)))
+            (else (ret (call hs::json_response 404 (call gc::gql_error_json "GraphQL SDL not configured")))))))
+      (if (call cur::bytes_eq path endpoint)
+        (then
+          (if playground_enabled
+            (then (ret (call hs::ok_html (call gp::render_graphql_playground title endpoint sdl_path sample_query true))))
+            (else (ret (call hs::json_response 404 (call gc::gql_error_json "GraphQL playground is disabled")))))))
+      (ret "")))
+
+  (fn gql_introspection_response
+    (params (ref sdl bytes) (val allow_introspection bool))
+    (eff alloc)
+    (ens (ge (len result) 24))
+    (ret bytes)
+    (body
+      (let body (call gs::sdl_to_introspection_json sdl allow_introspection))
+      (if allow_introspection
+        (then (ret (call hs::ok_json body)))
+        (else (ret (call hs::json_response 403 body))))))
+)

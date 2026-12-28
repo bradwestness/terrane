@@ -1,0 +1,59 @@
+### Northstar Wholesale B2B Order Hub — Companion HTTP Requests (.http)
+# Compatible with VS Code REST Client, JetBrains HTTP Client, and hurl.
+@baseUrl = http://127.0.0.1:8080
+
+### Health check
+GET {{baseUrl}}/healthz
+Accept: application/json
+
+### OData v4: Service Document
+GET {{baseUrl}}/odata
+Accept: application/json
+
+### OData v4: Typed CSDL $metadata XML contract
+GET {{baseUrl}}/odata/$metadata
+Accept: application/xml
+
+### OData v4: Column-projected + CEL1-filtered Orders query (never SELECT *)
+GET {{baseUrl}}/odata/Orders?$select=order_id,buyer_id,total_cents,route&$filter=total_cents ge 150000 and route eq 'fulfill'&$orderby=total_cents desc&$top=20&$count=true
+Accept: application/json
+
+### OData v4: Row-Level Security (RLS) tenant-scoped buyer query
+GET {{baseUrl}}/odata/Orders?$select=order_id,buyer_id,total_cents&$filter=total_cents ge 0&$count=true
+X-Role: buyer
+X-Buyer-Id: acme-corp
+Accept: application/json
+
+### OData v4: Create order (POST /odata/Orders — requires editor or admin role)
+POST {{baseUrl}}/odata/Orders
+Content-Type: application/json
+X-Role: editor
+
+{
+  "order_id": "PO-9001",
+  "buyer_id": "acme-corp",
+  "source": "odata_api",
+  "subtotal_cents": 150000,
+  "qty": 25,
+  "total_cents": 162000,
+  "route": "fulfill",
+  "decision_mode": "manual",
+  "created_ms": 1700000099000
+}
+
+### OData v4: Patch order by entity key (PATCH /odata/Orders('PO-1001'))
+PATCH {{baseUrl}}/odata/Orders('PO-1001')
+Content-Type: application/json
+X-Role: editor
+
+{
+  "route": "ops_review"
+}
+
+### OData v4: Delete order by entity key (DELETE /odata/Orders('PO-1001') — admin only)
+DELETE {{baseUrl}}/odata/Orders('PO-1001')
+X-Role: admin
+
+### OData v4: Interactive Query Builder (returns 404 unless ORDERHUB_PLAYGROUND=1)
+GET {{baseUrl}}/odata/playground
+Accept: text/html

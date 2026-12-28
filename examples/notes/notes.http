@@ -1,0 +1,56 @@
+### Terrane Notes — Companion HTTP Requests (.http)
+# Compatible with VS Code REST Client, JetBrains HTTP Client, and hurl.
+@baseUrl = http://127.0.0.1:8080
+
+### Health check
+GET {{baseUrl}}/health
+Accept: application/json
+
+### REST: List notes
+GET {{baseUrl}}/api/notes
+Accept: application/json
+
+### GraphQL: Public SDL contract
+GET {{baseUrl}}/graphql/sdl
+Accept: text/plain
+
+### GraphQL: Column-projected query (selects ONLY id and title — never SELECT *)
+POST {{baseUrl}}/graphql
+Content-Type: application/json
+
+{
+  "query": "query NotesByTag($flt: String, $lim: Int) { notes(where: $flt, orderBy: \"pinned desc, id desc\", limit: $lim) { id title tag } }",
+  "variables": {
+    "flt": "tag == 'api'",
+    "lim": 20
+  }
+}
+
+### GraphQL: Mutation createNote with RETURNING projection (requires editor/admin role)
+POST {{baseUrl}}/graphql
+Content-Type: application/json
+X-Role: editor
+
+{
+  "query": "mutation CreateNote($in: NoteInput!) { createNote(input: $in) { id title tag } }",
+  "variables": {
+    "in": {
+      "title": "Ship GraphQL Mutations",
+      "body": "Compiled via ext/query/mutate with RETURNING",
+      "tag": "api"
+    }
+  }
+}
+
+### GraphQL: Mutation denied for viewer role (403 Forbidden)
+POST {{baseUrl}}/graphql
+Content-Type: application/json
+X-Role: viewer
+
+{
+  "query": "mutation { deleteNote(id: 1) { id } }"
+}
+
+### GraphQL: Interactive Playground (returns 404 unless NOTES_PLAYGROUND=1)
+GET {{baseUrl}}/graphql
+Accept: text/html

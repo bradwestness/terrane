@@ -13,6 +13,7 @@ Every extension is **100% self-hosted in Terrane** with zero ambient authority: 
 - **[[Pave Web Framework|Pave-Web-Framework]]** (`ext/pave`) — Full 9-page guide for 100% Terrane HATEOAS web apps: routing, compile-time views/layouts, fingerprinted assets, browser Wasm client, forms/flash, auth/CSRF/CSP/OIDC, SSE/WS PubSub, ops & testing.
 - **[[Weir Stocks & Flows Framework|Weir]]** (`ext/weir` + `terrane gen weir`) — Z3-verified bounded stocks, flap-free damping valves, Mermaid flowchart topology generator, deterministic what-if simulator, live runtime engine, and zero-Node Pave control-plane UI.
 - **[[HTTP, TLS 1.3, gRPC & Compression|Ext-HTTP-TLS-and-gRPC]]** (`ext/http`, `ext/tls`, `ext/grpc`, `ext/brotli`) — Zero-alloc multi-core `ext/http/app`, HTTP/1.1 + HTTP/2 client & server, SSE/multipart, WebSockets, pure-Terrane TLS 1.3 & mTLS, gRPC + `## Grpc`, and opt-in Brotli.
+- **[[GraphQL, OData v4 & Unified Query Pushdown|Ext-GraphQL-OData-and-API-Query]]** (`ext/query`, `ext/graphql`, `ext/odata`) — Unified Z3-verified `QueryPlan + CEL1` zero-over-fetching SQL/JSON compiler (`SELECT` projection allowlists, N+1-free batched `IN (...)`), top-level GraphQL SDL + depth/complexity caps + gated introspection, OData v4 `$filter` -> `CEL1` + CSDL `$metadata`, `.http` companions, and fail-closed env-gated Playgrounds.
 - **[[Auth, Identity & CEL Policies|Ext-Auth-and-CEL]]** (`ext/auth`, `ext/cel`, `ext/rules`) — JWT/JWS/JWKS (`HS256`/`EdDSA`/`ES256`/`RS256`), AEAD cookie sessions & key rotation, CSRF, OAuth 2.0 PKCE + cached-JWKS OIDC, Azure Entra WLI/Managed Identity, CEL evaluation/HTTP/SQL pushdown, and Z3-verifiable NRules-style production rules (`ext/rules/{core,ruleset,session}`).
 - **[[SQL Databases & Local Storage|Ext-Relational-Databases-and-Storage]]** (`ext/sql`, `ext/postgres`, `ext/mysql`, `ext/mssql`, `ext/sqlite`, `ext/libsql`, `ext/storage`) — Unified TLV parameters, PostgreSQL v3, MySQL 8, SQL Server TDS 8.0 / `FEDAUTH`, embedded AOT SQLite 3.55.0, libSQL/Turso, TTL cache, and CRC-32C WAL KV.
 - **[[Hybrid L1/L2 Cache & Backplane|Ext-Cache]]** (`ext/cache`) — FusionCache-style Z3-verified L1 LRU + Fail-Safe cache, cross-pod backplane (`SET`/`REMOVE`/`EXPIRE`/`CLEAR_TAG`) with self-origin loop suppression, L2 circuit breaker, and Redis L2 + Pub/Sub adapter (integrated with `ext/weir/cache`).
@@ -65,6 +66,9 @@ In `_plate.trn.v.md`, declare only the sub-plates you actually use and attenuate
 | `ext/http` | `app`, `brotli`, `client`, `h2_client`, `h2_server`, `middleware`, `server`, `stream`, `ws` | [[HTTP, TLS 1.3, gRPC & Compression|Ext-HTTP-TLS-and-gRPC]] |
 | `ext/tls` | `conn`, `https`, `keyschedule`, `verify` | [[HTTP, TLS 1.3, gRPC & Compression|Ext-HTTP-TLS-and-gRPC]] |
 | `ext/grpc` | `client`, `frame`, `server` | [[HTTP, TLS 1.3, gRPC & Compression|Ext-HTTP-TLS-and-gRPC]] |
+| `ext/query` | `plan`, `auth`, `mutate`, `rest_docs` | [[GraphQL, OData v4 & Unified Query Pushdown|Ext-GraphQL-OData-and-API-Query]] |
+| `ext/graphql` | `core`, `sdl`, `playground`, `http` | [[GraphQL, OData v4 & Unified Query Pushdown|Ext-GraphQL-OData-and-API-Query]] |
+| `ext/odata` | `core`, `metadata`, `playground`, `http` | [[GraphQL, OData v4 & Unified Query Pushdown|Ext-GraphQL-OData-and-API-Query]] |
 | `ext/brotli` | `codec`, `dict` | [[HTTP, TLS 1.3, gRPC & Compression|Ext-HTTP-TLS-and-gRPC]] |
 | `ext/auth` | `csrf`, `entra`, `jwt`, `oauth2`, `session` | [[Auth, Identity & CEL Policies|Ext-Auth-and-CEL]] |
 | `ext/cel` | `eval`, `http`, `sql` | [[Auth, Identity & CEL Policies|Ext-Auth-and-CEL]] |

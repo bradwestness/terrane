@@ -1,0 +1,93 @@
+; Unit tests for `ext/odata/{core,metadata,playground,http}`.
+(module ext/odata/tests/odata_suite
+  (use std/core/cursor as cur)
+  (use std/http/server as hs)
+  (use ext/sql/driver as sq)
+  (use ext/query/plan as qp)
+  (use ext/query/auth as qa)
+  (use ext/query/mutate as qm)
+  (use ext/odata/core as oc)
+  (use ext/odata/metadata as om)
+  (use ext/odata/http as oh)
+
+  (fn test_odata_filter_lowering_and_sql_projection
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let schema "id:int\ncustomer:text\ntotal_cents:int\nactive:bool\n")
+      (let raw_q "$select=id,customer&$filter=total_cents+ge+500+and+startswith(customer,'Ac')&$orderby=total_cents+desc&$top=15&$skip=5&$count=true")
+      (let plan (call oc::parse_odata_query "Orders" raw_q "id" 20 100))
+      (if (or (or (ne (get plan limit) 15) (ne (get plan offset) 5)) (not (get plan include_count)))
+        (then (ret false)))
+      ; Compiles to SQLite parameterized SQL with ONLY id and customer selected
+      (let compiled (call qp::plan_to_sql plan "orders" schema sq::DIALECT_SQLITE))
+      (if (not (call qp::plan_sql_is_ok compiled)) (then (ret false)))
+      (if (not (call cur::bytes_eq (call qp::plan_sql_text compiled) "SELECT \"id\", \"customer\" FROM \"orders\" WHERE (\"total_cents\" >= ?1 AND \"customer\" LIKE ?2 ESCAPE '\\') ORDER BY \"total_cents\" DESC LIMIT 15 OFFSET 5"))
+        (then (ret false)))
+      ; Escaped OData single quotes '' -> \'
+      (let esc (call oc::odata_filter_to_cel "customer eq 'O''Reilly'"))
+      (if (not (call oc::odata_filter_is_ok esc)) (then (ret false)))
+      ; Malformed OData $filter fails closed through plan_to_sql
+      (let bad_plan (call oc::parse_odata_query "Orders" "$select=id&$filter=drop+table+orders" "id" 20 100))
+      (if (call qp::plan_sql_is_ok (call qp::plan_to_sql bad_plan "orders" schema sq::DIALECT_SQLITE))
+        (then (ret false)))
+      ; Undeclared $select column fails closed
+      (let sec_plan (call oc::parse_odata_query "Orders" "$select=id,password_hash" "id" 20 100))
+      (if (call qp::plan_sql_is_ok (call qp::plan_to_sql sec_plan "orders" schema sq::DIALECT_SQLITE))
+        (then (ret false)))
+      (ret true)))
+
+  (fn test_odata_metadata_envelopes_and_playground
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let schema "id:int\ncustomer:text\ntotal_cents:int\nactive:bool\n")
+      (let csdl (call om::odata_csdl_metadata_xml "Northstar" "Orders" "Order" "id" schema))
+      (if (not (call om::odata_csdl_validate csdl)) (then (ret false)))
+      (if (lt (call cur::index_of_slice csdl 0 "Type=\"Edm.Int64\"") 0) (then (ret false)))
+      (if (lt (call cur::index_of_slice csdl 0 "Type=\"Edm.Boolean\"") 0) (then (ret false)))
+      ; Service Document & Collection JSON
+      (let svc (call om::odata_service_doc_json "http://127.0.0.1:8080/odata" "Orders,Customers"))
+      (if (lt (call cur::index_of_slice svc 0 "\"EntitySet\"") 0) (then (ret false)))
+      (let col (call oc::odata_collection_json "http://127.0.0.1:8080/odata" "Orders" "id,customer" "[{\"id\":1,\"customer\":\"Acme\"}]" true 42))
+      (if (lt (call cur::index_of_slice col 0 "\"@odata.count\":42") 0) (then (ret false)))
+      (if (lt (call cur::index_of_slice col 0 "/$metadata#Orders(id,customer)") 0) (then (ret false)))
+      ; HTTP meta routes: $metadata, service doc, and fail-closed playground
+      (let m_env (call oh::odata_handle_meta_route "GET" "/odata/$metadata" "/odata" "http://x/odata" "Shop" "Orders" "Orders" "id,customer" csdl false))
+      (if (ne (call hs::response_status m_env) 200) (then (ret false)))
+      (let pg_off (call oh::odata_handle_meta_route "GET" "/odata/playground" "/odata" "http://x/odata" "Shop" "Orders" "Orders" "id,customer" csdl false))
+      (if (ne (call hs::response_status pg_off) 404) (then (ret false)))
+      (let pg_on (call oh::odata_handle_meta_route "GET" "/odata/playground" "/odata" "http://x/odata" "Shop" "Orders" "Orders" "id,customer" csdl true))
+      (if (ne (call hs::response_status pg_on) 200) (then (ret false)))
+      (if (lt (call cur::index_of_slice (call hs::response_body pg_on) 0 "OData v4 Query Builder") 0) (then (ret false)))
+      (ret true)))
+
+  (fn test_odata_entity_keys_writes_and_rls
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      ; String entity key with OData '' escape
+      (let ep1 (call oc::odata_parse_entity_path "/odata/Orders('PO-1001')" "/odata"))
+      (if (or (or (not (get ep1 ok)) (not (get ep1 key_is_str)))
+              (or (not (call cur::bytes_eq (get ep1 entity_set) "Orders")) (not (call cur::bytes_eq (get ep1 key_raw) "PO-1001"))))
+        (then (ret false)))
+      (let kf1 (call oc::odata_key_filter_cel "order_id" ep1))
+      (if (not (call cur::bytes_eq kf1 "order_id == 'PO-1001'")) (then (ret false)))
+      ; Integer entity key
+      (let ep2 (call oc::odata_parse_entity_path "/odata/Notes(42)" "/odata"))
+      (if (or (or (not (get ep2 ok)) (get ep2 key_is_str))
+              (not (call cur::bytes_eq (call oc::odata_key_filter_cel "id" ep2) "id == 42")))
+        (then (ret false)))
+      ; Combine RLS + OData entity key -> PATCH SQL
+      (let full_s "order_id:text\nbuyer_id:text\nroute:text\n")
+      (let w_s "route:text\n")
+      (let rls_flt (call qa::rls_combine_cel "buyer_id == 'acme-corp'" kf1))
+      (let upd (call qm::plan_to_update_sql "orderhub_orders" "{\"route\":\"ops_review\"}" w_s rls_flt full_s "order_id,route" sq::DIALECT_POSTGRES))
+      (if (not (call qp::plan_sql_is_ok upd)) (then (ret false)))
+      (if (not (call cur::bytes_eq (call qp::plan_sql_text upd) "UPDATE \"orderhub_orders\" SET \"route\" = $1 WHERE (\"buyer_id\" = $2 AND \"order_id\" = $3) RETURNING \"order_id\", \"route\""))
+        (then (ret false)))
+      (ret true)))
+)

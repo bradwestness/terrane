@@ -1,0 +1,42 @@
+; Pure HTTP envelope & route helpers for OData v4 (`ext/odata/http`).
+(module ext/odata/http
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/http/server as hs)
+  (use ext/odata/core as oc)
+  (use ext/odata/metadata as om)
+  (use ext/odata/playground as op)
+
+  (fn odata_handle_meta_route
+    (params (ref method bytes) (ref path bytes) (ref base_path bytes) (ref service_root bytes)
+            (ref title bytes) (ref entity_sets_csv bytes) (ref default_entity bytes)
+            (ref default_select bytes) (ref csdl_xml bytes) (val playground_enabled bool))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (not (call cur::bytes_eq method "GET")) (then (ret "")))
+      (let sb_meta (call sb::str_buf_new 64))
+      (do (call sb::str_buf_push_bytes sb_meta base_path))
+      (do (call sb::str_buf_push_bytes sb_meta "/$metadata"))
+      (let meta_path (call sb::str_buf_finish sb_meta))
+      (if (call cur::bytes_eq path meta_path)
+        (then
+          (ret (call hs::response 200 "application/xml; charset=utf-8" csdl_xml))))
+      (let sb_pg (call sb::str_buf_new 64))
+      (do (call sb::str_buf_push_bytes sb_pg base_path))
+      (do (call sb::str_buf_push_bytes sb_pg "/playground"))
+      (let pg_path (call sb::str_buf_finish sb_pg))
+      (if (call cur::bytes_eq path pg_path)
+        (then
+          (if playground_enabled
+            (then (ret (call hs::ok_html (call op::render_odata_playground title base_path default_entity default_select true))))
+            (else (ret (call hs::json_response 404 (call oc::odata_error_json "Disabled" "OData playground is disabled")))))))
+      (let sb_sl (call sb::str_buf_new 64))
+      (do (call sb::str_buf_push_bytes sb_sl base_path))
+      (do (call sb::str_buf_push_u8 sb_sl 47))
+      (let slash_path (call sb::str_buf_finish sb_sl))
+      (if (or (call cur::bytes_eq path base_path) (call cur::bytes_eq path slash_path))
+        (then
+          (ret (call hs::ok_json (call om::odata_service_doc_json service_root entity_sets_csv)))))
+      (ret "")))
+)

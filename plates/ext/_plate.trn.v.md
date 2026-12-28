@@ -50,6 +50,9 @@ Wasm ceiling.
 - `ext/weir`
 - `ext/jobs`
 - `ext/decision`
+- `ext/query`
+- `ext/graphql`
+- `ext/odata`
 
 ## Limits
 - Wasm size: <= 352 KB

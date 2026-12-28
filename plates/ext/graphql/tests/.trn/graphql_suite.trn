@@ -1,0 +1,97 @@
+; Unit tests for `ext/graphql/{core,playground,http}`.
+(module ext/graphql/tests/graphql_suite
+  (use std/core/cursor as cur)
+  (use std/http/server as hs)
+  (use ext/sql/driver as sq)
+  (use ext/query/plan as qp)
+  (use ext/query/auth as qa)
+  (use ext/query/mutate as qm)
+  (use ext/graphql/core as gc)
+  (use ext/graphql/sdl as gs)
+  (use ext/graphql/playground as gp)
+  (use ext/graphql/http as gh)
+
+  (fn test_gql_parse_variables_and_sql_projection
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let qstr "query HighOrders($flt: String, $lim: Int) { list: orders(where: $flt, orderBy: \"total_cents desc\", limit: $lim, offset: 5) { id buyer: customer __typename items { id qty } } }")
+      (let vars "{\"flt\":\"total_cents >= 500\",\"lim\":10}")
+      (let pq (call gc::parse_graphql_query qstr vars 6 64))
+      (if (not (get pq ok)) (then (ret false)))
+      (if (not (call cur::bytes_eq (get pq root_field) "orders")) (then (ret false)))
+      (if (not (call cur::bytes_eq (get pq select_csv) "id,customer")) (then (ret false)))
+      (if (not (get pq wants_typename)) (then (ret false)))
+      (if (not (call cur::bytes_eq (get pq expand) "items")) (then (ret false)))
+      (if (or (ne (get pq limit) 10) (ne (get pq offset) 5)) (then (ret false)))
+      ; Lower into QueryPlan -> Postgres SQL (ONLY id and customer selected!)
+      (let plan (call gc::gql_to_query_plan pq 20 100))
+      (let schema "id:int\ncustomer:text\ntotal_cents:int\nsecret_note:text\n")
+      (let compiled (call qp::plan_to_sql plan "orders" schema sq::DIALECT_POSTGRES))
+      (if (not (call qp::plan_sql_is_ok compiled)) (then (ret false)))
+      (if (not (call cur::bytes_eq (call qp::plan_sql_text compiled) "SELECT \"id\", \"customer\" FROM \"orders\" WHERE \"total_cents\" >= $1 ORDER BY \"total_cents\" DESC LIMIT 10 OFFSET 5"))
+        (then (ret false)))
+      (ret true)))
+
+  (fn test_gql_depth_complexity_introspection_and_playground
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      ; Depth cap enforced
+      (let deep (call gc::parse_graphql_query "{ orders { a { b { c { id } } } } }" "{}" 3 64))
+      (if (get deep ok) (then (ret false)))
+      ; Complexity (node count) cap enforced
+      (let wide (call gc::parse_graphql_query "{ orders { a b c d e } }" "{}" 6 3))
+      (if (get wide ok) (then (ret false)))
+      ; Introspection query detected & gated fail-closed
+      (let iq (call gc::parse_graphql_query "{ __schema { types { name } } }" "{}" 6 64))
+      (if (or (not (get iq ok)) (not (get iq is_introspection))) (then (ret false)))
+      (let sdl "type Query { orders(limit: Int): [Order!]! }\ntype Order { id: Int! customer: String! total_cents: Int! }\n")
+      (if (not (call gs::sdl_validate sdl)) (then (ret false)))
+      (let denied (call gh::gql_introspection_response sdl false))
+      (if (ne (call hs::response_status denied) 403) (then (ret false)))
+      (let allowed (call gh::gql_introspection_response sdl true))
+      (if (ne (call hs::response_status allowed) 200) (then (ret false)))
+      (if (lt (call cur::index_of_slice (call hs::response_body allowed) 0 "\"Order\"") 0) (then (ret false)))
+      ; Playground disabled fail-closed in prod; enabled in dev; /sdl served
+      (let pg_off (call gh::gql_handle_meta_route "GET" "/graphql" "/graphql" "Shop" sdl "{ orders { id } }" false))
+      (if (ne (call hs::response_status pg_off) 404) (then (ret false)))
+      (let pg_on (call gh::gql_handle_meta_route "GET" "/graphql" "/graphql" "Shop" sdl "{ orders { id } }" true))
+      (if (ne (call hs::response_status pg_on) 200) (then (ret false)))
+      (if (lt (call cur::index_of_slice (call hs::response_body pg_on) 0 "GraphQL Playground") 0) (then (ret false)))
+      (let sdl_env (call gh::gql_handle_meta_route "GET" "/graphql/sdl" "/graphql" "Shop" sdl "{ orders { id } }" false))
+      (if (ne (call hs::response_status sdl_env) 200) (then (ret false)))
+      (if (not (call cur::bytes_eq (call hs::response_body sdl_env) sdl)) (then (ret false)))
+      (ret true)))
+
+  (fn test_gql_mutations_and_auth
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      ; 1. Mutation with inline input object
+      (let m1 (call gc::parse_graphql_query "mutation { createNote(input: { title: \"Ship\", tag: \"api\" }) { id title } }" "{}" 6 64))
+      (if (or (not (call gc::gql_is_mutation m1)) (not (call cur::bytes_eq (get m1 root_field) "createNote")))
+        (then (ret false)))
+      (if (not (call cur::bytes_eq (get m1 select_csv) "id,title")) (then (ret false)))
+      (let w_schema "title:text\ntag:text\n")
+      (let ins (call qm::plan_to_insert_sql "notes" (get m1 args_json) w_schema "title,tag" sq::DIALECT_SQLITE))
+      (if (not (call qp::plan_sql_is_ok ins)) (then (ret false)))
+      (if (not (call cur::bytes_eq (call qp::plan_sql_text ins) "INSERT INTO \"notes\" (\"title\", \"tag\") VALUES (?1, ?2) RETURNING \"title\", \"tag\""))
+        (then (ret false)))
+      ; 2. Mutation with $input variable & scalar args
+      (let m2 (call gc::parse_graphql_query "mutation NewN($in: NoteInput!) { createNote(input: $in) { id } }" "{\"in\":{\"title\":\"VarNote\",\"tag\":\"ops\"}}" 6 64))
+      (if (not (call gc::gql_is_mutation m2)) (then (ret false)))
+      (if (not (call qp::plan_sql_is_ok (call qm::plan_to_insert_sql "notes" (get m2 args_json) w_schema "" sq::DIALECT_POSTGRES)))
+        (then (ret false)))
+      (let m3 (call gc::parse_graphql_query "mutation { deleteNote(id: 9) { id } }" "{}" 6 64))
+      (if (or (not (call gc::gql_is_mutation m3)) (not (call cur::bytes_eq (get m3 args_json) "{\"id\":9}")))
+        (then (ret false)))
+      ; 3. Auth policy blocks viewer mutations, allows editor
+      (let pol "op == 'query' || auth.role == 'editor'")
+      (if (call qa::api_check_op_policy pol "u1" "viewer" "t1" (get m1 op_kind) (get m1 root_field)) (then (ret false)))
+      (if (not (call qa::api_check_op_policy pol "u2" "editor" "t1" (get m1 op_kind) (get m1 root_field))) (then (ret false)))
+      (ret true)))
+)

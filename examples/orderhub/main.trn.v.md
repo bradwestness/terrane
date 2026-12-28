@@ -24,7 +24,11 @@ Supports:
 - `std/cli` (allow: `alloc`)
 - `std/io` (allow: `alloc, io`)
 - `std/json` (allow: `alloc`)
+- `std/http` (allow: `alloc`)
 - `std/time` (allow: `alloc, clock`)
+- `ext/sql` (allow: `alloc`)
+- `ext/query` (allow: `alloc`)
+- `ext/odata` (allow: `alloc`)
 - `ext/http` (allow: `alloc, async, clock, fs, http, io, net, rng`)
 - `ext/decision` (allow: `alloc, async, clock, fs, http, io, net, rng`)
 - `ext/postgres` (allow: `alloc, clock, fs, net, rng`)
@@ -36,6 +40,7 @@ Supports:
 - `orderhub/core` (allow: `alloc`)
 - `orderhub/weir` (allow: `alloc`)
 - `orderhub/store` (allow: `alloc, clock, fs, net, rng`)
+- `orderhub/odata` (allow: `alloc, clock, fs, net, rng`)
 
 ## Limits
 - Wasm size: <= 640 KB
