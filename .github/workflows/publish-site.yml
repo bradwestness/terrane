@@ -9,8 +9,10 @@ on:
       - 'assets/**'
       - 'plates/**'
       - 'examples/**'
+      - 'advisories/**'
       - 'scripts/build-site.sh'
       - 'scripts/build-docs.py'
+      - 'scripts/build-plate-indexes.py'
       - 'scripts/bootstrap-stage0.sh'
       - 'scripts/stage0-toolchain.lock'
       - '.github/workflows/publish-site.yml'
@@ -33,6 +35,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - name: Cache per-Plate .trno objects
         uses: actions/cache@v6

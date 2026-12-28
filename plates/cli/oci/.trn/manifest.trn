@@ -213,6 +213,20 @@
       (do (call sb::str_buf_push_bytes out "}}"))
       (ret (call sb::str_buf_finish out))))
 
+  (fn append_oci_source_annotation
+    (params (ref man_json bytes) (ref src_url bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let mn (len man_json))
+      (if (or (eq (len src_url) 0) (lt mn 2)) (then (ret man_json)))
+      (let out (call sb::str_buf_new 1024))
+      (do (call sb::str_buf_push_slice out man_json 0 (sub mn 2)))
+      (do (call sb::str_buf_push_bytes out ",\"org.opencontainers.image.source\":"))
+      (do (call sb::str_buf_push_json_str out src_url))
+      (do (call sb::str_buf_push_bytes out "}}"))
+      (ret (call sb::str_buf_finish out))))
+
   (fn oci_encode_push_payloads
     (params (ref req_tlv bytes))
     (eff alloc)
@@ -303,12 +317,23 @@
         (then (ret (call mk_err "oci_encode_push_payloads: bad comp span"))))
       (let comp_dig (call bb::slice_copy req_tlv cs cn))
       (let comp_sz (call cur::read_i64_le req_tlv pc))
+      (let_mut src_url (alloc_bytes 0))
+      (if (lt (add pc 8) n)
+        (then
+          (let ps (call read_span req_tlv (add pc 8) sp))
+          (if (ge ps 0)
+            (then
+              (let us (load sp 0))
+              (let un (load sp 1))
+              (if (and (ge us 0) (ge un 0) (le us n) (le un (sub n us)))
+                (then (set src_url (call bb::slice_copy req_tlv us un))))))))
 
       (do (call sb::str_buf_push_bytes cfg_sb ",\"has_component\":"))
       (do (call sb::str_buf_push_bytes cfg_sb (select has_comp "true}" "false}")))
       (let cfg_json (call sb::str_buf_finish cfg_sb))
       (let cfg_dig (call sha256_prefixed cfg_json))
-      (let man_json (call build_manifest_json plate merkle caps_csv cfg_dig (len cfg_json) tar_dig tar_sz has_comp comp_dig comp_sz))
+      (let man_json0 (call build_manifest_json plate merkle caps_csv cfg_dig (len cfg_json) tar_dig tar_sz has_comp comp_dig comp_sz))
+      (let man_json (call append_oci_source_annotation man_json0 src_url))
       (let man_dig (call sha256_prefixed man_json))
 
       (let out (call sb::str_buf_new 1024))

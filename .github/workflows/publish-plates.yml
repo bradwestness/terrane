@@ -48,6 +48,7 @@ jobs:
         env:
           TERRANE_OCI_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TERRANE_OCI_SOURCE_URL: https://github.com/${{ github.repository }}
         run: |
           set -euo pipefail
           ARGS=(--repo . --bin .terrane/bootstrap/bin/terrane --json-out publish-plates-report.json)
