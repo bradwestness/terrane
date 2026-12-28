@@ -101,6 +101,17 @@ Weir is split into pure (`Only: alloc`) core modules and opt-in runtime/connecto
 | **`ext/weir/host`** | `alloc, async, clock, fs, io, net, rng` | Headless, hardware-atomic multi-source / multi-sink `WeirHost` supervisor (`~45 KB` Wasm, zero `ext/http` dep) |
 | **`ext/weir/http_host`** | `alloc, async, clock, fs, io, net, rng` | Optional single-binary HTTP server (`ApiHandlerFn`, `/webhooks/:id`, `/healthz`, `/readyz`, `/api/workers`, `/metrics`, UI) |
 | **`ext/weir/valve_decision`** | `alloc, async, clock, fs, io, net, rng` | Pluggable probabilistic decision-model & rules-first hybrid `ValveRouterFn` over [[`ext/decision`|Ext-Decision]] (`~10 KB` Wasm) |
-| **`ext/weir/conn_{kafka,amqp,servicebus,nats,jobs,http}`** | scoped per protocol | Thin, opt-in `arena_scope`-safe source & sink connectors for Kafka, AMQP 0-9-1, Azure Service Bus (AMQP 1.0), NATS, SQLite durable jobs/outbox, and webhooks |
+| **`ext/weir/conn_{kafka,amqp,servicebus,nats,jobs,pg_jobs,http}`** | scoped per protocol | Thin, opt-in `arena_scope`-safe source & sink connectors for Kafka, AMQP 0-9-1, Azure Service Bus (AMQP 1.0), NATS, SQLite & PostgreSQL (`FOR UPDATE SKIP LOCKED`) durable jobs/outbox, and webhooks |
 
-See [`examples/ruleflow`](https://github.com/bradwestness/terrane/tree/main/examples/ruleflow) for a complete end-to-end Weir + `ext/rules` + `ext/weir/otel` + Apache Kafka reference service.
+---
+
+## Production Case Study: Northstar Wholesale B2B Order Hub (`examples/orderhub`)
+
+Want to see all of Weir working together in a realistic multi-broker business service? Check out **[`examples/orderhub`](https://github.com/bradwestness/terrane/tree/main/examples/orderhub)** — a standalone B2B wholesale purchase-order hub compiled into one native binary (`541 KB` Wasm, `411/411` Z3 proofs) with a turnkey `compose.yaml` (`postgres:16-alpine` + `apache/kafka:3.9.0` + `nats:2-alpine` + `redis:7-alpine`):
+
+- **Four heterogeneous sources + HTTP API in one binary:** ingests storefront orders over `POST /api/orders` & `POST /webhooks/checkout`, partner EDI over Kafka (`orders.edi`), warehouse events over NATS (`warehouse.events`), and ERP back-office tasks over PostgreSQL `FOR UPDATE SKIP LOCKED` jobs (`erp.sync` via `ext/weir/conn_pg_jobs`) while serving `GET /api/orders`, `/healthz`, `/readyz`, `/api/workers`, `/metrics`, and the Control-Plane UI.
+- **PostgreSQL persistence + transactional outbox + Redis L2 Fail-Safe cache:** atomically commits every evaluated order into `orderhub_orders` and appends a relay row to `_terrane_outbox` inside a single PostgreSQL transaction (`pg_with_tx`), with buyer credit tiers cached in Redis (`ext/redis/client` + `ext/weir/cache`).
+- **Z3-proved financial & policy invariants + rules-first hybrid decision valve:** deterministic rules prove blocked-buyer/credit-limit dominance, `$25,000+` bulk protection, and exact money conservation (`subtotal - discount + tax == total`) with zero model calls; borderline/rush POs fall through to a pluggable probabilistic `ScorerFn` (offline calibrated scorer or live Ollama/OpenAI endpoint) with safe abstention to `ops_review`.
+- **Try it offline or with Docker Compose:** run `terrane run examples/orderhub -- demo` (zero Docker required) or `terrane dev examples/orderhub --compose -- serve --port 8080` and stop `kafka` live to observe per-worker fault isolation while `/healthz` and `POST /api/orders` stay `200 OK`.
+
+*(Looking for a leaner single-broker Kafka + `ext/rules` + `ext/cel` reference? See [`examples/ruleflow`](https://github.com/bradwestness/terrane/tree/main/examples/ruleflow).)*

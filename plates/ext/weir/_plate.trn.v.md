@@ -44,11 +44,11 @@ Provides:
   server layering custom application API routes, `POST /webhooks/:id`, `/healthz`,
   criticality-aware `/readyz`, `/api/workers`, `/metrics`, and the zero-Node Weir Control-Plane UI
   on top of `WeirHost` + `ext/http/app`.
-- **`ext/weir/conn_http`, `ext/weir/conn_kafka`, `ext/weir/conn_amqp`, `ext/weir/conn_nats`, `ext/weir/conn_servicebus`, `ext/weir/conn_jobs`:**
+- **`ext/weir/conn_http`, `ext/weir/conn_kafka`, `ext/weir/conn_amqp`, `ext/weir/conn_nats`, `ext/weir/conn_servicebus`, `ext/weir/conn_jobs`, `ext/weir/conn_pg_jobs`:**
   Thin, opt-in protocol connector adapters bridging outbound HTTP webhooks, `ext/kafka`,
   `ext/amqp`, `ext/nats`, `ext/servicebus` (Azure Service Bus AMQP 1.0), and `ext/jobs` (SQLite
-  durable queues & transactional outbox) directly into `WeirHost` sources and sinks without
-  coupling unused broker clients into your binary.
+  and PostgreSQL `FOR UPDATE SKIP LOCKED` durable queues & transactional outbox) directly into
+  `WeirHost` sources and sinks without coupling unused broker clients into your binary.
 - **`ext/weir/valve_decision` (`Only: alloc, async, clock, fs, io, net, rng`):** Pluggable
   probabilistic decision-model and rules-first hybrid `ValveRouterFn` adapter over
   `ext/decision/core` with Z3-verified confidence/margin gating, safe fallback routing, and
@@ -77,6 +77,7 @@ Provides:
 - `ext/servicebus` (allow: `alloc, clock, fs, net, rng`)
 - `ext/nats` (allow: `alloc, clock, fs, net, rng`)
 - `ext/sqlite` (allow: `alloc, fs, io`)
+- `ext/postgres` (allow: `alloc, clock, fs, net, rng`)
 - `ext/jobs` (allow: `alloc, async, clock, fs, http, io, net, rng`)
 - `ext/decision` (allow: `alloc, async, clock, fs, io, net, rng`)
 

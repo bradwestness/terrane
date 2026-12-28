@@ -26299,7 +26299,7 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
         # 1. Verify all 17 Weir specs (core, cache, otel, envelope, host, http_host, valve_decision, and 6 protocol connectors)
         r_ver = run_cmd([self.terrane, "verify", "plates/ext/weir"], cwd=self.repo_root)
         out_ver = r_ver.stdout.decode("utf-8")
-        assert "17/17 spec(s) passed" in out_ver, f"unexpected verify output: {out_ver}"
+        assert "18/18 spec(s) passed" in out_ver, f"unexpected verify output: {out_ver}"
 
         # 2. Run native Plate unit tests (Phase 1, Phase 3, Cache, Envelope, Host, and Decision suites)
         r_tst = run_cmd([self.terrane, "test", "plates/ext/weir"], cwd=self.repo_root)
@@ -31100,6 +31100,141 @@ Exercises lazy HWM zeroing and returns `0` on success.
             assert stages.get("init", {}).get("ok") is True, rep
             assert stages.get("examples", {}).get("ok") is True, rep
 
+    def test_examples_orderhub_b2b_weir_case_study(self) -> None:
+        """OrderHub B2B Weir Case Study + ext/weir/conn_pg_jobs: verify, unit tests, demo, sim, live HTTP host."""
+        # 1. Verify opt-in PostgreSQL jobs Weir connector.
+        run_cmd([self.terrane, "verify", "plates/ext/weir/conn_pg_jobs.trn.v.md"], cwd=self.repo_root, timeout=120)
+
+        # 2. Verify all 4 OrderHub modules and execute all 4 pure native unit tests.
+        v_res = run_cmd([self.terrane, "verify", "examples/orderhub"], cwd=self.repo_root, timeout=180)
+        v_out = v_res.stdout.decode("utf-8", errors="replace")
+        assert "4/4 spec(s) passed" in v_out, v_out
+        t_res = run_cmd([self.terrane, "test", "examples/orderhub"], cwd=self.repo_root, timeout=180)
+        t_out = t_res.stdout.decode("utf-8", errors="replace")
+        assert "native_tests=4" in t_out, t_out
+
+        # 3. Compile native binary and exercise offline demo, JSON/CSV simulate, and live WeirHttpHost.
+        with tempfile.TemporaryDirectory(prefix="trn_orderhub_") as td:
+            bin_path = Path(td) / ("orderhub.exe" if os.name == "nt" else "orderhub")
+            run_cmd(
+                [self.terrane, "build", "examples/orderhub", "--native", "--no-verify", "-o", str(bin_path)],
+                cwd=self.repo_root,
+                timeout=180,
+            )
+            assert bin_path.exists() and bin_path.stat().st_size > 1024
+
+            demo = run_cmd([str(bin_path), "demo"], cwd=self.repo_root, timeout=60)
+            demo_out = demo.stdout.decode("utf-8", errors="replace")
+            assert "PO-1001 (HTTP clean)        -> fulfillment_queue" in demo_out, demo_out
+            assert "PO-1002 (Kafka blocked)     -> credit_hold" in demo_out, demo_out
+            assert "PO-1003 (Kafka $30k bulk)   -> ops_review" in demo_out, demo_out
+            assert "PO-1004 (NATS rush-vip)     -> fulfillment_queue" in demo_out, demo_out
+            assert "PO-1005 (PG ambiguous note) -> ops_review" in demo_out, demo_out
+            assert "Rules short-circuits (0 model calls): 3" in demo_out, demo_out
+            assert "conserved=true" in demo_out, demo_out
+
+            sim_r = run_cmd(
+                [str(bin_path), "simulate", "--ticks", "10", "--inflow", "80", "--format", "json"],
+                cwd=self.repo_root,
+                timeout=60,
+            )
+            sim_doc = json.loads(sim_r.stdout.decode("utf-8"))
+            assert sim_doc.get("ok") is True and sim_doc.get("conserved") is True, sim_doc
+            assert sim_doc.get("ticks") == 10 and sim_doc.get("gate_flips", 0) >= 1, sim_doc
+
+            # 4. Spin up live WeirHttpHost on a free loopback port and verify API + webhooks + probes + UI.
+            import urllib.error
+            import urllib.request
+
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                s.bind(("127.0.0.1", 0))
+                port = s.getsockname()[1]
+
+            proc = subprocess.Popen(
+                [str(bin_path), "serve", "--port", str(port)],
+                cwd=self.repo_root,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+            try:
+                base = f"http://127.0.0.1:{port}"
+                deadline = time.monotonic() + 10.0
+                ready = False
+                while time.monotonic() < deadline:
+                    try:
+                        with urllib.request.urlopen(f"{base}/healthz", timeout=1.0) as resp:
+                            if resp.status == 200:
+                                ready = True
+                                break
+                    except (OSError, urllib.error.URLError):
+                        time.sleep(0.05)
+                assert ready, f"orderhub serve did not become healthy on port {port}"
+
+                # GET /api/orders returns empty JSON array when DATABASE_URL is unset.
+                with urllib.request.urlopen(f"{base}/api/orders", timeout=3.0) as resp:
+                    assert resp.status == 200
+                    assert json.loads(resp.read().decode("utf-8")) == []
+
+                # POST /api/orders accepts a clean wholesale order (202 Accepted).
+                po_body = json.dumps(
+                    {
+                        "order_id": "PO-E2E-1",
+                        "buyer_id": "acme-corp",
+                        "subtotal_cents": 120000,
+                        "qty": 20,
+                        "tax_bps": 800,
+                        "credit_limit_cents": 500000,
+                        "risk_score": 10,
+                        "buyer_blocked": False,
+                        "in_stock": True,
+                    }
+                ).encode("utf-8")
+                req = urllib.request.Request(
+                    f"{base}/api/orders",
+                    data=po_body,
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=3.0) as resp:
+                    assert resp.status == 202
+                    body_j = json.loads(resp.read().decode("utf-8"))
+                    assert body_j.get("ok") is True and body_j.get("accepted") is True, body_j
+
+                # POST /webhooks/checkout ingests via WeirHost webhook endpoint (202 Accepted).
+                wh_req = urllib.request.Request(
+                    f"{base}/webhooks/checkout_api",
+                    data=po_body,
+                    headers={"Content-Type": "application/json", "X-Weir-Key": "PO-E2E-2"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(wh_req, timeout=3.0) as resp:
+                    assert resp.status == 202
+                    wh_j = json.loads(resp.read().decode("utf-8"))
+                    assert wh_j.get("accepted") is True, wh_j
+
+                # GET /api/workers + GET /metrics + GET / Control-Plane UI.
+                with urllib.request.urlopen(f"{base}/api/workers", timeout=3.0) as resp:
+                    assert resp.status == 200
+                    w_j = json.loads(resp.read().decode("utf-8"))
+                    assert w_j.get("live") is True and len(w_j.get("sinks", [])) == 3, w_j
+
+                with urllib.request.urlopen(f"{base}/metrics", timeout=3.0) as resp:
+                    assert resp.status == 200
+                    prom = resp.read().decode("utf-8")
+                    assert "weir_sink_delivered_total" in prom, prom
+
+                with urllib.request.urlopen(f"{base}/", timeout=3.0) as resp:
+                    assert resp.status == 200
+                    html = resp.read().decode("utf-8")
+                    assert "Northstar B2B Order Hub" in html, html
+            finally:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=5)
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -31246,6 +31381,7 @@ Exercises lazy HWM zeroing and returns `0` on success.
             self.test_tcb_fuzz_and_release_attestation_config,
             self.test_editor_vscode_lsp_client_and_grammars,
             self.test_clean_room_release_gate_smoke,
+            self.test_examples_orderhub_b2b_weir_case_study,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

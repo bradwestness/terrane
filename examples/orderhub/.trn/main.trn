@@ -1,0 +1,460 @@
+; Northstar Wholesale B2B Order Hub (`examples/orderhub`) CLI & multi-source WeirHost service.
+(module orderhub/main
+  (use std/core/cursor as cur)
+  (use std/core/parse as prs)
+  (use std/alloc/str_buf as sb)
+  (use std/cli/args as cli)
+  (use std/io/console as con)
+  (use std/time/clock as clk)
+  (use ext/http/app as app)
+  (use ext/decision/core as dc)
+  (use ext/decision/providers as dp)
+  (use ext/postgres/client as pg)
+  (use ext/redis/client as rd)
+  (use ext/kafka/client as kc)
+  (use ext/kafka/batch as kb)
+  (use ext/nats/client as nc)
+  (use ext/jobs/pg_store as pjs)
+  (use ext/weir/envelope as env)
+  (use ext/weir/sim as wsim)
+  (use ext/weir/host as wh)
+  (use ext/weir/http_host as whh)
+  (use ext/weir/valve_decision as wvd)
+  (use ext/weir/conn_kafka as wk)
+  (use ext/weir/conn_nats as wn)
+  (use ext/weir/conn_pg_jobs as wpg)
+  (use orderhub/core as oc)
+  (use orderhub/weir as ow)
+  (use orderhub/store as os)
+
+  ; Strips `scheme://` and optional `user:pass@`, returning start index of `host[:port]`.
+  (fn authority_start
+    (params (ref raw bytes))
+    (eff)
+    (ens (and (ge result 0) (le result (len raw))))
+    (ret i64)
+    (body
+      (let n (len raw))
+      (let_mut s 0)
+      (let sep (call cur::index_of_slice raw 0 "://"))
+      (if (and (ge sep 0) (le (add sep 3) n)) (then (set s (add sep 3))))
+      (let sl (call cur::index_of_byte raw s n 47))
+      (let aend (select (ge sl s) sl n))
+      (let at (call cur::index_of_byte raw s aend 64))
+      (if (and (ge at s) (lt (add at 1) aend)) (then (set s (add at 1))))
+      (ret s)))
+
+  (fn parse_endpoint_host
+    (params (ref raw bytes) (ref fallback bytes))
+    (eff alloc)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let_mut fb "127.0.0.1")
+      (if (gt (len fallback) 0) (then (set fb fallback)))
+      (let n (len raw))
+      (if (eq n 0) (then (ret fb)))
+      (let s (call authority_start raw))
+      (let sl (call cur::index_of_byte raw s n 47))
+      (let aend (select (ge sl s) sl n))
+      (let col (call cur::index_of_byte raw s aend 58))
+      (let hend (select (ge col s) col aend))
+      (if (or (le hend s) (gt hend n)) (then (ret fb)))
+      (let out (subslice_bytes raw s (sub hend s)))
+      (if (eq (len out) 0) (then (ret fb)))
+      (ret out)))
+
+  (fn parse_endpoint_port
+    (params (ref raw bytes) (val fallback i64))
+    (eff)
+    (ens (and (ge result 1) (le result 65535)))
+    (ret i64)
+    (body
+      (let fb (select (and (ge fallback 1) (le fallback 65535)) fallback 8080))
+      (let n (len raw))
+      (if (eq n 0) (then (ret fb)))
+      (let s (call authority_start raw))
+      (let sl (call cur::index_of_byte raw s n 47))
+      (let aend (select (ge sl s) sl n))
+      (let col (call cur::index_of_byte raw s aend 58))
+      (if (or (lt col s) (ge (add col 1) aend)) (then (ret fb)))
+      (let p (call prs::parse_i64_at raw (add col 1) fb))
+      (if (or (lt p 1) (gt p 65535)) (then (ret fb)))
+      (ret p)))
+
+  (fn env_or
+    (params (ref key bytes) (ref fallback bytes))
+    (eff alloc io)
+    (ret bytes)
+    (body
+      (let v (host io.env_get key))
+      (if (gt (len v) 0) (then (ret v)))
+      (ret fallback)))
+
+  (fn build_pg_config_from_env
+    (params)
+    (eff alloc io)
+    (ret pg::PgConfig)
+    (body
+      (let url (call env_or "DATABASE_URL" ""))
+      (let host (call parse_endpoint_host url (call env_or "PGHOST" "127.0.0.1")))
+      (let port (call parse_endpoint_port url 5432))
+      (let_mut user (call env_or "PGUSER" "terrane"))
+      (let_mut pass (call env_or "PGPASSWORD" "terrane"))
+      (let_mut db (call env_or "PGDATABASE" "app"))
+      (let n (len url))
+      (let sep (call cur::index_of_slice url 0 "://"))
+      (let u0 (select (and (ge sep 0) (le (add sep 3) n)) (add sep 3) 0))
+      (let sl (call cur::index_of_byte url u0 n 47))
+      (let aend (select (ge sl u0) sl n))
+      (let at (call cur::index_of_byte url u0 aend 64))
+      (if (and (ge at u0) (lt at aend))
+        (then
+          (let col (call cur::index_of_byte url u0 at 58))
+          (if (and (ge col u0) (lt col at))
+            (then
+              (if (gt col u0) (then (set user (subslice_bytes url u0 (sub col u0)))))
+              (if (lt (add col 1) at) (then (set pass (subslice_bytes url (add col 1) (sub at (add col 1)))))))
+            (else
+              (if (gt at u0) (then (set user (subslice_bytes url u0 (sub at u0)))))))))
+      (if (and (ge sl u0) (lt (add sl 1) n))
+        (then
+          (let qm (call cur::index_of_byte url (add sl 1) n 63))
+          (let dend (select (ge qm (add sl 1)) qm n))
+          (if (gt dend (add sl 1)) (then (set db (subslice_bytes url (add sl 1) (sub dend (add sl 1))))))))
+      (ret (call pg::pg_config_default host port user pass db))))
+
+  (fn build_orderhub_router
+    (params (ref metrics wvd::DecisionValveMetrics) (ref scorer dc::ScorerFn))
+    (eff alloc async clock fs io net rng)
+    (ret env::ValveRouterFn)
+    (body
+      (let choices (call ow::orderhub_decision_choices))
+      (let policy (call ow::orderhub_decision_policy))
+      (let dec_router
+        (call wvd::decision_valve_router
+              "order_valve" "order_dlq"
+              "Classify borderline B2B wholesale purchase order"
+              choices policy scorer (call wvd::default_envelope_prompt) metrics))
+      (let fast_rules
+        (lambda wvd::RulesGateFn
+          (cap)
+          (params (val ev env::SignalEnvelope))
+          (let f (call oc::parse_order_json (get ev payload_json)))
+          (if (not (get f ok))
+            (then
+              (ret (call env::route_result_dlq "order_valve" "order_dlq" "order_dlq"
+                         (get ev key) (get ev payload_json) "" 1))))
+          (let amt (get f total_cents))
+          (let clim (get f credit_limit_cents))
+          (let risk (get f risk_score))
+          (if (or (lt amt -100000000) (gt amt 100000000)
+                  (lt clim -100000000) (gt clim 100000000)
+                  (lt risk 0) (gt risk 100))
+            (then
+              (ret (call env::route_result_dlq "order_valve" "order_dlq" "order_dlq"
+                         (get ev key) (get ev payload_json) "" 1))))
+          (let r (call oc::evaluate_order_rule amt clim risk
+                       (get f buyer_blocked) (get f in_stock) (get f has_rush_note)))
+          (if (eq r oc::ROUTE_UNDECIDED)
+            (then (ret (call wvd::rules_undecided))))
+          (let enriched (call oc::format_evaluated_order_json f r "deterministic_rule" (get ev signal_id)))
+          (if (eq r oc::ROUTE_FULFILL)
+            (then
+              (ret (call env::route_result_new "order_valve" "fulfillment_queue" "order_dlq"
+                         "fulfillment_sink" (get f order_id) enriched "" 1))))
+          (if (eq r oc::ROUTE_OPS_REVIEW)
+            (then
+              (ret (call env::route_result_new "order_valve" "ops_review" "order_dlq"
+                         "erp_outbox_sink" (get f order_id) enriched "" 1))))
+          (if (eq r oc::ROUTE_CREDIT_HOLD)
+            (then
+              (ret (call env::route_result_new "order_valve" "credit_hold" "order_dlq"
+                         "erp_outbox_sink" (get f order_id) enriched "" 1))))
+          (ret (call env::route_result_dlq "order_valve" "order_dlq" "order_dlq"
+                     (get f order_id) enriched "" 1))))
+      (ret (call wvd::hybrid_valve_router fast_rules dec_router metrics))))
+
+  (fn format_sim_summary
+    (params (ref sim wsim::SimResult))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let b (call sb::str_buf_new 192))
+      (do (call sb::str_buf_push_bytes b "Weir simulation: ticks="))
+      (do (call sb::str_buf_push_i64 b (get sim ticks)))
+      (do (call sb::str_buf_push_bytes b " injected="))
+      (do (call sb::str_buf_push_i64 b (get sim total_injected)))
+      (do (call sb::str_buf_push_bytes b " sunk="))
+      (do (call sb::str_buf_push_i64 b (get sim total_sunk)))
+      (do (call sb::str_buf_push_bytes b " dlq="))
+      (do (call sb::str_buf_push_i64 b (get sim total_dlq)))
+      (do (call sb::str_buf_push_bytes b " gate_flips="))
+      (do (call sb::str_buf_push_i64 b (get sim total_gate_flips)))
+      (do (call sb::str_buf_push_bytes b " conserved="))
+      (do (call sb::str_buf_push_bytes b (select (get sim conserved) "true" "false")))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn run_demo
+    (params)
+    (eff alloc async clock fs io net rng)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (do (call con::println "=== Northstar Wholesale B2B Order Hub (Weir Case Study) ==="))
+      (let m (call wvd::decision_valve_metrics_new))
+      (let router (call build_orderhub_router m (call ow::orderhub_offline_scorer)))
+      (let e0 (call env::envelope_new "checkout_api" env::SRC_WEBHOOK "checkout" "PO-1001" "" 1 ""
+                "{\"order_id\":\"PO-1001\",\"buyer_id\":\"acme-corp\",\"subtotal_cents\":120000,\"qty\":20,\"tax_bps\":800,\"credit_limit_cents\":500000,\"risk_score\":10,\"buyer_blocked\":false,\"in_stock\":true}" 1000))
+      (let e1 (call env::envelope_new "edi_kafka" env::SRC_KAFKA "orders.edi" "PO-1002" "" 1 ""
+                "{\"order_id\":\"PO-1002\",\"buyer_id\":\"sanctioned-ltd\",\"subtotal_cents\":80000,\"qty\":5,\"tax_bps\":800,\"credit_limit_cents\":500000,\"risk_score\":15,\"buyer_blocked\":true,\"in_stock\":true}" 1001))
+      (let e2 (call env::envelope_new "edi_kafka" env::SRC_KAFKA "orders.edi" "PO-1003" "" 1 ""
+                "{\"order_id\":\"PO-1003\",\"buyer_id\":\"mega-retail\",\"subtotal_cents\":3000000,\"qty\":250,\"tax_bps\":800,\"credit_limit_cents\":10000000,\"risk_score\":12,\"buyer_blocked\":false,\"in_stock\":true}" 1002))
+      (let e3 (call env::envelope_new "warehouse_nats" env::SRC_NATS "warehouse.events" "PO-1004" "" 1 ""
+                "{\"order_id\":\"PO-1004\",\"buyer_id\":\"north-supply\",\"subtotal_cents\":180000,\"qty\":40,\"tax_bps\":800,\"credit_limit_cents\":500000,\"risk_score\":42,\"buyer_blocked\":false,\"in_stock\":true,\"note\":\"verified-repeat rush-vip pallet\"}" 1003))
+      (let e4 (call env::envelope_new "erp_pg_jobs" env::SRC_JOBS "erp.sync" "PO-1005" "" 1 ""
+                "{\"order_id\":\"PO-1005\",\"buyer_id\":\"new-distributor\",\"subtotal_cents\":220000,\"qty\":55,\"tax_bps\":800,\"credit_limit_cents\":500000,\"risk_score\":48,\"buyer_blocked\":false,\"in_stock\":true,\"note\":\"custom net-60 terms\"}" 1004))
+      (let r0 (call_fn router e0))
+      (let r1 (call_fn router e1))
+      (let r2 (call_fn router e2))
+      (let r3 (call_fn router e3))
+      (let r4 (call_fn router e4))
+      (let out (call sb::str_buf_new 512))
+      (do (call sb::str_buf_push_bytes out "PO-1001 (HTTP clean)        -> "))
+      (do (call sb::str_buf_push_bytes out (get r0 dest_node)))
+      (do (call sb::str_buf_push_bytes out "\nPO-1002 (Kafka blocked)     -> "))
+      (do (call sb::str_buf_push_bytes out (get r1 dest_node)))
+      (do (call sb::str_buf_push_bytes out "\nPO-1003 (Kafka $30k bulk)   -> "))
+      (do (call sb::str_buf_push_bytes out (get r2 dest_node)))
+      (do (call sb::str_buf_push_bytes out "\nPO-1004 (NATS rush-vip)     -> "))
+      (do (call sb::str_buf_push_bytes out (get r3 dest_node)))
+      (do (call sb::str_buf_push_bytes out "\nPO-1005 (PG ambiguous note) -> "))
+      (do (call sb::str_buf_push_bytes out (get r4 dest_node)))
+      (do (call sb::str_buf_push_bytes out "\nRules short-circuits (0 model calls): "))
+      (do (call sb::str_buf_push_i64 out (call wvd::decision_valve_rules_shortcircuits m)))
+      (do (call sb::str_buf_push_bytes out "\nDecision valve decided / abstain_conf / abstain_margin: "))
+      (do (call sb::str_buf_push_i64 out (call wvd::decision_valve_count m dc::OUTCOME_DECIDED)))
+      (do (call sb::str_buf_push_bytes out " / "))
+      (do (call sb::str_buf_push_i64 out (call wvd::decision_valve_count m dc::OUTCOME_ABSTAIN_CONF)))
+      (do (call sb::str_buf_push_bytes out " / "))
+      (do (call sb::str_buf_push_i64 out (call wvd::decision_valve_count m dc::OUTCOME_ABSTAIN_MARGIN)))
+      (do (call sb::str_buf_push_u8 out 10))
+      (do (host io.write_bytes (call sb::str_buf_finish out)))
+      (let sim (call ow::run_orderhub_sim 20 80))
+      (do (call con::println (call format_sim_summary sim)))
+      (ret 0)))
+
+  (fn run_simulate
+    (params (ref args bytes))
+    (eff alloc io)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let ticks (call cli::option_i64 args "--ticks" "-t" 20))
+      (let inflow (call cli::option_i64 args "--inflow" "-i" 80))
+      (let fmt (call cli::option_str args "--format" "-f" "text"))
+      (let g (call ow::build_orderhub_topology))
+      (let sim (call ow::run_orderhub_sim ticks inflow))
+      (if (not (get sim ok))
+        (then (do (call con::eprintln "error: simulate requires 1 <= ticks <= 1000 and 0 <= inflow <= 1000000")) (ret 2)))
+      (if (call cur::slices_eq fmt 0 (len fmt) "json" 0 4)
+        (then (do (call con::println (call wsim::sim_result_to_json g sim))) (ret 0)))
+      (if (call cur::slices_eq fmt 0 (len fmt) "csv" 0 3)
+        (then (do (call con::println (call wsim::sim_result_to_csv g sim))) (ret 0)))
+      (do (call con::println (call format_sim_summary sim)))
+      (ret 0)))
+
+  (fn run_seed
+    (params)
+    (eff alloc clock fs io net rng)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let pg_url (call env_or "DATABASE_URL" ""))
+      (let kf_raw (call env_or "KAFKA_BROKERS" ""))
+      (let na_raw (call env_or "NATS_URL" ""))
+      (let rd_raw (call env_or "REDIS_URL" ""))
+      (let_mut seeded 0)
+      (if (gt (len pg_url) 0)
+        (then
+          (let pcfg (call build_pg_config_from_env))
+          (let_mut conn (call pg::pg_connect pcfg))
+          (if (call pg::pg_is_open conn)
+            (then
+              (let _m (call os::orderhub_pg_migrate conn))
+              (let jid (call pjs::pg_jobs_enqueue conn "erp.sync" "b2b_order"
+                             "{\"order_id\":\"PO-PG-201\",\"buyer_id\":\"north-supply\",\"subtotal_cents\":220000,\"qty\":55,\"tax_bps\":800,\"credit_limit_cents\":500000,\"risk_score\":48,\"buyer_blocked\":false,\"in_stock\":true,\"note\":\"custom net-60 terms\"}"
+                             "po-pg-201" 10 0 5 (call clk::now_ms)))
+              (do (call pg::pg_close conn))
+              (if (gt jid 0) (then (set seeded (add seeded 1)) (do (call con::println "[seed] PostgreSQL erp.sync job enqueued (PO-PG-201)"))))))))
+      (if (gt (len kf_raw) 0)
+        (then
+          (let kcfg (call kc::kafka_config_default (call parse_endpoint_host kf_raw "127.0.0.1") (call parse_endpoint_port kf_raw 9092)))
+          (let_mut kconn (call kc::kafka_connect kcfg))
+          (if (call kc::kafka_is_open kconn)
+            (then
+              (let pr (call kc::kafka_produce_one kconn "orders.edi" 0 "PO-KF-301"
+                            "{\"order_id\":\"PO-KF-301\",\"buyer_id\":\"mega-retail\",\"subtotal_cents\":3000000,\"qty\":250,\"tax_bps\":800,\"credit_limit_cents\":10000000,\"risk_score\":12,\"buyer_blocked\":false,\"in_stock\":true}"
+                            kb::CODEC_NONE))
+              (do (call kc::kafka_close kconn))
+              (if (get pr ok) (then (set seeded (add seeded 1)) (do (call con::println "[seed] Kafka orders.edi record produced (PO-KF-301)"))))))))
+      (if (gt (len na_raw) 0)
+        (then
+          (let ncfg (call nc::nats_config_default (call parse_endpoint_host na_raw "127.0.0.1") (call parse_endpoint_port na_raw 4222)))
+          (let_mut nconn (call nc::nats_connect ncfg))
+          (if (call nc::nats_is_open nconn)
+            (then
+              (let ok (call nc::nats_publish nconn "warehouse.events"
+                            "{\"order_id\":\"PO-NA-401\",\"buyer_id\":\"acme-corp\",\"subtotal_cents\":180000,\"qty\":40,\"tax_bps\":800,\"credit_limit_cents\":500000,\"risk_score\":42,\"buyer_blocked\":false,\"in_stock\":true,\"note\":\"verified-repeat rush-vip pallet\"}"))
+              (do (call nc::nats_close nconn))
+              (if ok (then (set seeded (add seeded 1)) (do (call con::println "[seed] NATS warehouse.events message published (PO-NA-401)"))))))))
+      (if (gt (len rd_raw) 0)
+        (then
+          (let rcfg (call rd::redis_config_default (call parse_endpoint_host rd_raw "127.0.0.1") (call parse_endpoint_port rd_raw 6379)))
+          (if (call os::orderhub_redis_seed_buyer rcfg "acme-corp" "platinum")
+            (then (set seeded (add seeded 1)) (do (call con::println "[seed] Redis buyer credit tier cached (acme-corp=platinum)"))))))
+      (if (eq seeded 0)
+        (then (do (call con::println "[seed] No backing services configured (set DATABASE_URL, KAFKA_BROKERS, NATS_URL, REDIS_URL or run via `terrane dev examples/orderhub --compose`)"))))
+      (ret 0)))
+
+  (fn run_serve
+    (params (ref args bytes))
+    (eff alloc async clock fs http io net rng)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let env_port_s (call env_or "PORT" "8080"))
+      (let env_port (call prs::parse_i64_at env_port_s 0 8080))
+      (let port (call cli::option_i64 args "--port" "-p" env_port))
+      (let bind_host (call env_or "ORDERHUB_HOST" "127.0.0.1"))
+      (let pg_url (call env_or "DATABASE_URL" ""))
+      (let kf_raw (call env_or "KAFKA_BROKERS" ""))
+      (let na_raw (call env_or "NATS_URL" ""))
+      (let rd_raw (call env_or "REDIS_URL" ""))
+      (let llm_url (call env_or "ORDERHUB_LLM_URL" ""))
+      (let llm_model (call env_or "ORDERHUB_LLM_MODEL" "llama3.2"))
+      (let has_pg (gt (len pg_url) 0))
+      (let has_kf (gt (len kf_raw) 0))
+      (let has_na (gt (len na_raw) 0))
+      (let has_rd (gt (len rd_raw) 0))
+      (let pcfg (call build_pg_config_from_env))
+      (let kcfg (call kc::kafka_config_default (call parse_endpoint_host kf_raw "127.0.0.1") (call parse_endpoint_port kf_raw 9092)))
+      (let ncfg (call nc::nats_config_default (call parse_endpoint_host na_raw "127.0.0.1") (call parse_endpoint_port na_raw 4222)))
+      (let rcfg (call rd::redis_config_default (call parse_endpoint_host rd_raw "127.0.0.1") (call parse_endpoint_port rd_raw 6379)))
+      (let metrics (call wvd::decision_valve_metrics_new))
+      (let_mut scorer (call ow::orderhub_offline_scorer))
+      (if (gt (len llm_url) 0)
+        (then
+          (let raw_sc (call dp::openai_logprobs_scorer llm_url (call env_or "ORDERHUB_LLM_KEY" "") llm_model 3000))
+          (set scorer (call dp::scorer_with_breaker raw_sc 3 15000))))
+      (let router (call build_orderhub_router metrics scorer))
+      (let kf_sink (call wk::kafka_sink_write kcfg "orders.fulfillment" 0 kb::CODEC_NONE))
+      (let na_sink (call wn::nats_sink_write ncfg "fulfillment.dispatch"))
+      (let pg_outbox (call wpg::pg_outbox_sink_write pcfg "erp.events"))
+      (let pg_dlq (call wpg::pg_outbox_sink_write pcfg "orders.dlq"))
+
+      (let sink_dispatch
+        (lambda env::SinkWriteFn
+          (cap (has_pg bool) (has_kf bool) (has_na bool) (has_rd bool)
+               (pcfg pg::PgConfig) (rcfg rd::RedisConfig)
+               (kf_sink env::SinkWriteFn) (na_sink env::SinkWriteFn)
+               (pg_outbox env::SinkWriteFn) (pg_dlq env::SinkWriteFn))
+          (params (val r env::RouteResult))
+          (let sid (get r sink_id))
+          (if (call cur::slices_eq sid 0 (len sid) "order_dlq" 0 9)
+            (then
+              (if has_pg (then (ret (call_fn pg_dlq r))))
+              (ret 0)))
+          (if has_pg
+            (then
+              (let f (call oc::parse_order_json (get r out_payload)))
+              (if has_rd (then (let _tier (call os::orderhub_redis_credit_tier rcfg (get f buyer_id)))))
+              (let rcode (select (call cur::slices_eq (get r dest_node) 0 (len (get r dest_node)) "fulfillment_queue" 0 17)
+                                 oc::ROUTE_FULFILL
+                                 (select (call cur::slices_eq (get r dest_node) 0 (len (get r dest_node)) "credit_hold" 0 11)
+                                         oc::ROUTE_CREDIT_HOLD oc::ROUTE_OPS_REVIEW)))
+              (let rc_pg (call os::orderhub_persist_order_and_outbox pcfg f rcode "weir_host"
+                               "orderhub" (get r out_payload) sid (call clk::now_ms)))
+              (if (lt rc_pg 0) (then (ret -1)))))
+          (if (call cur::slices_eq sid 0 (len sid) "fulfillment_sink" 0 16)
+            (then
+              (if has_kf (then (if (lt (call_fn kf_sink r) 0) (then (ret -1)))))
+              (if has_na (then (if (lt (call_fn na_sink r) 0) (then (ret -1)))))
+              (ret 0)))
+          (if has_pg (then (ret (call_fn pg_outbox r))))
+          (ret 0)))
+
+      (let g (call ow::build_orderhub_topology))
+      (let h (call wh::weir_host_new "orderhub" g router sink_dispatch))
+      (let pol (call env::worker_policy_default))
+      (let _sk0 (call wh::weir_host_register_sink h "fulfillment_sink" env::SINK_KAFKA false pol))
+      (let _sk1 (call wh::weir_host_register_sink h "erp_outbox_sink" env::SINK_JOBS false pol))
+      (let _sk2 (call wh::weir_host_register_sink h "order_dlq" env::SINK_JOBS true pol))
+      (let ingest (call wh::weir_host_ingestor h))
+
+      (if has_kf
+        (then
+          (let _w0 (call wh::weir_host_spawn_source h "edi-kafka" "edi_kafka" env::SRC_KAFKA "orders.edi" pol
+                         (call wk::kafka_source_poll ingest kcfg "orders.edi" 0 -1 "edi_kafka")))))
+      (if has_na
+        (then
+          (let _w1 (call wh::weir_host_spawn_source h "warehouse-nats" "warehouse_nats" env::SRC_NATS "warehouse.events" pol
+                         (call wn::nats_source_poll ingest ncfg "warehouse.events" "orderhub" "warehouse_nats")))))
+      (if has_pg
+        (then
+          (let _w2 (call wh::weir_host_spawn_source h "erp-pg-jobs" "erp_pg_jobs" env::SRC_JOBS "erp.sync" pol
+                         (call wpg::pg_jobs_source_poll ingest pcfg "erp.sync" "orderhub-1" 30000 "erp_pg_jobs")))))
+
+      (let custom_api
+        (lambda whh::ApiHandlerFn
+          (cap (has_pg bool) (pcfg pg::PgConfig) (ingest env::IngestFn))
+          (params (ref req app::Request) (mut res app::Response))
+          (if (call app::req_is req "GET" "/api/orders")
+            (then
+              (if has_pg
+                (then
+                  (let j (call os::orderhub_list_orders_json pcfg 50))
+                  (if (gt (len j) 0)
+                    (then (do (call app::res_json res 200 j)) (ret true)))))
+              (do (call app::res_json res 200 "[]"))
+              (ret true)))
+          (if (call app::req_is req "POST" "/api/orders")
+            (then
+              (let body (call app::req_body_decoded req))
+              (let f (call oc::parse_order_json body))
+              (let ev (call env::envelope_new "checkout_api" env::SRC_WEBHOOK "/api/orders"
+                            (get f order_id) "" 1 "" body (call clk::now_ms)))
+              (let rc (call_fn ingest ev))
+              (if (ge rc 0)
+                (then (do (call app::res_json res 202 "{\"ok\":true,\"accepted\":true}")) (ret true)))
+              (do (call app::res_json res 503 "{\"ok\":false,\"error\":\"order shed or unavailable\"}"))
+              (ret true)))
+          (ret false)))
+
+      (let rc (call whh::weir_http_serve h "Northstar B2B Order Hub" bind_host port 2 custom_api))
+      (ret (select (ge rc 0) rc 1))))
+
+  (fn main
+    (params (ref args bytes))
+    (eff alloc async clock fs http io net rng)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (if (call cli::has_version args)
+        (then (do (call con::println "orderhub 1.0.0")) (ret 0)))
+      (if (call cli::has_help args)
+        (then
+          (do (call con::println "Northstar Wholesale B2B Order Hub (Weir multi-source case study)\nUsage: orderhub <demo|simulate|serve|seed> [options]"))
+          (ret 0)))
+      (let cmd (call cli::subcommand args))
+      (if (or (eq (len cmd) 0) (call cur::slices_eq cmd 0 (len cmd) "demo" 0 4))
+        (then (ret (call run_demo))))
+      (if (call cur::slices_eq cmd 0 (len cmd) "simulate" 0 8)
+        (then (ret (call run_simulate args))))
+      (if (call cur::slices_eq cmd 0 (len cmd) "seed" 0 4)
+        (then (ret (call run_seed))))
+      (if (call cur::slices_eq cmd 0 (len cmd) "serve" 0 5)
+        (then (ret (call run_serve args))))
+      (do (call con::eprintln "error: unknown subcommand (expected demo, simulate, serve, or seed)"))
+      (ret 2)))
+)

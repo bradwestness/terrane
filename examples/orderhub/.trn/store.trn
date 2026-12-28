@@ -1,0 +1,112 @@
+; PostgreSQL order + transactional outbox store & Redis L2 credit-tier lookup (`orderhub/store`).
+(module orderhub/store
+  (use std/alloc/str_buf as sb)
+  (use ext/postgres/client as pg)
+  (use ext/postgres/wire as pgw)
+  (use ext/redis/client as rd)
+  (use ext/jobs/pg_store as pjs)
+  (use orderhub/core as oc)
+
+  (fn orderhub_pg_migrate
+    (params (mut conn pg::PgConn))
+    (eff alloc clock fs net rng)
+    (ret i64)
+    (body
+      (let ddl "CREATE TABLE IF NOT EXISTS orderhub_orders (order_id TEXT PRIMARY KEY, buyer_id TEXT NOT NULL, source TEXT NOT NULL, subtotal_cents BIGINT NOT NULL, qty BIGINT NOT NULL, total_cents BIGINT NOT NULL, route TEXT NOT NULL, decision_mode TEXT NOT NULL, created_ms BIGINT NOT NULL);")
+      (let r0 (call pg::pg_exec conn ddl))
+      (if (not (get r0 ok)) (then (ret -1)))
+      (ret (call pjs::pg_jobs_migrate conn))))
+
+  (fn orderhub_persist_order_and_outbox
+    (params (ref cfg pg::PgConfig) (ref f oc::OrderFact) (val route i64)
+            (ref decision_mode bytes) (ref source bytes) (ref payload_json bytes)
+            (ref outbox_topic bytes) (val now_ms i64))
+    (eff alloc clock fs net rng)
+    (ret i64)
+    (body
+      (let_mut conn (call pg::pg_connect cfg))
+      (if (not (call pg::pg_is_open conn)) (then (ret -1)))
+      (if (lt (call orderhub_pg_migrate conn) 0)
+        (then (do (call pg::pg_close conn)) (ret -1)))
+      (let oid (get f order_id))
+      (let bid (get f buyer_id))
+      (let sub_c (get f subtotal_cents))
+      (let qty (get f qty))
+      (let tot (get f total_cents))
+      (let rname (call oc::route_name route))
+      (let tx_rc
+        (call pg::pg_with_tx conn
+          (lambda pg::PgTxFn
+            (cap (oid bytes) (bid bytes) (source bytes) (sub_c i64) (qty i64) (tot i64)
+                 (rname bytes) (decision_mode bytes) (payload_json bytes) (outbox_topic bytes) (now_ms i64))
+            (params (mut tx pg::PgConn))
+            (let p (call pgw::pg_params_new))
+            (do (call pgw::pg_param_text p oid))
+            (do (call pgw::pg_param_text p bid))
+            (do (call pgw::pg_param_text p source))
+            (do (call pgw::pg_param_int p sub_c))
+            (do (call pgw::pg_param_int p qty))
+            (do (call pgw::pg_param_int p tot))
+            (do (call pgw::pg_param_text p rname))
+            (do (call pgw::pg_param_text p decision_mode))
+            (do (call pgw::pg_param_int p now_ms))
+            (let ins "INSERT INTO orderhub_orders (order_id, buyer_id, source, subtotal_cents, qty, total_cents, route, decision_mode, created_ms) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (order_id) DO UPDATE SET route=EXCLUDED.route, decision_mode=EXCLUDED.decision_mode, created_ms=EXCLUDED.created_ms")
+            (let r1 (call pg::pg_query_params tx ins p))
+            (if (not (get r1 ok)) (then (ret -1)))
+            (let ob_id (call pjs::pg_outbox_insert tx outbox_topic oid payload_json "{}" 5 now_ms))
+            (if (le ob_id 0) (then (ret -1)))
+            (ret 0))))
+      (do (call pg::pg_close conn))
+      (ret (select (eq tx_rc 0) 0 -1))))
+
+  (fn orderhub_list_orders_json
+    (params (ref cfg pg::PgConfig) (val limit i64))
+    (eff alloc clock fs net rng)
+    (ret bytes)
+    (body
+      (let_mut conn (call pg::pg_connect cfg))
+      (if (not (call pg::pg_is_open conn)) (then (ret "")))
+      (if (lt (call orderhub_pg_migrate conn) 0)
+        (then (do (call pg::pg_close conn)) (ret "")))
+      (let lim (select (lt limit 1) 20 (select (gt limit 100) 100 limit)))
+      (let p (call pgw::pg_params_new))
+      (do (call pgw::pg_param_int p lim))
+      (let q "SELECT order_id, buyer_id, source, subtotal_cents, qty, total_cents, route, decision_mode, created_ms FROM orderhub_orders ORDER BY created_ms DESC LIMIT $1")
+      (let res (call pg::pg_query_params conn q p))
+      (do (call pg::pg_close conn))
+      (if (not (get res ok)) (then (ret "")))
+      (ret (call pg::pg_result_to_json res))))
+
+  (fn buyer_cache_key
+    (params (ref buyer_id bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let b (call sb::str_buf_new 64))
+      (do (call sb::str_buf_push_bytes b "orderhub:buyer:"))
+      (do (call sb::str_buf_push_bytes b buyer_id))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn orderhub_redis_credit_tier
+    (params (ref rcfg rd::RedisConfig) (ref buyer_id bytes))
+    (eff alloc clock fs net rng)
+    (ret bytes)
+    (body
+      (let_mut rc (call rd::redis_connect rcfg))
+      (if (not (call rd::redis_is_open rc)) (then (ret "")))
+      (let rv (call rd::redis_get rc (call buyer_cache_key buyer_id)))
+      (do (call rd::redis_close rc))
+      (if (not (get rv ok)) (then (ret "")))
+      (ret (get rv str_val))))
+
+  (fn orderhub_redis_seed_buyer
+    (params (ref rcfg rd::RedisConfig) (ref buyer_id bytes) (ref tier bytes))
+    (eff alloc clock fs net rng)
+    (ret bool)
+    (body
+      (let_mut rc (call rd::redis_connect rcfg))
+      (if (not (call rd::redis_is_open rc)) (then (ret false)))
+      (let ok (call rd::redis_set_ex rc (call buyer_cache_key buyer_id) tier 300))
+      (do (call rd::redis_close rc))
+      (ret ok)))
+)
