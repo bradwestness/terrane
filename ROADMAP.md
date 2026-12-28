@@ -6,7 +6,8 @@ Terrane is currently **experimental** (`0.x`). All five post-audit hardening pha
 
 ## Now — Feature Demo Video Series
 - **Terrane Deep-Dive Feature Demo Video Series:** Produce focused 1080p YouTube feature demos (matched to `site/`'s geological/editorial visual theme, with live CLI/app outputs, thumbnails, and site embeds on `site/videos.html`) showcasing Terrane's distinctive capabilities *(Episodes 1 Overview, 2 Pave Web, and 3 Wasm by Design & HttpArena are live)*:
-  - *Built-In Profiler & Zero-Alloc Regression Gates* (`terrane profile --flamegraph/--allocs/--diff` CI performance gates and flamegraph inspection).
+  - *17 KB `FROM scratch` Containers Without Docker* (`terrane bundle --target oci|oci-multi` daemonless deterministic non-root `65532:65532` OCI tarballs loaded live with Podman/Docker, `terrane plate push --image` direct multi-arch GHCR push, `terrane gen docker` auto-wired `Dockerfile` + `compose.yaml`, and `terrane dev --compose` backing-service orchestration with `127.0.0.1` env rewriting).
+  - *Production Diagnostics: Profiler, Spec Coverage & DWARF Crash Symbolication* (`terrane profile --flamegraph/--allocs/--diff` CI zero-alloc regression gates, `terrane coverage` `.trn.v.md` spec + branch LCOV/JSON reporting, and `terrane symbolize` pure-Terrane DWARF v4 / `TRNLINE1` crash trace symbolication).
   - *Zero-Electron Cross-Platform Desktop Apps* (`examples/host_telemetry` — `ffi/pave_desktop/app` + compile-time `views/*.html` + `ext/pave/webview`, macOS AppKit/WKWebView + menubar + Keychain, Linux GTK/WebKit + D-Bus SNI tray, Windows WebView2).
   - *Zero-Trust Capability Ceilings & CEL Policies* (compile-time `## Permissions` enforcement with structured JSON diagnostics paired with `ext/cel` runtime authorization).
   - *100% Self-Hosted, Zero-LLVM Bootstrap* (`Stage 1 == Stage 2` bit-exact fixed point across 4 OS/arch targets and 5 capability-scoped toolchain binaries).
