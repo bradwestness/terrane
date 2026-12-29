@@ -1,6 +1,6 @@
 # Slipform — Static Site Generator (`ext/slipform`)
 
-**Slipform** (`plates/ext/slipform/`) is Terrane's pure-Terrane, Z3-verified (`Only: alloc`) Static Site Generator library. It pairs directly with **[[Tarmac|Pave-Views-and-Templates]]** (`views/*` compile-time verified `.trn.html`, `.trn.xml`, `.trn.rss`, `.trn.atom`, and `.trn.svg` templates) — the exact same view engine shared by [[Pave|Pave-Web-Framework]] and **Bitumen** (client-side Wasm SPAs on `ext/browser`).
+**Slipform** (`plates/ext/slipform/`) is Terrane's pure-Terrane, Z3-verified (`Only: alloc`) Static Site Generator library. It pairs directly with **[[Tarmac|Pave-Views-and-Templates]]** (`views/*` compile-time verified `.trn.html`, `.trn.xml`, `.trn.rss`, `.trn.atom`, and `.trn.svg` templates) — the exact same view engine used by [[Pave|Pave-Web-Framework]].
 
 Terrane dogfoods **Slipform** + **Tarmac** in [`site/builder/`](../site/builder/) to build and publish `terrane.westness.cc` (`46` Docs Portal guides, syntax-highlighted examples, `search-index.json`, `sitemap.xml`, and Interactive Workbench `presets.json`) from a standalone `~115 KB` native binary with zero Node.js and zero Python.
 

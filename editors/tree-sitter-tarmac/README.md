@@ -3,7 +3,7 @@
 Tree-sitter grammar and editor queries (`highlights.scm`, `injections.scm`, `indents.scm`,
 `folds.scm`) for **Tarmac** — Terrane's compile-time verified view & template engine
 (`.trn.html`, `.trn.xml`, `.trn.rss`, `.trn.atom`, `.trn.svg`, `.trn.txt`, `.trn.md`, `.trn.json`)
-shared across **Pave**, **Slipform**, and **Bitumen**.
+shared across **Pave** and **Slipform**.
 
 Host markup (`content`) is injected as HTML via `queries/injections.scm` with `#set! injection.combined`
 so tag highlighting and closing-tag balance work cleanly across `@if`, `@each`, `@slot`, and `{{ expr }}`.
