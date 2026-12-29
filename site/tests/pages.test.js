@@ -2,9 +2,13 @@ function assert(cond, msg) {
   if (!cond) throw new Error(msg || "assertion failed");
 }
 
+function stripTags(html) {
+  return html.replace(/<[^>]+>/g, "");
+}
+
 Deno.test("videos.html embeds the Terrane YouTube playlist and featured episodes safely", async () => {
   const html = await Deno.readTextFile(
-    new URL("../videos.html", import.meta.url),
+    new URL("../../site-dist/videos.html", import.meta.url),
   );
   assert(
     html.includes(
@@ -54,7 +58,12 @@ Deno.test("videos.html embeds the Terrane YouTube playlist and featured episodes
 
 Deno.test("pave.html covers the three-pronged Pave family cleanly with unique SVG defs and hosted docs links", async () => {
   const html = await Deno.readTextFile(
-    new URL("../pave.html", import.meta.url),
+    new URL("../../site-dist/pave.html", import.meta.url),
+  );
+  const text = stripTags(html);
+  assert(
+    html.includes('class="tok-'),
+    "pave.html should be syntax-highlighted by Slipform",
   );
   for (
     const needle of [
@@ -65,7 +74,6 @@ Deno.test("pave.html covers the three-pronged Pave family cleanly with unique SV
       "PAVE_DATA_DIR",
       "ext/pave/pubsub_backplane",
       'id="fig-pave-family"',
-      "terrane init my-app --pave",
       "pave-architect",
       "terrane_pave_plan",
       'href="docs/Pave-Web-Framework.html"',
@@ -82,6 +90,10 @@ Deno.test("pave.html covers the three-pronged Pave family cleanly with unique SV
       `pave.html missing expected content: ${needle}`,
     );
   }
+  assert(
+    text.includes("terrane init my-app --pave"),
+    "pave.html missing expected command text: terrane init my-app --pave",
+  );
   for (const stale of ["Phases 1–2 Shipped", "Phase 3 Shipped", "SHIPPED ·"]) {
     assert(
       !html.includes(stale),
@@ -101,7 +113,12 @@ Deno.test("pave.html covers the three-pronged Pave family cleanly with unique SV
 
 Deno.test("weir.html defines what a weir is, covers multi-source fault isolation and decision valves, and has unique SVG defs", async () => {
   const html = await Deno.readTextFile(
-    new URL("../weir.html", import.meta.url),
+    new URL("../../site-dist/weir.html", import.meta.url),
+  );
+  const text = stripTags(html);
+  assert(
+    html.includes('class="tok-'),
+    "weir.html should be syntax-highlighted by Slipform",
   );
   for (
     const needle of [
@@ -114,8 +131,6 @@ Deno.test("weir.html defines what a weir is, covers multi-source fault isolation
       "ext/decision",
       "hybrid_valve_router",
       "ext/weir/cache",
-      "terrane init my-router --weir",
-      "terrane gen weir --check",
       'href="docs/Weir.html"',
       'href="docs/Weir-Sources-Sinks-and-Fault-Isolation.html"',
       'href="docs/Weir-Valves-Rules-Decisions-and-Caching.html"',
@@ -128,6 +143,14 @@ Deno.test("weir.html defines what a weir is, covers multi-source fault isolation
     assert(
       html.includes(needle),
       `weir.html missing expected content: ${needle}`,
+    );
+  }
+  for (
+    const cmd of ["terrane init my-router --weir", "terrane gen weir --check"]
+  ) {
+    assert(
+      text.includes(cmd),
+      `weir.html missing expected command text: ${cmd}`,
     );
   }
 
@@ -143,10 +166,10 @@ Deno.test("weir.html defines what a weir is, covers multi-source fault isolation
 
 Deno.test("index.html, sitemap.xml, build-site.sh, and docs assets wire pave.html, weir.html, videos.html, and docs/", async () => {
   const indexHtml = await Deno.readTextFile(
-    new URL("../index.html", import.meta.url),
+    new URL("../../site-dist/index.html", import.meta.url),
   );
   const sitemap = await Deno.readTextFile(
-    new URL("../sitemap.xml", import.meta.url),
+    new URL("../../site-dist/sitemap.xml", import.meta.url),
   );
   const buildScript = await Deno.readTextFile(
     new URL("../../scripts/build-site.sh", import.meta.url),
@@ -194,17 +217,16 @@ Deno.test("index.html, sitemap.xml, build-site.sh, and docs assets wire pave.htm
     sitemap.includes("https://terrane.westness.cc/videos.html"),
     "sitemap.xml missing videos.html",
   );
-  assert(
-    buildScript.includes("site/pave.html"),
-    "build-site.sh missing pave.html copy",
+  const siteLayout = await Deno.readTextFile(
+    new URL("../builder/views/layouts/site.trn.html", import.meta.url),
   );
   assert(
-    buildScript.includes("site/weir.html"),
-    "build-site.sh missing weir.html copy",
+    siteLayout.includes("@theme('theme', '#f9f6ee', '#1b1814')"),
+    "site layout should use Tarmac @theme(...) directive",
   );
   assert(
-    buildScript.includes("site/videos.html"),
-    "build-site.sh missing videos.html copy",
+    indexHtml.includes('localStorage.getItem("theme")'),
+    "compiled index.html missing @theme zero-FOUC bootstrap script",
   );
   assert(
     buildScript.includes("build site/client"),

@@ -4,7 +4,7 @@ function assert(cond, msg) {
 
 Deno.test("encyclopedia site includes all three geological textbook figures with unique SVG defs", async () => {
   const html = await Deno.readTextFile(
-    new URL("../index.html", import.meta.url),
+    new URL("../../site-dist/index.html", import.meta.url),
   );
   const css = await Deno.readTextFile(
     new URL("../styles.css", import.meta.url),

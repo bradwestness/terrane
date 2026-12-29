@@ -11,11 +11,9 @@ OUT="$(cd "$(dirname "$OUT_RAW")" && pwd)/$(basename "$OUT_RAW")"
 rm -rf "$OUT"
 mkdir -p "$OUT/wasm" "$OUT/assets" "$OUT/docs"
 
-# Copy static site assets (excluding tests, builder source, and deno config)
-cp "$ROOT/site/index.html" "$OUT/"
-cp "$ROOT/site/pave.html" "$OUT/"
-cp "$ROOT/site/weir.html" "$OUT/"
-cp "$ROOT/site/videos.html" "$OUT/"
+# Copy static site assets (excluding tests, builder source, and deno config;
+# index.html, pave.html, weir.html, videos.html, docs/*.html, and sitemap.xml
+# are compiled and rendered directly by `site/builder` via Slipform + Tarmac).
 cp "$ROOT/site/styles.css" "$OUT/"
 cp "$ROOT/site/docs.css" "$OUT/"
 cp "$ROOT/site/wasm-host.js" "$OUT/"
@@ -29,7 +27,6 @@ cp "$ROOT/site/coi-serviceworker.js" "$OUT/"
 cp "$ROOT/site/playground-permalink.js" "$OUT/"
 cp "$ROOT/site/playground.js" "$OUT/"
 cp "$ROOT/site/robots.txt" "$OUT/"
-cp "$ROOT/site/sitemap.xml" "$OUT/"
 if [[ -d "$ROOT/assets" ]]; then
   cp -r "$ROOT/assets/"* "$OUT/assets/"
 fi

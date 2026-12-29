@@ -9,6 +9,11 @@
   (use ext/browser/bridge as br)
   (use site_builder/presets as presets)
   (use site_builder/views/docs_page as docs_view)
+  (use site_builder/views/index as index_view)
+  (use site_builder/views/pave as pave_view)
+  (use site_builder/views/weir as weir_view)
+  (use site_builder/views/videos as videos_view)
+  (use site_builder/views/sitemap as sitemap_view)
 
   (const REPO_URL bytes "https://github.com/bradwestness/terrane")
   (const SITE_URL bytes "https://terrane.westness.cc")
@@ -149,16 +154,14 @@
         (set k (sub k 1)))
       (ret (call str_concat2 (call tstr::trim_end (subslice_bytes plain 0 k)) "…"))))
 
-  (fn highlight_static_page
-    (params (ref out_dir bytes) (ref rel_name bytes))
+  (fn write_highlighted_page
+    (params (ref out_dir bytes) (ref rel_name bytes) (ref raw_html bytes))
     (eff alloc fs)
     (ens (and (ge result 0) (le result 1)))
     (ret i64)
     (body
       (let p (call join_path out_dir rel_name))
-      (if (not (call fs::exists p)) (then (ret 0)))
-      (let raw (call fs::read_bytes p))
-      (let hl_html (call hl::highlight_html_blocks raw))
+      (let hl_html (call hl::highlight_html_blocks raw_html))
       (do (call fs::write_bytes p hl_html))
       (ret 1)))
 
@@ -220,11 +223,9 @@
       (if (not (call fs::write_bytes (call join_path out_dir "docs/search-index.json") (call sb::str_buf_finish search_b)))
         (then (ret -1)))
       (let sm_path (call join_path out_dir "sitemap.xml"))
-      (if (call fs::exists sm_path)
-        (then
-          (let sm_raw (call fs::read_bytes sm_path))
-          (let sm_next (call idx::ssg_sitemap_append_urls sm_raw (call sb::str_buf_finish urls_b)))
-          (do (call fs::write_bytes sm_path sm_next))))
+      (let sm_base (call sitemap_view::render))
+      (let sm_next (call idx::ssg_sitemap_append_urls sm_base (call sb::str_buf_finish urls_b)))
+      (do (call fs::write_bytes sm_path sm_next))
       (ret count)))
 
   (fn main
@@ -237,9 +238,10 @@
       (let out_dir (select (gt (len raw_out) 0) raw_out "site-dist"))
       (let docs_cnt (call build_docs_portal out_dir))
       (if (lt docs_cnt 0) (then (ret 1)))
-      (let h1 (call highlight_static_page out_dir "index.html"))
-      (let h2 (call highlight_static_page out_dir "pave.html"))
-      (let h3 (call highlight_static_page out_dir "weir.html"))
+      (let h1 (call write_highlighted_page out_dir "index.html" (call index_view::render)))
+      (let h2 (call write_highlighted_page out_dir "pave.html" (call pave_view::render)))
+      (let h3 (call write_highlighted_page out_dir "weir.html" (call weir_view::render)))
+      (do (call fs::write_bytes (call join_path out_dir "videos.html") (call videos_view::render)))
       (let pj (call presets::build_presets_json))
       (do (call fs::write_bytes (call join_path out_dir "presets.json") pj))
       (do (call fs::write_bytes (call join_path out_dir "terrane.boot.mjs") (call br::boot_module_js)))
@@ -247,8 +249,8 @@
       (do (call sb::str_buf_push_bytes msg "ext/slipform site-builder ok: "))
       (do (call sb::str_buf_push_i64 msg docs_cnt))
       (do (call sb::str_buf_push_bytes msg " docs guides, "))
-      (do (call sb::str_buf_push_i64 msg (add h1 (add h2 h3))))
-      (do (call sb::str_buf_push_bytes msg " static pages highlighted, presets.json written -> "))
+      (do (call sb::str_buf_push_i64 msg (add h1 (add h2 (add h3 1)))))
+      (do (call sb::str_buf_push_bytes msg " Tarmac pages rendered, presets.json & sitemap.xml written -> "))
       (do (call sb::str_buf_push_bytes msg out_dir))
       (do (call sb::str_buf_push_u8 msg 10))
       (do (host io.write_bytes (call sb::str_buf_finish msg)))
