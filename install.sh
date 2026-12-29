@@ -73,13 +73,25 @@ resolve_version() {
   fi
   if [ -n "$TERRANE_BASE_URL" ]; then
     api_url="${TERRANE_BASE_URL%/}/latest.json"
-  else
-    api_url="https://api.github.com/repos/${REPO}/releases/latest"
+    ver="$(curl -fsSL -H "User-Agent: terrane-installer" "$api_url" \
+      | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"v\{0,1\}\([^"]*\)".*/\1/p' \
+      | head -n 1)"
+    [ -n "$ver" ] || err "failed to resolve latest Terrane release version from $api_url"
+    printf '%s' "$ver"
+    return
   fi
-  ver="$(curl -fsSL -H "User-Agent: terrane-installer" "$api_url" \
-    | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"v\{0,1\}\([^"]*\)".*/\1/p' \
-    | head -n 1)"
-  [ -n "$ver" ] || err "failed to resolve latest Terrane release version from $api_url"
+  # Resolve via GitHub's /releases/latest HTTP redirect first so shared CI runners
+  # never hit api.github.com's 60 req/hr unauthenticated IP rate limit.
+  latest_url="https://github.com/${REPO}/releases/latest"
+  final_url="$(curl -fsSLI -H "User-Agent: terrane-installer" -o /dev/null -w '%{url_effective}' "$latest_url" 2>/dev/null || true)"
+  ver="$(printf '%s\n' "$final_url" | sed -n 's|.*/releases/tag/v\{0,1\}\([^/?#]*\).*|\1|p' | head -n 1)"
+  if [ -z "$ver" ]; then
+    api_url="https://api.github.com/repos/${REPO}/releases/latest"
+    ver="$(curl -fsSL -H "User-Agent: terrane-installer" "$api_url" \
+      | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"v\{0,1\}\([^"]*\)".*/\1/p' \
+      | head -n 1)"
+  fi
+  [ -n "$ver" ] || err "failed to resolve latest Terrane release version from $latest_url"
   printf '%s' "$ver"
 }
 
