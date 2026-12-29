@@ -31,11 +31,19 @@ module.exports = grammar({
       ),
 
     params_directive: ($) =>
-      seq(
-        field("keyword", alias("@params", $.directive_keyword)),
-        "(",
-        optional(seq($.param_decl, repeat(seq(",", $.param_decl)), optional(","))),
-        ")",
+      choice(
+        seq(
+          "<!--",
+          field("keyword", alias("@params", $.directive_keyword)),
+          optional(seq($.param_decl, repeat(seq(",", $.param_decl)), optional(","))),
+          "-->",
+        ),
+        seq(
+          field("keyword", alias("@params", $.directive_keyword)),
+          "(",
+          optional(seq($.param_decl, repeat(seq(",", $.param_decl)), optional(","))),
+          ")",
+        ),
       ),
 
     param_decl: ($) =>
@@ -69,6 +77,7 @@ module.exports = grammar({
         field("keyword", alias("@yield", $.directive_keyword)),
         "(",
         field("slot", $.string_literal),
+        optional(seq(",", field("default", $.string_literal))),
         ")",
       ),
 
@@ -140,7 +149,15 @@ module.exports = grammar({
         field("keyword", alias("@wasm", $.directive_builtin)),
         "(",
         field("path", $.string_literal),
+        repeat(seq(",", $.wasm_option)),
         ")",
+      ),
+
+    wasm_option: ($) =>
+      seq(
+        field("key", $.identifier),
+        "=",
+        field("value", $.string_literal),
       ),
 
     interpolation: ($) =>
@@ -197,7 +214,8 @@ module.exports = grammar({
           -1,
           repeat1(
             choice(
-              /[^@{]+/,
+              /[^@{<]+/,
+              /<(?!!--\s*@params\b)/,
               /@(?!(?:params|extends|include|yield|slot|endslot|if|else|endif|each|endeach|raw|asset|svg|wasm)\b)/,
               /\{[^{]/,
             ),

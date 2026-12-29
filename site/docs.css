@@ -405,6 +405,7 @@
   color: var(--accent);
 }
 
+.docs-code-block pre,
 .docs-code-block pre.code-plate {
   margin: 0;
   border: 0;
@@ -416,6 +417,7 @@
   line-height: 1.55;
 }
 
+.docs-code-block pre code,
 .docs-code-block pre.code-plate code {
   background: transparent;
   padding: 0;
