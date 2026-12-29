@@ -1,0 +1,112 @@
+==================
+Tarmac layout inheritance, slots, and typed params
+==================
+
+@params(title: bytes, body_html: raw, logged_in: bool)
+@extends('layouts/base.tmc.html')
+@slot('content')
+  <main>
+    <h1>{{ title }}</h1>
+    @if(logged_in)
+      <p>Welcome back</p>
+    @else
+      <a href="/login">Sign in</a>
+    @endif
+    @raw(body_html)
+    @include('partials/footer.tmc.html')
+    <link rel="stylesheet" href="@asset('app.css')">
+    @svg('icons/check.svg')
+    <script type="module" src="@wasm('ui/counter')"></script>
+  </main>
+@endslot
+
+---
+
+(template
+  (params_directive
+    keyword: (directive_keyword)
+    (param_decl
+      name: (identifier)
+      type: (param_type))
+    (param_decl
+      name: (identifier)
+      type: (param_type))
+    (param_decl
+      name: (identifier)
+      type: (param_type)))
+  (extends_directive
+    keyword: (directive_keyword)
+    path: (string_literal))
+  (slot_block
+    keyword: (directive_keyword)
+    name: (string_literal)
+    (content)
+    (interpolation
+      (interpolation_open)
+      expression: (identifier)
+      (interpolation_close))
+    (content)
+    (if_block
+      keyword: (directive_control)
+      condition: (identifier)
+      (content)
+      (else_clause
+        keyword: (directive_control)
+        (content))
+      end_keyword: (directive_control))
+    (raw_directive
+      keyword: (directive_builtin)
+      value: (identifier))
+    (include_directive
+      keyword: (directive_keyword)
+      path: (string_literal))
+    (content)
+    (asset_directive
+      keyword: (directive_builtin)
+      path: (string_literal))
+    (content)
+    (svg_directive
+      keyword: (directive_builtin)
+      path: (string_literal))
+    (content)
+    (wasm_directive
+      keyword: (directive_builtin)
+      path: (string_literal))
+    (content)
+    end_keyword: (directive_keyword)))
+
+==================
+Tarmac each loop and member expression
+==================
+
+@params(items: slice)
+<ul>
+@each(item in items)
+  <li>{{ item.title }}</li>
+@endeach
+</ul>
+
+---
+
+(template
+  (params_directive
+    keyword: (directive_keyword)
+    (param_decl
+      name: (identifier)
+      type: (param_type)))
+  (content)
+  (each_block
+    keyword: (directive_control)
+    item: (identifier)
+    (keyword_in)
+    collection: (identifier)
+    (content)
+    (interpolation
+      (interpolation_open)
+      expression: (member_expr
+        object: (identifier)
+        property: (identifier))
+      (interpolation_close))
+    (content)
+    end_keyword: (directive_control))
+  (content))

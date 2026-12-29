@@ -67,14 +67,19 @@ Extracts a VerifiedMark Markdown hover card for `sym` from `spec_src` (signature
 
 ### `lsp_view_ref_at(text: bytes, line0: int, col0: int) -> bytes`
 
-Inspects a Pave `views/*` template at `(line0, col0)` and returns `"asset:<path>"` for `@asset('...')`, `"svg:<path>"` for `@svg('...')`, `"wasm:<name>"` for `@wasm('...')`, `"param:<name>"` for `{{ name }}`, or empty bytes.
+Inspects a Tarmac view template at `(line0, col0)` and returns `"asset:<path>"` for `@asset('...')`,
+`"svg:<path>"` for `@svg('...')`, `"wasm:<name>"` for `@wasm('...')`, `"view:<path>"` for
+`@extends('...')` / `@include('...')`, `"param:<name>"` for `{{ name }}` / `@raw(name)`, or empty bytes.
 
 | text | line0 | col0 | returns |
 | --- | --- | --- | --- |
 | "<link href=\"@asset('app.css')\">" | 0 | 22 | "asset:app.css" |
 | "<span>@svg('icons/ok.svg')</span>" | 0 | 15 | "svg:icons/ok.svg" |
 | "@wasm('app')" | 0 | 8 | "wasm:app" |
+| "@extends('layouts/base.tmc.html')" | 0 | 14 | "view:layouts/base.tmc.html" |
+| "@include('partials/nav.tmc.html')" | 0 | 14 | "view:partials/nav.tmc.html" |
 | "<h1>{{ title }}</h1>" | 0 | 9 | "param:title" |
+| "@raw(body_html)" | 0 | 7 | "param:body_html" |
 
 ### `lsp_view_param_type(view_src: bytes, name: bytes) -> bytes`
 
@@ -87,7 +92,8 @@ Looks up `name: <type>` inside the `@params` header of `view_src`, returning `<t
 
 ### `lsp_document_symbols_json(text: bytes, kind: int) -> bytes`
 
-Builds an LSP `DocumentSymbol[]` JSON array for `.trn.v.md` (`kind == 1`) or `.trn` (`kind == 2`).
+Builds an LSP `DocumentSymbol[]` JSON array for `.trn.v.md` (`kind == 1`), `.trn` (`kind == 2`), or
+Tarmac view templates (`kind == 3`, indexing `@extends`, `@slot`, `@yield`, and `@include`).
 
 ### `lsp_extract_line_from_err(msg: bytes) -> int`
 

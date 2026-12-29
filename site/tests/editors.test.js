@@ -119,6 +119,114 @@ Deno.test("tree-sitter-terrane grammar.js, tree-sitter.json, queries, and corpus
   assert(corpus.includes("(hole ?todo)"), "corpus must cover typed holes");
 });
 
+Deno.test("tree-sitter-tarmac grammar.js, tree-sitter.json, queries, and corpus are consistent", async () => {
+  const tsJson = await readJson(
+    "../../editors/tree-sitter-tarmac/tree-sitter.json",
+  );
+  assert(
+    Array.isArray(tsJson.grammars) && tsJson.grammars[0]?.name === "tarmac",
+    "tree-sitter.json must register tarmac grammar",
+  );
+  assert(
+    tsJson.grammars[0].scope === "text.html.tarmac",
+    "tree-sitter.json scope must be text.html.tarmac",
+  );
+  assert(
+    Array.isArray(tsJson.grammars[0]["file-types"]) &&
+      tsJson.grammars[0]["file-types"].includes("tmc.html"),
+    "tree-sitter.json must include tmc.html",
+  );
+
+  const grammarSrc = await readText(
+    "../../editors/tree-sitter-tarmac/grammar.js",
+  );
+  const dsl = {
+    grammar: (spec) => spec,
+    seq: (...a) => ({ type: "SEQ", members: a }),
+    choice: (...a) => ({ type: "CHOICE", members: a }),
+    repeat: (x) => ({ type: "REPEAT", content: x }),
+    repeat1: (x) => ({ type: "REPEAT1", content: x }),
+    optional: (x) => ({ type: "OPTIONAL", content: x }),
+    token: (x) => ({ type: "TOKEN", content: x }),
+    field: (name, content) => ({ type: "FIELD", name, content }),
+    alias: (content, value) => ({ type: "ALIAS", content, value }),
+    prec: Object.assign((n, x) => ({ type: "PREC", n, x }), {
+      left: (n, x) => ({ type: "PREC_LEFT", n, x }),
+      right: (n, x) => ({ type: "PREC_RIGHT", n, x }),
+    }),
+  };
+  const mod = { exports: null };
+  const fn = new Function(
+    "module",
+    "exports",
+    ...Object.keys(dsl),
+    grammarSrc,
+  );
+  fn(mod, {}, ...Object.values(dsl));
+  const spec = mod.exports;
+  assert(spec && spec.name === "tarmac", "grammar.js must export tarmac spec");
+
+  const ruleProxy = new Proxy({}, {
+    get: (_, prop) => ({ type: "SYMBOL", name: String(prop) }),
+  });
+  const requiredRules = [
+    "template",
+    "params_directive",
+    "param_decl",
+    "param_type",
+    "extends_directive",
+    "include_directive",
+    "yield_directive",
+    "slot_block",
+    "if_block",
+    "else_clause",
+    "each_block",
+    "raw_directive",
+    "asset_directive",
+    "svg_directive",
+    "wasm_directive",
+    "interpolation",
+    "member_expr",
+    "content",
+  ];
+  for (const r of requiredRules) {
+    assert(typeof spec.rules[r] === "function", `missing grammar rule: ${r}`);
+    spec.rules[r](ruleProxy);
+  }
+
+  for (
+    const q of [
+      "highlights.scm",
+      "injections.scm",
+      "indents.scm",
+      "folds.scm",
+    ]
+  ) {
+    const text = await readText(
+      `../../editors/tree-sitter-tarmac/queries/${q}`,
+    );
+    assert(text.trim().length > 20, `query file ${q} must be non-empty`);
+  }
+  const inj = await readText(
+    "../../editors/tree-sitter-tarmac/queries/injections.scm",
+  );
+  assert(
+    inj.includes('injection.language "html"'),
+    "injections.scm must inject html into Tarmac content nodes",
+  );
+  const corpus = await readText(
+    "../../editors/tree-sitter-tarmac/test/corpus/tarmac.txt",
+  );
+  assert(
+    corpus.includes("@extends('layouts/base.tmc.html')"),
+    "corpus must cover @extends with .tmc.html",
+  );
+  assert(
+    corpus.includes("@each(item in items)"),
+    "corpus must cover @each loops",
+  );
+});
+
 Deno.test("terrane-vscode manifest, language configs, and TextMate grammars compile cleanly", async () => {
   const pkg = await readJson("../../editors/terrane-vscode/package.json");
   assert(
@@ -135,13 +243,30 @@ Deno.test("terrane-vscode manifest, language configs, and TextMate grammars comp
   );
   const langIds = new Set((pkg.contributes?.languages || []).map((l) => l.id));
   assert(
-    langIds.has("terrane") && langIds.has("terrane-spec"),
+    langIds.has("terrane") && langIds.has("terrane-spec") &&
+      langIds.has("tarmac"),
     "missing language IDs",
+  );
+  const tarmacLang = pkg.contributes.languages.find((l) => l.id === "tarmac");
+  assert(
+    tarmacLang.extensions.includes(".tmc.html") &&
+      tarmacLang.extensions.includes(".tmc.xml") &&
+      tarmacLang.extensions.includes(".tmc.svg"),
+    "tarmac language must register compound .tmc.* extensions",
   );
 
   await readJson("../../editors/terrane-vscode/language-configuration.json");
   await readJson(
     "../../editors/terrane-vscode/spec-language-configuration.json",
+  );
+  await readJson(
+    "../../editors/terrane-vscode/tarmac-language-configuration.json",
+  );
+
+  const extJs = await readText("../../editors/terrane-vscode/extension.js");
+  assert(
+    extJs.includes('language: "tarmac"'),
+    "extension.js must attach terrane lsp to tarmac documents",
   );
 
   const trnTm = await readJson(
@@ -149,6 +274,9 @@ Deno.test("terrane-vscode manifest, language configs, and TextMate grammars comp
   );
   const specTm = await readJson(
     "../../editors/terrane-vscode/syntaxes/terrane-spec.tmLanguage.json",
+  );
+  const tarmacTm = await readJson(
+    "../../editors/terrane-vscode/syntaxes/tarmac.tmLanguage.json",
   );
   const paveTm = await readJson(
     "../../editors/terrane-vscode/syntaxes/pave-html.injection.tmLanguage.json",
@@ -160,15 +288,21 @@ Deno.test("terrane-vscode manifest, language configs, and TextMate grammars comp
     "terrane-spec scopeName mismatch",
   );
   assert(
+    tarmacTm.scopeName === "text.html.tarmac",
+    "tarmac scopeName mismatch",
+  );
+  assert(
     paveTm.scopeName === "text.html.pave.injection",
     "pave injection scopeName mismatch",
   );
 
   for (
-    const [label, grammar] of [["trn", trnTm], ["spec", specTm], [
-      "pave",
-      paveTm,
-    ]]
+    const [label, grammar] of [
+      ["trn", trnTm],
+      ["spec", specTm],
+      ["tarmac", tarmacTm],
+      ["pave", paveTm],
+    ]
   ) {
     const patterns = collectRegexPatterns(grammar);
     assert(
@@ -194,6 +328,11 @@ Deno.test("terrane-vscode manifest, language configs, and TextMate grammars comp
     sigRe.test("### `clamp_transfer(amount: int) -> int`"),
     "spec signature pattern must match VerifiedMark heading",
   );
+  const tmcPathRe = new RegExp(tarmacTm.repository["path-directive"].match);
+  assert(
+    tmcPathRe.test("@extends('layouts/base.tmc.html')"),
+    "tarmac path-directive must match @extends('layouts/base.tmc.html')",
+  );
   const paveTagRe = new RegExp(paveTm.patterns[1].match);
   assert(
     paveTagRe.test("<pave-copy>"),
@@ -208,6 +347,14 @@ Deno.test("linguist pack, .gitattributes, and Editor-Setup docs are consistent",
     "linguist YAML must use source.terrane",
   );
   assert(ling.includes('".trn"'), "linguist YAML must register .trn");
+  assert(
+    ling.includes("tm_scope: text.html.tarmac"),
+    "linguist YAML must register text.html.tarmac",
+  );
+  assert(
+    ling.includes('".tmc.html"'),
+    "linguist YAML must register .tmc.html",
+  );
 
   const attrs = await readText("../../.gitattributes");
   assert(
@@ -220,6 +367,8 @@ Deno.test("linguist pack, .gitattributes, and Editor-Setup docs are consistent",
     const needle of [
       "terrane-vscode",
       "tree-sitter-terrane",
+      "tree-sitter-tarmac",
+      ".tmc.html",
       "terrane lsp",
       "terrane mcp",
     ]

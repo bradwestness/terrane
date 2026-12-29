@@ -54,7 +54,7 @@ Converts a local filesystem path (POSIX `/...` or Windows `C:\...`) to a canonic
 
 ### `lsp_file_kind(path: bytes) -> int`
 
-Classifies a document path: `1` = `.trn.v.md`, `2` = `.trn`, `3` = Pave `views/*` template (`.html`/`.xml`/`.rss`/`.atom`/`.svg`/`.txt`/`.md`/`.json`), `0` = other.
+Classifies a document path: `1` = `.trn.v.md`, `2` = `.trn`, `3` = Tarmac view template (`.tmc.html`/`.tmc.xml`/`.tmc.rss`/`.tmc.atom`/`.tmc.svg`/`.tmc.txt`/`.tmc.md`/`.tmc.json`, or legacy `views/*` `.html`/`.xml`/`.rss`/`.atom`/`.svg`/`.txt`/`.md`/`.json`), `0` = other.
 
 - Returns `0 <= result <= 3`
 
@@ -62,7 +62,10 @@ Classifies a document path: `1` = `.trn.v.md`, `2` = `.trn`, `3` = Pave `views/*
 | --- | --- |
 | "plates/std/math/float.trn.v.md" | 1 |
 | "plates/std/math/.trn/float.trn" | 2 |
+| "site/builder/views/docs_page.tmc.html" | 3 |
+| "templates/card.tmc.svg" | 3 |
 | "examples/peercall/views/index.html" | 3 |
+| "site/index.html" | 0 |
 | "README.md" | 0 |
 
 ### `lsp_initialize_result(id_raw: bytes, version: bytes) -> bytes`

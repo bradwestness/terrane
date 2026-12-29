@@ -25,6 +25,12 @@
       (let html_out (call hl::highlight_html_blocks "<pre class=\"code-plate language-smt2\"><code>(assert (&gt; x 0))</code></pre>"))
       (if (not (call tstr::contains html_out "<span class=\"tok-kw\">assert</span>")) (then (ret false)))
       (if (not (call tstr::contains html_out "&gt;")) (then (ret false)))
+      (let tmc_out (call hl::highlight_code "<!-- @params title: bytes -->\n@extends('layouts/base.tmc.html')\n<h1 pave-target=\"#out\">{{ title }}</h1>" "tarmac"))
+      (if (not (call tstr::contains tmc_out "<span class=\"tok-ct\">&lt;!-- @params title: bytes --&gt;</span>")) (then (ret false)))
+      (if (not (call tstr::contains tmc_out "<span class=\"tok-kw\">@extends</span>")) (then (ret false)))
+      (if (not (call tstr::contains tmc_out "<span class=\"tok-str\">&#39;layouts/base.tmc.html&#39;</span>")) (then (ret false)))
+      (if (not (call tstr::contains tmc_out "<span class=\"tok-ct\">pave-target</span>")) (then (ret false)))
+      (if (not (call tstr::contains tmc_out "<span class=\"tok-fn\"> title </span>")) (then (ret false)))
       (ret true)))
 
   (fn test_markdown_and_frontmatter
