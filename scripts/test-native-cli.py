@@ -16471,12 +16471,33 @@ class NativeCliSuite:
                 ("@wasm('missing')", b"client/missing.trn.v.md"),
                 ("@wasm('counter', bridge='alert(1)')", b"invalid @wasm bridge path"),
                 ("@wasm('counter', evil='1')", b"@wasm"),
+                ("@theme('bad\"key')", b"invalid @theme storage key"),
+                ("@theme('theme', 'red', '#000')", b"invalid @theme light color"),
+                ("@theme('theme', '#fff')", b"malformed '@theme(...)'"),
             ):
                 idx_view.write_text(f"<html><body>{bad_dir}</body></html>\n", encoding="utf-8")
                 rb = run_cmd([self.terrane, "verify", "plates/csp_demo/main.trn.v.md"], cwd=root, expect_ok=False)
                 assert rb.returncode != 0, f"expected {bad_dir!r} to fail compile-time validation"
                 combined = rb.stdout + rb.stderr
                 assert expect_sub in combined, f"expected {expect_sub!r} in output for {bad_dir!r}, got:\n{combined.decode('utf-8', 'replace')}"
+
+            # 6. Compile-time @theme(...) expansion + non-HTML rejection
+            idx_view.write_text(
+                "<!DOCTYPE html>\n<html><head>@theme('theme', '#f4eedc', '#12284b')</head><body>ok</body></html>\n",
+                encoding="utf-8",
+            )
+            run_cmd([self.terrane, "verify", "plates/csp_demo/main.trn.v.md"], cwd=root)
+            idx_view.write_text(
+                "<!DOCTYPE html>\n<html><head>@theme()</head><body>ok</body></html>\n",
+                encoding="utf-8",
+            )
+            run_cmd([self.terrane, "verify", "plates/csp_demo/main.trn.v.md"], cwd=root)
+            bad_svg = demo / "views" / "icon.trn.svg"
+            bad_svg.write_text("<svg>@theme()</svg>\n", encoding="utf-8")
+            rb_svg = run_cmd([self.terrane, "verify", "plates/csp_demo"], cwd=root, expect_ok=False)
+            assert rb_svg.returncode != 0 and b"@theme(...) is only supported in .trn.html" in (rb_svg.stdout + rb_svg.stderr), (
+                f"expected @theme in .trn.svg to be rejected, got:\n{(rb_svg.stdout + rb_svg.stderr).decode('utf-8', 'replace')}"
+            )
 
     def test_browser_wasm_web_platform_api_suite(self) -> None:
         """Suite #84: Browser Wasm Lowering Phase 3 — typed zero-JS ext/browser/{storage,graphics,media,net,ux,sec}

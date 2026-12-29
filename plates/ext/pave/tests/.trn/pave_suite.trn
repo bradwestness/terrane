@@ -116,6 +116,20 @@
               (not (call std/core/cursor::bytes_eq (call std/http/server::response_body boot) "boot-1")))
         (then (ret false)))
       (if (eq (len (call ext/pave/dev::dev_reload_script)) 0) (then (ret false)))
+
+      ; Zero-JS SSR theme cookie helpers
+      (if (not (call std/core/cursor::bytes_eq (call ext/pave/page::theme_from_cookie "cookie: a=1; theme=dark; b=2\n" "theme") "dark"))
+        (then (ret false)))
+      (if (not (call std/core/cursor::bytes_eq (call ext/pave/page::theme_from_cookie "cookie: pref=light\n" "pref") "light"))
+        (then (ret false)))
+      (if (ne (len (call ext/pave/page::theme_from_cookie "cookie: theme=bogus\n" "theme")) 0)
+        (then (ret false)))
+      (let r_set (call ext/pave/page::set_theme_cookie (call ext/pave/page::html_ok "ok") "theme" "dark"))
+      (if (not (call std/core/cursor::bytes_eq (call std/http/server::response_header r_set "Set-Cookie") "theme=dark; Path=/; SameSite=Lax; Max-Age=31536000"))
+        (then (ret false)))
+      (let r_clr (call ext/pave/page::set_theme_cookie (call ext/pave/page::html_ok "ok") "theme" "system"))
+      (if (not (call std/core/cursor::bytes_eq (call std/http/server::response_header r_clr "Set-Cookie") "theme=; Path=/; SameSite=Lax; Max-Age=0"))
+        (then (ret false)))
       (ret true)))
 
   (fn test_pave_router_reverse_url_and_problem_json

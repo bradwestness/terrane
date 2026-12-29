@@ -131,14 +131,17 @@ Notice what happened automatically:
 
 ---
 
-## 4. Compile-Time Asset, SVG & Browser Wasm Directives
+## 4. Compile-Time Asset, SVG, Theme & Browser Wasm Directives
 
 | Directive | What It Does at Compile Time |
 | :--- | :--- |
 | `@asset('app.css')` | Folds to the BLAKE3-fingerprinted URL (e.g. `/static/app.a1b2c3d4.css`). Fails build if `assets/app.css` does not exist. |
 | `@svg('icons/check.svg')` | Inlines the SVG markup directly into the template after rejecting any `<script>` or event-handler hazards. |
+| `@theme()` / `@theme('key')` / `@theme('key', '#light', '#dark')` | Emits `<meta name="color-scheme" content="light dark">`, optional light/dark `<meta name="theme-color" media="(prefers-color-scheme: ...)">`, and the canonical zero-FOUC `<script>` that sets `<html data-theme="light\|dark">` from `localStorage` before first paint (validating `key` and `#hex` colors at compile time; `.trn.html` only). Pairs with `ext/browser/ux::mount_theme_toggle` and `ext/browser/bridge::theme_init_csp_hash` (strict CSP without `'unsafe-inline'`). |
 | `@wasm('app')` | Compiles `client/app.trn.v.md` (`Only: alloc, dom`), bundles `app.<h8>.wasm` + `terrane.boot.<h8>.mjs` into `assets`, and emits a strict-CSP `<script type="module" ...>` tag. |
 | `@wasm('app', bridge='MyBridge.create', opts='{"fps":60}')` | Same as `@wasm('app')`, wiring a validated dotted JS bridge factory and JSON options string. |
+
+> **Zero-JS SSR Cookie Mode (Pave):** Dynamic Pave servers can skip even the pre-paint `<script>` by reading `ext/pave/page::theme_from_cookie(req_headers, "theme")` and rendering `<html data-theme="{{ theme }}">` server-side, persisting toggles via `ext/pave/page::set_theme_cookie(resp, "theme", next)`.
 
 ---
 

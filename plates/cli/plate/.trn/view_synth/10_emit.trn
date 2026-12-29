@@ -442,10 +442,10 @@
       (if (not (call is_ws ch)) (then (store hstate 0 2)))
       (ret (alloc_bytes 0))))
 
-  ; Handles `@raw`, `@asset`, `@svg`, `@if`, `@else`, `@endif` at `src[pos] == '@'`.
+  ; Handles `@raw`, `@asset`, `@svg`, `@wasm`, `@theme`, `@if`, `@else`, `@endif` at `src[pos] == '@'`.
   ; `ctrl`: `[next_pos, if_dep]` (`next_pos == -1` if literal `@`, else `> pos`).
   (fn try_handle_at_directive
-    (params (ref plate_dir bytes) (ref src bytes) (val pos i64) (ref pmeta buf) (val pcnt i64)
+    (params (ref plate_dir bytes) (ref src bytes) (val fmt i64) (val pos i64) (ref pmeta buf) (val pcnt i64)
             (mut body_sb sb::StrBuf) (mut lit_sb sb::StrBuf) (mut hstate buf) (mut st_box buf)
             (mut if_stk buf) (mut ctrl buf))
     (eff alloc fs)
@@ -516,6 +516,24 @@
           (let wres (call resolve_template_wasm plate_dir (subslice_bytes src ns (sub ne ns)) (subslice_bytes src bs (sub be bs)) (subslice_bytes src os (sub oe os))))
           (if (ne (load_u8 wres 0) 0) (then (ret wres)))
           (do (call sb::str_buf_push_slice lit_sb wres 1 (sub (len wres) 1)))
+          (store hstate 6 0) (store ctrl 0 np)
+          (ret (alloc_bytes 0))))
+      (if (and (le (add pos 7) end) (call cur::slices_eq src pos 7 "@theme(" 0 7))
+        (then
+          (if (ne fmt FMT_HTML)
+            (then (ret (call mk_err "@theme(...) is only supported in .trn.html templates"))))
+          (let tsp (alloc 7))
+          (let np (call parse_theme_args src (add pos 6) end tsp))
+          (if (lt np 0) (then (ret (call mk_err "malformed '@theme(...)' directive (expected @theme(), @theme('key'), or @theme('key', '#light', '#dark'))"))))
+          (let ks (load tsp 0)) (let ke (load tsp 1))
+          (let ls (load tsp 2)) (let le_ (load tsp 3))
+          (let ds (load tsp 4)) (let de (load tsp 5))
+          (let argc (load tsp 6))
+          (if (or (lt ks 0) (lt ke ks) (gt ke end) (lt ls 0) (lt le_ ls) (gt le_ end) (lt ds 0) (lt de ds) (gt de end))
+            (then (ret (call mk_err "malformed '@theme(...)' directive"))))
+          (let tres (call resolve_template_theme argc (subslice_bytes src ks (sub ke ks)) (subslice_bytes src ls (sub le_ ls)) (subslice_bytes src ds (sub de ds))))
+          (if (ne (load_u8 tres 0) 0) (then (ret tres)))
+          (do (call sb::str_buf_push_slice lit_sb tres 1 (sub (len tres) 1)))
           (store hstate 6 0) (store ctrl 0 np)
           (ret (alloc_bytes 0))))
       (if (and (le (add pos 4) end) (call cur::slices_eq src pos 3 "@if" 0 3)
@@ -800,7 +818,7 @@
             (if (and (gt np_e pos) (le np_e end))
               (then (set pos np_e) (set handled true))
               (else
-                (let aerr (call try_handle_at_directive plate_dir src pos pmeta pcnt_now body_sb lit_sb hstate st_box if_stk ctrl))
+                (let aerr (call try_handle_at_directive plate_dir src fmt pos pmeta pcnt_now body_sb lit_sb hstate st_box if_stk ctrl))
                 (if (gt (len aerr) 0) (then (ret aerr)))
                 (let np (load ctrl 0))
                 (if (and (gt np pos) (le np end))

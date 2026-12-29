@@ -54,12 +54,24 @@
       ]
     },
     "path-directive": {
-      "name": "meta.directive.path.tarmac",
-      "match": "(@(?:extends|include|asset|svg|wasm))\\s*\\(\\s*('[^']*'|\"[^\"]*\")([^)]*)\\)",
-      "captures": {
-        "1": { "name": "keyword.control.directive.tarmac" },
-        "2": { "name": "string.quoted.path.tarmac" }
-      }
+      "patterns": [
+        {
+          "name": "meta.directive.path.tarmac",
+          "match": "(@(?:extends|include|asset|svg|wasm))\\s*\\(\\s*('[^']*'|\"[^\"]*\")([^)]*)\\)",
+          "captures": {
+            "1": { "name": "keyword.control.directive.tarmac" },
+            "2": { "name": "string.quoted.path.tarmac" }
+          }
+        },
+        {
+          "name": "meta.directive.theme.tarmac",
+          "match": "(@theme)\\s*\\(([^)]*)\\)",
+          "captures": {
+            "1": { "name": "support.function.builtin.tarmac" },
+            "2": { "name": "string.quoted.tarmac" }
+          }
+        }
+      ]
     },
     "slot-directive": {
       "patterns": [

@@ -1,6 +1,7 @@
 ; Pave MVC / hypermedia response and request helpers (`ext/pave/page`).
 (module ext/pave/page
   (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
   (use std/html/builder as hb)
   (use std/http/server as srv)
   (use ext/pave/hyper as hy)
@@ -111,4 +112,82 @@
     (ret bytes)
     (body
       (ret "<link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\">")))
+
+  (fn is_safe_cookie_name
+    (params (ref s bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len s))
+      (if (or (eq n 0) (gt n 64)) (then (ret false)))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 s i))
+        (let ok (or (and (ge c 65) (le c 90))
+                    (and (ge c 97) (le c 122))
+                    (and (ge c 48) (le c 57))
+                    (eq c 95) (eq c 46) (eq c 45)))
+        (if (not ok) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  (fn theme_from_cookie
+    (params (ref req_headers bytes) (ref cookie_name bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let cname (select (call is_safe_cookie_name cookie_name) cookie_name "theme"))
+      (let clen (len cname))
+      (let hdr (call srv::header_value req_headers "cookie"))
+      (let n (len hdr))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let semi0 (call cur::index_of_byte hdr i n 59))
+        (let seg_e (select (ge semi0 0) semi0 n))
+        (let_mut ks i)
+        (while (inv (and (ge ks i) (le ks seg_e))) (decreases (sub seg_e ks))
+          (and (lt ks seg_e) (or (eq (load_u8 hdr ks) 32) (eq (load_u8 hdr ks) 9)))
+          (set ks (add ks 1)))
+        (let eqp (call cur::index_of_byte hdr ks seg_e 61))
+        (if (gt eqp ks)
+          (then
+            (let_mut ke eqp)
+            (while (inv (and (ge ke ks) (le ke eqp))) (decreases (sub ke ks))
+              (and (gt ke ks) (or (eq (load_u8 hdr (sub ke 1)) 32) (eq (load_u8 hdr (sub ke 1)) 9)))
+              (set ke (sub ke 1)))
+            (if (and (eq (sub ke ks) clen) (call cur::slices_eq hdr ks clen cname 0 clen))
+              (then
+                (let_mut vs (add eqp 1))
+                (while (inv (and (ge vs (add eqp 1)) (le vs seg_e))) (decreases (sub seg_e vs))
+                  (and (lt vs seg_e) (or (eq (load_u8 hdr vs) 32) (eq (load_u8 hdr vs) 9)))
+                  (set vs (add vs 1)))
+                (let_mut ve seg_e)
+                (while (inv (and (ge ve vs) (le ve seg_e))) (decreases (sub ve vs))
+                  (and (gt ve vs) (or (eq (load_u8 hdr (sub ve 1)) 32) (eq (load_u8 hdr (sub ve 1)) 9)))
+                  (set ve (sub ve 1)))
+                (let vlen (sub ve vs))
+                (if (and (eq vlen 5) (call cur::slices_eq hdr vs 5 "light" 0 5)) (then (ret "light")))
+                (if (and (eq vlen 4) (call cur::slices_eq hdr vs 4 "dark" 0 4)) (then (ret "dark")))
+                (ret "")))))
+        (set i (select (lt seg_e n) (add seg_e 1) n)))
+      (ret "")))
+
+  (fn set_theme_cookie
+    (params (ref resp bytes) (ref cookie_name bytes) (ref theme bytes))
+    (eff alloc)
+    (ens (ge (len result) (len resp)))
+    (ret bytes)
+    (body
+      (let cname (select (call is_safe_cookie_name cookie_name) cookie_name "theme"))
+      (let is_valid (or (call cur::bytes_eq theme "light") (call cur::bytes_eq theme "dark")))
+      (let b (call sb::str_buf_new 128))
+      (do (call sb::str_buf_push_bytes b cname))
+      (do (call sb::str_buf_push_u8 b 61))
+      (if is_valid
+        (then
+          (do (call sb::str_buf_push_bytes b theme))
+          (do (call sb::str_buf_push_bytes b "; Path=/; SameSite=Lax; Max-Age=31536000")))
+        (else
+          (do (call sb::str_buf_push_bytes b "; Path=/; SameSite=Lax; Max-Age=0"))))
+      (ret (call srv::with_header resp "Set-Cookie" (call sb::str_buf_finish b)))))
 )

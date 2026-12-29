@@ -155,3 +155,14 @@ Subscribes `cb("<ax>|<ay>|<az>")` to `window` `"devicemotion"` acceleration read
 ### `on_device_orientation(cb: ext/browser/js::TextCallback) -> unit`
 Subscribes `cb("<alpha>|<beta>|<gamma>")` to `window` `"deviceorientation"` readings.
 - Unchecked: `browser DeviceOrientation host FFI`
+
+### `mount_theme_toggle(btn_sel: bytes, storage_key: bytes, follow_system: bool) -> unit`
+Wires a zero-boilerplate light/dark theme toggle button matching `btn_sel` against `localStorage`
+key `storage_key` (defaulting to `"theme"` when empty) and `<html data-theme="light|dark">`:
+reads the current `data-theme` attribute (falling back to `window.matchMedia("(prefers-color-scheme: dark)")`),
+syncs `aria-label`, `title`, and `aria-pressed` on mount and on live OS `prefers-color-scheme` changes,
+and toggles the theme on click. When `follow_system` is `true`, toggling back to the active OS
+preference clears `data-theme` and removes `storage_key` from `localStorage` so the page resumes
+tracking OS dark mode automatically; when `false`, clicking always persists an explicit `"light"`
+or `"dark"` override.
+- Unchecked: `browser theme toggle DOM/matchMedia/localStorage host FFI`

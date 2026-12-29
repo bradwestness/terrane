@@ -20,7 +20,7 @@
   (const CEL_KW bytes "|true|false|null|in|has|all|exists|exists_one|filter|map|size|matches|startsWith|endsWith|contains|int|uint|double|string|bytes|bool|timestamp|duration|")
   (const HTTP_METH bytes "|GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|")
   (const MD_DIRS bytes "|Only|Allow|Deny|Profile|Overflow|Wasm size|Memory|Fuel|Max fn params|Max fn branches|Max loop depth|Max fn lines|Max file lines|Given|When|Then|Returns|Unchecked|Id|Name|Mode|Theme|Window|Icon|TrayIcon|Categories|SingleInstance|Args|Device|AndroidShell|IosShell|")
-  (const TMC_DIRS bytes "|params|extends|include|slot|endslot|yield|if|else|endif|each|endeach|raw|asset|svg|wasm|")
+  (const TMC_DIRS bytes "|params|extends|include|slot|endslot|yield|if|else|endif|each|endeach|raw|asset|svg|wasm|theme|")
 
   (fn slice_eq_ci
     (params (ref hay bytes) (val off i64) (val n i64) (ref lit bytes) (val ci bool))
