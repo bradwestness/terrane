@@ -1,13 +1,14 @@
 # Terrane
 
-**Terrane** is an experimental (`0.x`), agent-first, 100% self-hosted systems programming language built for **agentic coding confidence**. Humans author concise **VerifiedMark specifications (`.trn.v.md`)** declaring capabilities, contracts, resource limits, and executable examples. AI coding agents synthesize the hidden canonical `.trn` implementations, and **Z3 formal proofs + capability confinement + deterministic WebAssembly & bare-metal AOT verification** mechanically check implementations against those specs.
+**Terrane** is an agent-first, 100% self-hosted systems programming language built for **agentic coding confidence**. Humans author concise **VerifiedMark specifications (`.trn.v.md`)** declaring capabilities, contracts, resource limits, and executable examples. AI coding agents synthesize the hidden canonical `.trn` implementations, and **Z3 formal proofs + capability confinement + deterministic WebAssembly & bare-metal AOT verification** mechanically check implementations against those specs.
 
 Try the live in-browser WebAssembly compiler + `z3.wasm` workbench at **[terrane.westness.cc](https://terrane.westness.cc)** (zero backend).
 
-> **Experimental Status:** Terrane (`0.x`)—including its pure-Terrane cryptography and TLS 1.3
-> stack in `std/crypto` and `ext/tls`—is experimental and pre-1.0. See the
-> **[Compatibility & Support Policy](https://github.com/bradwestness/terrane/wiki/Compatibility-Policy)**
-> for supported platforms, stability expectations, and verification/cryptography boundaries.
+> **1.0 Stability & Security Boundaries:** Terrane `1.0` freezes the core `.trn` IR, VerifiedMark
+> binding, `std/` signatures, CLI, and MCP contracts under automated CI compatibility ratchets.
+> See the **[Compatibility & Support Policy](https://github.com/bradwestness/terrane/wiki/Compatibility-Policy)**
+> and **[Security & Threat Model](SECURITY.md)** for supported platforms and pure-Terrane
+> cryptography/TLS (`std/crypto`, `ext/tls`) audit boundaries.
 
 > **Terminology (Terranes & Plates):** In geology, a *terrane* is a distinct crustal fragment that accretes onto a tectonic *plate* along an explicit fault boundary. In Terrane, a **terrane** (module) is a single verified `.trn` + `.trn.v.md` unit, and a **Plate** is Terrane's self-contained package/project unit (like a Rust crate or Go module)—a directory anchored by `_plate.trn.v.md` that bundles one or more terranes (plus optional views, assets, tests, or sub-plates) under a shared, monotonically enforced capability sandbox and resource ceiling. See [Terranes & Plates](https://github.com/bradwestness/terrane/wiki/Modules-and-Packages).
 
