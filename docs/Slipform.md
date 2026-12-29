@@ -54,6 +54,23 @@ Then compile and run natively with `terrane build my_site --native -o my-site-ge
 
 ---
 
+## Tarmac-Style Markdown Directives (`ext/slipform/blog`)
+
+For structured content components inside Markdown posts (responsive figures, inline SVG diagrams,
+standalone responsive images), Slipform adopts Tarmac's `@directive(...)` syntax rather than raw
+HTML or mustache-angle-bracket shortcodes:
+
+```markdown
+@figure(filename="demo.png", alt="Build output", description="Optional caption", link="https://example.com")
+@diagram(name="architecture.svg")
+@image(src="/content/images/hero.jpg", alt="Hero banner", sizes="800px", loading="lazy")
+```
+
+Use `ext/slipform/blog::blog_component_attr(directive, "filename")` to parse named attributes
+safely before passing expanded Markdown to `ext/slipform/markdown::md_render_doc_ex`.
+
+---
+
 ## Real-World Reference: Terrane's Own Project Site
 
 Inspect [`site/builder/`](../site/builder/) and [`site/client/`](../site/client/) to see **Slipform** + **Tarmac** + pure-Terrane browser WebAssembly dogfooded end-to-end:
