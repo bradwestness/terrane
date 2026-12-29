@@ -76,8 +76,8 @@
         (decreases (sub 8 steps))
         (and (lt rng 127) (lt steps 8))
         (set steps (add steps 1))
-        (set rng (add (shl rng 1) 1))
-        (if (le val 1073741823) (then (set val (shl val 1))))
+        (set rng (add (mul rng 2) 1))
+        (if (le val 1073741823) (then (set val (mul val 2))))
         (set nb (add nb 1))
         (if (ge nb 0)
           (then

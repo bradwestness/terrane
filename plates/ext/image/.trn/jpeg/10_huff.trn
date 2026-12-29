@@ -34,7 +34,7 @@
             (store htab (add base k) 0)
             (store htab (add base (add 16 k)) -1)
             (store htab (add base (add 32 k)) 0)))
-        (if (le code 65536) (then (set code (shl code 1))))
+        (if (le code 65536) (then (set code (mul code 2))))
         (set k (add k 1)))
       (if (or (gt total 256) (gt (add off (add 17 total)) seg_end)) (then (ret -1)))
       (let sym_off (add off 17))
@@ -57,7 +57,7 @@
       (let_mut l 0)
       (while (inv (and (ge l 0) (le l 16) (ge code 0) (le code 65535))) (decreases (sub 16 l)) (lt l 16)
         (let bit (call bs_read_bits src end bs 1))
-        (if (le code 32767) (then (set code (bor (shl code 1) bit))))
+        (if (and (le code 32767) (ge bit 0) (le bit 1)) (then (set code (add (mul code 2) bit))))
         (let maxc (load htab (add base (add 16 l))))
         (if (and (ge maxc 0) (le code maxc))
           (then

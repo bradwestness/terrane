@@ -53,7 +53,8 @@
       (let_mut r 0) (let_mut i 0)
       (while (inv (and (ge i 0) (le i nbits) (ge r 0) (le r 511))) (decreases (sub nbits i)) (lt i nbits)
         (let bit (band (shr_u v i) 1))
-        (set r (bor (shl (band r 255) 1) bit))
+        (let rlo (rem r 256))
+        (set r (add (mul rlo 2) (select (ne bit 0) 1 0)))
         (set i (add i 1)))
       (ret r)))
 
