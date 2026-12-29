@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Frozen Terrane `1.0` VerifiedMark Profile Binding & Automated Grammar Ratchet (`scripts/check-api-compat.py`, `.terrane/api-compat-1.0-baseline.json`, `docs/Spec-Format-Specification.md`, `docs/Compatibility-Policy.md`):**
+  - Formally froze Terrane's `1.0` VerifiedMark binding over `verifiedmark-core/0.5`, `verifiedmark-wasm/0.5`, and `verifiedmark-report/0.5` — documenting all 9 Terrane-specific declarative sections (`## Assets`, `## Wasm`, `## Config`, `## Services`, `## Grpc`, `## GraphQL`, `## OData`, `## App`, `## Guidance`) and 5 complexity `## Limits` directives in `docs/Spec-Format-Specification.md`.
+  - Extended `scripts/check-api-compat.py` and `.terrane/api-compat-1.0-baseline.json` to mechanically ratchet all `27` top-level `##` sections (including `core`-mode eligibility), `15` capability keywords, `12` `## Limits` directives/profiles/overflow modes, and VerifiedMark report/profile IDs against accidental breaking changes in `1.x`.
+
 ### Changed
 - **Project Site, Interactive Workbench & Docs Portal Cleanup (`site/`, `scripts/build-docs.py`, `docs/`, `README.md`):**
   - Replaced overloaded `Plate I` / mixed `Fig.` / `Exhibit` / `Listing` labels across `site/{index,pave,weir}.html` with consistent **`FIGURE 1`–`3`**, **`Example 1`–`3`**, and **`Interactive Workbench`**, synced all stale corpus counts (`VerifiedMark 0.5`, `441` modules, `109` Plates, `97` `std/` modules, `148` test suites), unified the top navbar, and removed duplicated left-rail and §8 doc links.

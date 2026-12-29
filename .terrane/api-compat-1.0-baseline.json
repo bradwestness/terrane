@@ -1055,6 +1055,139 @@
     }
   },
   "schema_version": "terrane-api-compat/1.0",
+  "spec_profile": {
+    "capabilities": [
+      "alloc",
+      "async",
+      "clock",
+      "db",
+      "dom",
+      "ffi",
+      "fs",
+      "http",
+      "io",
+      "net",
+      "proc",
+      "pure",
+      "rng",
+      "smt",
+      "wasm"
+    ],
+    "limits": {
+      "keys": [
+        "fuel",
+        "max branches",
+        "max file lines",
+        "max fn branches",
+        "max fn lines",
+        "max fn params",
+        "max loop depth",
+        "max params",
+        "memory",
+        "overflow",
+        "profile",
+        "wasm size"
+      ],
+      "overflow_modes": [
+        "bv",
+        "checked",
+        "unbounded"
+      ],
+      "profiles": [
+        "embedded",
+        "heavy",
+        "standard"
+      ]
+    },
+    "profile_ids": {
+      "core": "verifiedmark-core/0.5",
+      "profile": "verifiedmark-wasm/0.5",
+      "report": "verifiedmark-report/0.5"
+    },
+    "sections": {
+      "app": {
+        "core_allowed": false
+      },
+      "assets": {
+        "core_allowed": false
+      },
+      "behavior": {
+        "core_allowed": true
+      },
+      "bindings": {
+        "core_allowed": true
+      },
+      "config": {
+        "core_allowed": false
+      },
+      "constants": {
+        "core_allowed": true
+      },
+      "dependencies": {
+        "core_allowed": false
+      },
+      "entrypoint": {
+        "core_allowed": false
+      },
+      "expect failure": {
+        "core_allowed": true
+      },
+      "graphql": {
+        "core_allowed": false
+      },
+      "grpc": {
+        "core_allowed": false
+      },
+      "guidance": {
+        "core_allowed": true
+      },
+      "implements": {
+        "core_allowed": true
+      },
+      "imports": {
+        "core_allowed": true
+      },
+      "includes": {
+        "core_allowed": false
+      },
+      "interface": {
+        "core_allowed": true
+      },
+      "invariants": {
+        "core_allowed": true
+      },
+      "limits": {
+        "core_allowed": true
+      },
+      "odata": {
+        "core_allowed": false
+      },
+      "permissions": {
+        "core_allowed": true
+      },
+      "routes": {
+        "core_allowed": false
+      },
+      "sequence": {
+        "core_allowed": true
+      },
+      "services": {
+        "core_allowed": false
+      },
+      "state machine": {
+        "core_allowed": true
+      },
+      "tests": {
+        "core_allowed": true
+      },
+      "topology": {
+        "core_allowed": true
+      },
+      "wasm": {
+        "core_allowed": false
+      }
+    }
+  },
   "std": {
     "std/alloc/bitset": {
       "constants": {},

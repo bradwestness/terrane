@@ -30936,9 +30936,30 @@ Exercises lazy HWM zeroing and returns `0` on success.
                 assert seen_db == "postgres://terrane:terrane@127.0.0.1:5432/app", f"unexpected child env: {seen_db!r}"
 
     def test_1_0_compat_ratchet_plates_dir_and_json_envelopes(self) -> None:
-        # 1. Verify 1.0 API/CLI/MCP compatibility ratchet against frozen baseline
+        # 1. Verify 1.0 API/CLI/MCP/VerifiedMark-profile compatibility ratchet against frozen baseline
         r_compat = run_cmd([sys.executable, str(self.repo_root / "scripts/check-api-compat.py")], cwd=self.repo_root)
         assert b"1.0 API compatibility ratchet passed" in r_compat.stdout, r_compat.stdout
+        assert b"spec sections" in r_compat.stdout, r_compat.stdout
+        base_j = json.loads((self.repo_root / ".terrane/api-compat-1.0-baseline.json").read_text(encoding="utf-8"))
+        sp = base_j.get("spec_profile", {})
+        assert sp.get("profile_ids", {}).get("core") == "verifiedmark-core/0.5", sp
+        assert sp.get("profile_ids", {}).get("profile") == "verifiedmark-wasm/0.5", sp
+        assert sp.get("profile_ids", {}).get("report") == "verifiedmark-report/0.5", sp
+        for req_sec in ("permissions", "limits", "behavior", "app", "graphql", "odata", "guidance", "wasm", "assets"):
+            assert req_sec in sp.get("sections", {}), f"missing frozen section {req_sec}"
+        # Negative check: dropping a frozen section fails the ratchet
+        with tempfile.TemporaryDirectory(prefix="terrane-spec-ratchet-neg-") as ntd:
+            fake_base = Path(ntd) / "baseline.json"
+            mut = json.loads(json.dumps(base_j))
+            mut["spec_profile"]["sections"]["nonexistent_frozen_section"] = {"core_allowed": False}
+            fake_base.write_text(json.dumps(mut), encoding="utf-8")
+            r_neg = subprocess.run(
+                [sys.executable, str(self.repo_root / "scripts/check-api-compat.py"), "--baseline", str(fake_base)],
+                cwd=self.repo_root,
+                capture_output=True,
+                text=True,
+            )
+            assert r_neg.returncode == 1 and "spec_profile BREAKING" in r_neg.stderr, (r_neg.returncode, r_neg.stderr)
 
         # 2. Verify standardized `"ok": true` JSON envelopes on `std list` and `init`
         r_std = run_cmd([self.terrane, "std", "list", "alloc", "--json"], cwd=self.repo_root)

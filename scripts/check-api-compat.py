@@ -1,16 +1,21 @@
 #!/usr/bin/env python3
-"""Terrane 1.0 API, CLI, and MCP Schema Compatibility Ratchet.
+"""Terrane 1.0 API, CLI, VerifiedMark Profile, and MCP Schema Compatibility Ratchet.
 
 Snapshots and enforces non-breaking evolution across:
   1. `plates/std/` public module exports, constants, and `## Permissions` ceilings
   2. `plates/cli/argv/.trn/router.trn` CLI commands, flags, flag-command bindings, and `--target` values
   3. `plates/cli/mcp/.trn/proto.trn` MCP tool names, parameter types/enums, and `required` lists
-  4. Documented CLI `--json` top-level response envelopes
+  4. `plates/compiler/.trn/spec_parser.trn` & `plates/cli/workspace/.trn/vm_report.trn` frozen
+     Terrane 1.0 VerifiedMark profile binding (`##` sections, capabilities, `## Limits` directives,
+     and canonical `verifiedmark-{core,wasm,report}/0.5` IDs)
+  5. Documented CLI `--json` top-level response envelopes
 
 Additive changes (new std modules/functions/constants, tightened permissions, new CLI commands/flags,
-allowing an existing flag on additional commands, new MCP tools/optional params/enum values) pass.
+allowing an existing flag on additional commands, new MCP tools/optional params/enum values, new
+VerifiedMark sections/capabilities/limit directives) pass.
 Breaking changes (removed/changed signatures, widened permissions, removed flags/commands/targets,
-removed MCP properties or newly required params on existing tools) fail with exit code 1.
+removed MCP properties or newly required params on existing tools, removed spec sections/capabilities/
+limit directives or silently altered VerifiedMark profile IDs) fail with exit code 1.
 """
 
 from __future__ import annotations
@@ -227,12 +232,76 @@ def parse_mcp_tools(root: pathlib.Path) -> dict[str, Any]:
     return dict(sorted(tools.items()))
 
 
+def parse_spec_profile(root: pathlib.Path) -> dict[str, Any]:
+    spath = root / "plates" / "compiler" / ".trn" / "spec_parser.trn"
+    stext = spath.read_text(encoding="utf-8")
+
+    # 1. Canonical capabilities from parse_cap_token
+    cap_block = re.search(r"\(fn parse_cap_token[\s\S]*?\n  \(fn ", stext)
+    if not cap_block:
+        raise RuntimeError("parse_cap_token not found in plates/compiler/.trn/spec_parser.trn")
+    capabilities = sorted(
+        set(re.findall(r'slice_eq_ci\s+src\s+a\s+b\s+"([^"]+)"', cap_block.group(0)))
+    )
+    if len(capabilities) < 10:
+        raise RuntimeError(f"unexpectedly few capabilities parsed from parse_cap_token: {capabilities}")
+
+    # 2. Top-level `## <section>` headings from handle_h2
+    h2_block = re.search(r"\(fn handle_h2[\s\S]*?\n  \(fn ", stext)
+    if not h2_block:
+        raise RuntimeError("handle_h2 not found in plates/compiler/.trn/spec_parser.trn")
+    h2_src = h2_block.group(0)
+    sections: dict[str, dict[str, bool]] = {}
+    matches = list(re.finditer(r'slice_eq_ci\s+src\s+a\s+b\s+"([^"]+)"', h2_src))
+    for idx, m in enumerate(matches):
+        name = m.group(1)
+        end = matches[idx + 1].start() if idx + 1 < len(matches) else len(h2_src)
+        chunk = h2_src[m.start() : end]
+        core_allowed = "ST_CORE_ONLY" not in chunk
+        sections[name] = {"core_allowed": core_allowed}
+
+    # 3. `## Limits` directive keys, named profiles, and overflow modes
+    lim_block = re.search(r'slice_eq_ci\s+src\s+ks\s+ke\s+"profile"[\s\S]*?max file lines"[\s\S]*?\(ret STATUS_OK\)\)\)', stext)
+    if not lim_block:
+        raise RuntimeError("limits parser block not found in plates/compiler/.trn/spec_parser.trn")
+    lim_src = lim_block.group(0)
+    limit_keys = sorted(set(re.findall(r'slice_eq_ci\s+src\s+ks\s+ke\s+"([^"]+)"', lim_src)))
+    limit_vals = re.findall(r'slice_eq_ci\s+src\s+vs\s+ve\s+"([^"]+)"', lim_src)
+    profiles = sorted(v for v in limit_vals if v in ("embedded", "standard", "heavy"))
+    overflow_modes = sorted(v for v in limit_vals if v in ("unbounded", "checked", "bv"))
+
+    # 4. VerifiedMark report/profile IDs from vm_report.trn
+    rpath = root / "plates" / "cli" / "workspace" / ".trn" / "vm_report.trn"
+    rtext = rpath.read_text(encoding="utf-8")
+    core_m = re.search(r'verifiedmark-core/[0-9]+\.[0-9]+', rtext)
+    wasm_m = re.search(r'verifiedmark-wasm/[0-9]+\.[0-9]+', rtext)
+    rep_m = re.search(r'verifiedmark-report/[0-9]+\.[0-9]+', rtext)
+    if not (core_m and wasm_m and rep_m):
+        raise RuntimeError("VerifiedMark profile IDs not found in plates/cli/workspace/.trn/vm_report.trn")
+
+    return {
+        "profile_ids": {
+            "core": core_m.group(0),
+            "profile": wasm_m.group(0),
+            "report": rep_m.group(0),
+        },
+        "capabilities": capabilities,
+        "sections": dict(sorted(sections.items())),
+        "limits": {
+            "keys": limit_keys,
+            "profiles": profiles,
+            "overflow_modes": overflow_modes,
+        },
+    }
+
+
 def collect_snapshot(root: pathlib.Path) -> dict[str, Any]:
     return {
         "schema_version": "terrane-api-compat/1.0",
         "std": parse_std_surface(root),
         "cli": parse_cli_router(root),
         "mcp": parse_mcp_tools(root),
+        "spec_profile": parse_spec_profile(root),
     }
 
 
@@ -330,6 +399,35 @@ def diff_snapshots(base: dict[str, Any], cur: dict[str, Any]) -> list[str]:
                 f"mcp BREAKING: added newly required parameter(s) to existing MCP tool `{tname}`: {newly_required}"
             )
 
+    # 4. Terrane 1.0 VerifiedMark profile grammar & IDs
+    bspec = base.get("spec_profile")
+    cspec = cur.get("spec_profile", {})
+    if bspec:
+        for pid_k, pid_v in bspec.get("profile_ids", {}).items():
+            cur_v = cspec.get("profile_ids", {}).get(pid_k)
+            if cur_v != pid_v:
+                errors.append(
+                    f"spec_profile BREAKING: changed VerifiedMark `{pid_k}` ID (`{pid_v}` -> `{cur_v}`)"
+                )
+        cur_caps = set(cspec.get("capabilities", []))
+        for cap in bspec.get("capabilities", []):
+            if cap not in cur_caps:
+                errors.append(f"spec_profile BREAKING: removed capability keyword `{cap}`")
+        cur_secs = cspec.get("sections", {})
+        for sec, bmeta in bspec.get("sections", {}).items():
+            if sec not in cur_secs:
+                errors.append(f"spec_profile BREAKING: removed top-level `## {sec}` section")
+            elif bmeta.get("core_allowed") and not cur_secs[sec].get("core_allowed"):
+                errors.append(
+                    f"spec_profile BREAKING: section `## {sec}` is no longer allowed in `core` profile mode"
+                )
+        blim, clim = bspec.get("limits", {}), cspec.get("limits", {})
+        for field in ("keys", "profiles", "overflow_modes"):
+            cur_vals = set(clim.get(field, []))
+            for val in blim.get(field, []):
+                if val not in cur_vals:
+                    errors.append(f"spec_profile BREAKING: removed `## Limits` {field} value `{val}`")
+
     return errors
 
 
@@ -344,11 +442,13 @@ def main() -> int:
         args.baseline.parent.mkdir(parents=True, exist_ok=True)
         args.baseline.write_text(json.dumps(cur, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         n_std_fns = sum(len(m["exports"]) for m in cur["std"].values())
+        sp = cur["spec_profile"]
         print(
             f"Wrote {args.baseline.relative_to(ROOT_DIR)}: "
             f"{len(cur['std'])} std modules ({n_std_fns} exports), "
             f"{len(cur['cli']['commands'])} CLI commands, {len(cur['cli']['flags'])} flags, "
-            f"{len(cur['mcp'])} MCP tools."
+            f"{len(cur['mcp'])} MCP tools, "
+            f"{len(sp['sections'])} spec sections / {len(sp['capabilities'])} caps."
         )
         return 0
 
@@ -368,11 +468,13 @@ def main() -> int:
         return 1
 
     n_std_fns = sum(len(m["exports"]) for m in cur["std"].values())
+    sp = cur["spec_profile"]
     print(
         f"1.0 API compatibility ratchet passed "
         f"({len(cur['std'])} std modules / {n_std_fns} exports, "
         f"{len(cur['cli']['commands'])} CLI cmds, {len(cur['cli']['flags'])} flags, "
-        f"{len(cur['mcp'])} MCP tools)."
+        f"{len(cur['mcp'])} MCP tools, "
+        f"{len(sp['sections'])} spec sections / {len(sp['capabilities'])} caps)."
     )
     return 0
 

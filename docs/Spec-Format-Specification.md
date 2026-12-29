@@ -1,16 +1,37 @@
 # Terrane VerifiedMark Conformance & Runtime Bindings
 
-**Implements:**
+**Implements (Frozen for Terrane `1.x`):**
 - [VerifiedMark Core (`verifiedmark-core/0.5`)](https://github.com/bradwestness/verifiedmark/blob/main/SPEC.md)
 - [VerifiedMark WebAssembly Profile (`verifiedmark-wasm/0.5`)](https://github.com/bradwestness/verifiedmark/blob/main/profiles/wasm.md)
+- **Terrane `1.0` Declarative Binding** (9 additive Plate/app sections + source complexity `## Limits`, frozen for `1.x` via `scripts/check-api-compat.py` against `.terrane/api-compat-1.0-baseline.json`)
 
-The canonical `*.trn.v.md` specification grammar, WebAssembly resource ceilings (`## Limits`: `Profile`, `Wasm size`, `Memory`, `Fuel`, `Overflow: bv`), `buf` / cross-plate `ns::Type` types, Merkle-pinned & capability-attenuated `## Dependencies`, `## Includes`, `## Entrypoint`, `## Routes`, and `.wit` mapping are defined in the tool-agnostic **[VerifiedMark WebAssembly Profile](https://github.com/bradwestness/verifiedmark/blob/main/profiles/wasm.md)**.
+The canonical `*.trn.v.md` specification grammar, WebAssembly resource ceilings (`## Limits`: `Profile`, `Wasm size`, `Memory`, `Fuel`, `Overflow: bv`), `buf` / cross-plate `ns::Type` types, Merkle-pinned & capability-attenuated `## Dependencies`, `## Includes`, `## Entrypoint`, `## Routes`, and `.wit` mapping are defined in the tool-agnostic **[VerifiedMark WebAssembly Profile](https://github.com/bradwestness/verifiedmark/blob/main/profiles/wasm.md)** (pinned at `v0.5.0` in Terrane CI). When upstream VerifiedMark publishes `1.0`, Terrane `1.x` will accept both `0.5` and `1.0` additively without breaking existing specs.
 
-This page documents **Terrane's tool-specific implementation bindings** (file layout, self-hosted compiler passes, nested-compiler capabilities, CLI/MCP drivers, and direct native AOT). For a tutorial walkthrough, see [[Human Spec Format (.trn.v.md)|Spec-Format]].
+This page documents **Terrane's frozen `1.0` tool-specific bindings** (file layout, declarative Plate sections, self-hosted compiler passes, nested-compiler capabilities, CLI/MCP drivers, and direct native AOT). For a tutorial walkthrough, see [[Human Spec Format (.trn.v.md)|Spec-Format]].
 
 ---
 
-## 1. File Layout & PR Diff Hygiene
+## 1. Frozen `1.0` Terrane Declarative Sections & Limits
+
+In addition to every `verifiedmark-core/0.5` and `verifiedmark-wasm/0.5` section (`## Permissions`, `## Dependencies`, `## Constants`, `## Limits`, `## Includes`, `## Invariants`, `## Entrypoint`, `## Behavior`, `## Tests`, `## Interface`, `## Bindings`, `## Implements`, `## Imports`, `## State Machine`, `## Expect Failure`, `## Routes`, `## Topology`, `## Sequence`), Terrane `1.0` freezes **9 declarative application/tooling sections** (strictly rejected in `--profile core`, accepted in default `--profile wasm` except `## Guidance` which is allowed in both):
+
+| Section | Scope | Purpose |
+| :--- | :--- | :--- |
+| `## Assets` | `wasm` | Static asset manifest (`embed`, `disk`, `external`) with BLAKE3 fingerprinting for Pave & web servers |
+| `## Wasm` | `wasm` | BLAKE3-pinned polyglot Core Wasm 1.0 library imports (inferred `Only: alloc` when zero-import) |
+| `## Config` | `wasm` | Typed 12-factor configuration table (`int`, `string`, `bool`, `secret`, defaults, ranges) |
+| `## Services` | `wasm` | Singleton and request-scoped service declarations (`ext/host`) |
+| `## Grpc` | `wasm` | Compile-time `.proto` schema bindings and gRPC service dispatch codegen |
+| `## GraphQL` | `wasm` | Top-level `schema.graphql` SDL + `QueryPlan` / `ext/graphql` contract codegen (`terrane gen graphql`) |
+| `## OData` | `wasm` | Top-level `metadata.csdl.xml` CSDL + `QueryPlan` / `ext/odata` contract codegen (`terrane gen odata`) |
+| `## App` | `wasm` | Cross-platform Desktop & Mobile application manifest (`Id`, `Name`, `Mode`, `Theme`, `Icon`, `Device:`, `AndroidShell`, `IosShell`) |
+| `## Guidance` | `core`, `wasm` | Structured authoring guidance indexed by `terrane_std_catalog` for AI coding agents |
+
+Terrane `1.0` also freezes five source-shape complexity directives inside `## Limits` (`Max fn params` / `Max params`, `Max fn branches` / `Max branches`, `Max loop depth`, `Max fn lines`, `Max file lines`) alongside the canonical `verifiedmark-wasm/0.5` directives (`Profile`, `Overflow`, `Wasm size`, `Memory`, `Fuel`). Every accepted `##` section, capability keyword (`15` total), `## Limits` directive (`12` total), and report/profile ID is mechanically ratcheted on every PR by `scripts/check-api-compat.py`.
+
+---
+
+## 2. File Layout & PR Diff Hygiene
 
 | Artifact | Terrane Convention |
 | :--- | :--- |
@@ -23,7 +44,7 @@ This page documents **Terrane's tool-specific implementation bindings** (file la
 
 ---
 
-## 2. Terrane Self-Hosting Capabilities
+## 3. Terrane Self-Hosting Capabilities
 
 In addition to all standard VerifiedMark Core capabilities, Terrane registers two host-confined capabilities used strictly by self-hosted compiler and CLI driver Plates (`plates/cli/`):
 
@@ -36,7 +57,7 @@ During WebAssembly emission (`wasm_emit.wasm`), Terrane statically strips every 
 
 ---
 
-## 3. Self-Hosted Verification Pipeline & Tooling
+## 4. Self-Hosted Verification Pipeline & Tooling
 
 All 12 compiler, optimizer, spec, linking, verification, value-oracle, and docgen passes are themselves VerifiedMark-specified Terranes compiled to bit-exact `Stage 2 == Stage 3` WebAssembly seeds:
 
@@ -48,7 +69,7 @@ All 12 compiler, optimizer, spec, linking, verification, value-oracle, and docge
 
 ---
 
-## 4. Portable `spec_parser.wasm` Linter & Cross-Implementation Conformance
+## 5. Portable `spec_parser.wasm` Linter & Cross-Implementation Conformance
 
 `plates/compiler/.trn/bootstrap/spec_parser.wasm` is a standalone, **zero-import** (~35 KB) pure WebAssembly module implementing both VerifiedMark Core (`verifiedmark-core/0.5`) and the WebAssembly Profile (`verifiedmark-wasm/0.5`). Any WebAssembly host can instantiate it with an empty import object and call `lint_spec_md(src, core_only)` or `lint_spec_status(src, core_only)`.
 
