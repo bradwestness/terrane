@@ -270,8 +270,8 @@ Deno.test("index.html, sitemap.xml, build-site.sh, and docs assets wire pave.htm
   }
   for (
     const needle of [
-      "site/playground-permalink.js",
-      "site/wasm-syntax.js",
+      "site/workbench-wasm.js",
+      "build site/workbench",
       "site/builder",
       "transfer_guard.wasm",
       "billing_calc.wasm",

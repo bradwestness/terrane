@@ -13,7 +13,6 @@ import {
   proveQueriesWithZ3,
 } from "./wasm-prove.js";
 import { formatByteLimit, verifySpecPipelineWithWasm } from "./wasm-spec.js";
-import { renderSpecMarkdown } from "./markdown-render.js";
 import {
   downloadCompiledWasm,
   runCompiledWasm,
@@ -23,14 +22,14 @@ import {
 import {
   decodePlaygroundHash,
   encodePlaygroundHash,
-} from "./playground-permalink.js";
-import {
   extractDiagnostics,
   highlightSmt2,
   highlightSpecMarkdown,
-  highlightTrnFromTokens,
+  highlightTrn,
   highlightWit,
-} from "./wasm-syntax.js";
+  initWorkbenchWasm,
+  renderSpecMarkdown,
+} from "./workbench-wasm.js";
 
 const FALLBACK_PRESETS = {
   order_fsm: {
@@ -209,12 +208,7 @@ function syncCodeBackdrops(
   const irTa = byId("pg-source");
   const irBackdrop = byId("pg-source-backdrop");
   if (irTa && irBackdrop) {
-    const tokens = run?.parsed?.lex?.tokens ?? null;
-    irBackdrop.innerHTML = highlightTrnFromTokens(
-      irTa.value,
-      tokens,
-      irErrLines,
-    );
+    irBackdrop.innerHTML = highlightTrn(irTa.value, irErrLines);
     syncBackdropScroll(irTa, irBackdrop);
   }
 
@@ -1153,7 +1147,7 @@ function initPlaygroundControls() {
 }
 
 async function boot() {
-  await loadPresets();
+  await Promise.all([loadPresets(), initWorkbenchWasm()]);
   initPlaygroundControls();
 }
 

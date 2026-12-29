@@ -1,0 +1,69 @@
+; Unified pure-Terrane browser WebAssembly facade for the Interactive Workbench (`site_workbench/main`).
+(module site_workbench/main
+  (use site_workbench/permalink as pl)
+  (use site_workbench/syntax as syn)
+  (use site_workbench/spec_md as md)
+
+  (fn encode_permalink_json
+    (params (ref payload_json bytes))
+    (eff alloc)
+    (ens (or (eq (len result) 0) (ge (len result) 6)))
+    (ret bytes)
+    (body (ret (call pl::encode_permalink_json payload_json))))
+
+  (fn decode_permalink_hash
+    (params (ref hash bytes))
+    (eff alloc)
+    (ens (le (len result) 65536))
+    (ret bytes)
+    (body (ret (call pl::decode_permalink_hash hash))))
+
+  (fn highlight_trn_lines
+    (params (ref source bytes) (ref err_lines_csv bytes))
+    (eff alloc)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body (ret (call syn::highlight_trn_lines source err_lines_csv))))
+
+  (fn highlight_spec_lines
+    (params (ref source bytes) (ref err_lines_csv bytes))
+    (eff alloc)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body (ret (call syn::highlight_spec_lines source err_lines_csv))))
+
+  (fn highlight_smt2
+    (params (ref source bytes))
+    (eff alloc)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body (ret (call syn::highlight_smt2 source))))
+
+  (fn highlight_wit
+    (params (ref source bytes))
+    (eff alloc)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body (ret (call syn::highlight_wit source))))
+
+  (fn find_spec_boundary_line
+    (params (ref spec_text bytes) (ref message bytes))
+    (eff alloc)
+    (ens (ge result 1))
+    (ret i64)
+    (body (ret (call syn::find_spec_boundary_line spec_text message))))
+
+  (fn extract_spec_meta_json
+    (params (ref markdown bytes))
+    (eff alloc)
+    (ens (ge (len result) 2))
+    (ret bytes)
+    (body (ret (call md::extract_spec_meta_json markdown))))
+
+  (fn render_spec_markdown
+    (params (ref markdown bytes))
+    (eff alloc)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body (ret (call md::render_spec_markdown markdown))))
+)

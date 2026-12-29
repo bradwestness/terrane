@@ -1,0 +1,201 @@
+; XSS-safe HTML escaping, inline Markdown formatting, and VerifiedMark metadata JSON extraction
+; (`site_workbench/spec_md`, part 00).
+(module site_workbench/spec_md
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/text/str as tstr)
+  (use std/json/builder as jb)
+
+  (fn find_nl
+    (params (ref s bytes) (val start i64) (val end i64))
+    (eff)
+    (req (and (ge start 0) (ge end start) (le end (len s))))
+    (ens (and (ge result start) (le result end)))
+    (ret i64)
+    (body
+      (let_mut i start)
+      (while (inv (and (ge i start) (le i end))) (decreases (sub end i))
+        (and (lt i end) (ne (load_u8 s i) 10))
+        (set i (add i 1)))
+      (ret i)))
+
+  (fn trim_cr
+    (params (ref s bytes) (val start i64) (val end i64))
+    (eff)
+    (req (and (ge start 0) (ge end start) (le end (len s))))
+    (ens (and (ge result start) (le result end)))
+    (ret i64)
+    (body
+      (if (and (gt end start) (eq (load_u8 s (sub end 1)) 13))
+        (then (ret (sub end 1))))
+      (ret end)))
+
+  (fn push_esc_slice
+    (params (mut b sb::StrBuf) (ref src bytes) (val s i64) (val e i64))
+    (eff alloc)
+    (req (and (ge s 0) (ge e s) (le e (len src))))
+    (ret unit)
+    (body
+      (let_mut i s)
+      (while (inv (and (ge i s) (le i e))) (decreases (sub e i)) (lt i e)
+        (let c (load_u8 src i))
+        (if (eq c 38) (then (do (call sb::str_buf_push_bytes b "&amp;")))
+          (elif (eq c 60) (do (call sb::str_buf_push_bytes b "&lt;")))
+          (elif (eq c 62) (do (call sb::str_buf_push_bytes b "&gt;")))
+          (elif (eq c 34) (do (call sb::str_buf_push_bytes b "&quot;")))
+          (elif (eq c 39) (do (call sb::str_buf_push_bytes b "&#39;")))
+          (else (do (call sb::str_buf_push_u8 b c))))
+        (set i (add i 1)))
+      (ret unit)))
+
+  (fn push_esc
+    (params (mut b sb::StrBuf) (ref src bytes))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call push_esc_slice b src 0 (len src)))
+      (ret unit)))
+
+  ; Renders inline Markdown (`code`, **bold**, *italic*) safely after HTML-escaping.
+  (fn push_inline_md
+    (params (mut b sb::StrBuf) (ref src bytes))
+    (eff alloc)
+    (ret unit)
+    (body
+      (let n (len src))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 src i))
+        (if (eq c 96)
+          (then
+            (let close_p (call cur::index_of_byte src (add i 1) n 96))
+            (if (gt close_p (add i 1))
+              (then
+                (do (call sb::str_buf_push_bytes b "<code>"))
+                (do (call push_esc_slice b src (add i 1) close_p))
+                (do (call sb::str_buf_push_bytes b "</code>"))
+                (set i (add close_p 1)))
+              (else
+                (do (call sb::str_buf_push_u8 b 96))
+                (set i (add i 1)))))
+          (elif (and (eq c 42) (lt (add i 1) n) (eq (load_u8 src (add i 1)) 42))
+            (let close_p (call cur::index_of_slice src (add i 2) "**"))
+            (if (gt close_p (add i 2))
+              (then
+                (do (call sb::str_buf_push_bytes b "<strong>"))
+                (do (call push_esc_slice b src (add i 2) close_p))
+                (do (call sb::str_buf_push_bytes b "</strong>"))
+                (set i (add close_p 2)))
+              (else
+                (do (call sb::str_buf_push_bytes b "**"))
+                (set i (add i 2)))))
+          (elif (eq c 42)
+            (let close_p (call cur::index_of_byte src (add i 1) n 42))
+            (if (gt close_p (add i 1))
+              (then
+                (do (call sb::str_buf_push_bytes b "<em>"))
+                (do (call push_esc_slice b src (add i 1) close_p))
+                (do (call sb::str_buf_push_bytes b "</em>"))
+                (set i (add close_p 1)))
+              (else
+                (do (call sb::str_buf_push_u8 b 42))
+                (set i (add i 1)))))
+          (else
+            (do (call push_esc_slice b src i (add i 1)))
+            (set i (add i 1)))))
+      (ret unit)))
+
+  (fn strip_backticks
+    (params (ref src bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len src))
+      (let out (call sb::str_buf_new (select (lt n 256) (add n 8) 256)))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 src i))
+        (if (ne c 96) (then (do (call sb::str_buf_push_u8 out c))))
+        (set i (add i 1)))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn push_nl_json_array
+    (params (mut j jb::JsonBuilder) (ref key bytes) (ref items_nl bytes))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call jb::json_key j key))
+      (do (call jb::json_begin_array j))
+      (let n (len items_nl))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let le (call find_nl items_nl i n))
+        (if (gt le i)
+          (then (do (call jb::json_str j (subslice_bytes items_nl i (sub le i))))))
+        (set i (select (lt le n) (add le 1) n)))
+      (do (call jb::json_end_array j))
+      (ret unit)))
+
+  (fn tail_from
+    (params (ref s bytes) (val off i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len s))
+      (if (or (lt off 0) (ge off n)) (then (ret "")))
+      (ret (subslice_bytes s off (sub n off)))))
+
+  (fn head_to
+    (params (ref s bytes) (val idx i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len s))
+      (if (or (lt idx 0) (gt idx n)) (then (ret s)))
+      (ret (subslice_bytes s 0 idx))))
+
+  (fn extract_spec_meta_json
+    (params (ref markdown bytes))
+    (eff alloc)
+    (ens (ge (len result) 2))
+    (ret bytes)
+    (body
+      (let n (len markdown))
+      (let_mut name "")
+      (let_mut section "")
+      (let perms (call sb::str_buf_new 128))
+      (let lims (call sb::str_buf_new 128))
+      (let fns (call sb::str_buf_new 256))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let le0 (call find_nl markdown i n))
+        (let le (call trim_cr markdown i le0))
+        (let ln (call tstr::trim (subslice_bytes markdown i (sub le i))))
+        (if (and (eq (len name) 0) (call tstr::starts_with ln "# "))
+          (then (set name (call tstr::trim (call tail_from ln 2))))
+          (elif (call tstr::starts_with ln "## ")
+            (set section (call tstr::to_lower (call tstr::trim (call tail_from ln 3)))))
+          (elif (call tstr::starts_with ln "### ")
+            (let fh (call strip_backticks (call tstr::trim (call tail_from ln 4))))
+            (if (call tstr::contains fh "(")
+              (then
+                (do (call sb::str_buf_push_bytes fns fh))
+                (do (call sb::str_buf_push_u8 fns 10)))))
+          (elif (call tstr::starts_with ln "- ")
+            (let item (call strip_backticks (call tstr::trim (call tail_from ln 2))))
+            (if (call cur::bytes_eq section "permissions")
+              (then (do (call sb::str_buf_push_bytes perms item)) (do (call sb::str_buf_push_u8 perms 10)))
+              (elif (call cur::bytes_eq section "limits")
+                (do (call sb::str_buf_push_bytes lims item)) (do (call sb::str_buf_push_u8 lims 10))))))
+        (set i (select (lt le0 n) (add le0 1) n)))
+      (let j (call jb::json_new 512))
+      (do (call jb::json_begin_object j))
+      (do (call jb::json_field_str j "name" name))
+      (do (call push_nl_json_array j "permissions" (call sb::str_buf_finish perms)))
+      (do (call push_nl_json_array j "limits" (call sb::str_buf_finish lims)))
+      (do (call push_nl_json_array j "functions" (call sb::str_buf_finish fns)))
+      (do (call jb::json_end_object j))
+      (let res (call jb::json_finish j))
+      (if (lt (len res) 2) (then (ret "{}")))
+      (ret res)))
+)

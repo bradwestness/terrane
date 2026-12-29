@@ -1,20 +1,23 @@
-// Unit & live-Wasm tests for `site/wasm-syntax.js` (token-driven `.trn`
-// highlighting from `sexpr_lexer.wasm`, `.trn.v.md` highlighting, SMT-LIB2 /
-// WIT highlighting, and inline LSP diagnostic aggregation).
+// Unit & live-Wasm tests for `workbench_core.wasm` via `site/workbench-wasm.js`
+// (`.trn`, `.trn.v.md`, SMT-LIB2, and `.wit` syntax highlighting + diagnostic boundary mapping).
 
-import { compileWasm, lexWithWasm } from "../wasm-host.js";
 import {
   extractDiagnostics,
   highlightSmt2,
   highlightSpecMarkdown,
-  highlightTrnFromTokens,
+  highlightTrn,
   highlightWit,
-} from "../wasm-syntax.js";
+  initWorkbenchWasm,
+} from "../workbench-wasm.js";
 
-const BOOTSTRAP = new URL(
-  "../../plates/compiler/.trn/bootstrap/",
-  import.meta.url,
-);
+const DIST = new URL("../../site-dist/wasm/", import.meta.url);
+
+async function ensureWb() {
+  if (!globalThis.window) globalThis.window = globalThis;
+  await initWorkbenchWasm(
+    await Deno.readFile(new URL("workbench_core.wasm", DIST)),
+  );
+}
 
 function assert(cond, msg) {
   if (!cond) throw new Error(msg || "assertion failed");
@@ -36,10 +39,8 @@ function stripTagsToLines(html) {
     });
 }
 
-Deno.test("highlightTrnFromTokens uses real sexpr_lexer.wasm UTF-8 spans with Unicode comments and error lines", async () => {
-  const wasmBytes = await Deno.readFile(new URL("sexpr_lexer.wasm", BOOTSTRAP));
-  const lexerMod = await compileWasm(wasmBytes);
-
+Deno.test("highlightTrn highlights .trn via workbench_core.wasm with Unicode comments and error lines", async () => {
+  await ensureWb();
   const source = [
     "; Terrane — UTF-8 comment with em-dash & <script> tag",
     "(module examples/transfer_guard",
@@ -49,10 +50,7 @@ Deno.test("highlightTrnFromTokens uses real sexpr_lexer.wasm UTF-8 spans with Un
     "",
   ].join("\n");
 
-  const lex = await lexWithWasm(lexerMod, source);
-  assert(lex.tokens.length > 20, "expected tokens from sexpr_lexer.wasm");
-
-  const html = highlightTrnFromTokens(source, lex.tokens, new Set([4]));
+  const html = highlightTrn(source, new Set([4]));
   assert(
     html.includes('<span class="tok-cm">; Terrane — UTF-8 comment'),
     "comment not highlighted",
@@ -111,7 +109,8 @@ Deno.test("highlightTrnFromTokens uses real sexpr_lexer.wasm UTF-8 spans with Un
   }
 });
 
-Deno.test("highlightSpecMarkdown highlights VerifiedMark headings, contracts, tables, and error lines safely", () => {
+Deno.test("highlightSpecMarkdown highlights VerifiedMark headings, contracts, tables, and error lines safely", async () => {
+  await ensureWb();
   const spec = [
     "# examples/transfer_guard",
     "",
@@ -130,16 +129,23 @@ Deno.test("highlightSpecMarkdown highlights VerifiedMark headings, contracts, ta
 
   const html = highlightSpecMarkdown(spec, new Set([4]));
   assert(
-    html.includes('<span class="tok-fn"># examples/transfer_guard</span>'),
+    html.includes(
+      '<span class="tok-kw"># </span><span class="tok-ty">examples/transfer_guard</span>',
+    ),
   );
-  assert(html.includes('<span class="tok-kw">## Permissions</span>'));
-  assert(html.includes('<span class="tok-ct">Only:</span>'));
-  assert(html.includes('<span class="tok-ct">Wasm size:</span>'));
+  assert(
+    html.includes(
+      '<span class="tok-kw">## </span><span class="tok-ty">Permissions</span>',
+    ),
+  );
+  assert(html.includes('<span class="tok-ct">Only</span>'));
+  assert(html.includes('<span class="tok-ct">Wasm size</span>'));
   assert(html.includes('<span class="tok-ct">Given</span>'));
   assert(html.includes('<span class="pg-code-line is-error">'));
 });
 
-Deno.test("highlightSmt2 and highlightWit color SMT-LIB2 and WIT outputs cleanly", () => {
+Deno.test("highlightSmt2 and highlightWit color SMT-LIB2 and WIT outputs cleanly", async () => {
+  await ensureWb();
   const smt = "; VC #1\n(declare-const x Int)\n(assert (> x 0))\n(check-sat)";
   const smtHtml = highlightSmt2(smt);
   assert(smtHtml.includes('<span class="tok-cm">; VC #1</span>'));
@@ -161,7 +167,8 @@ Deno.test("highlightSmt2 and highlightWit color SMT-LIB2 and WIT outputs cleanly
   assert(witHtml.includes('<span class="tok-ty">bool</span>'));
 });
 
-Deno.test("extractDiagnostics aggregates spec, parse, checker, and Z3 failures with line/col", () => {
+Deno.test("extractDiagnostics aggregates spec, parse, checker, and Z3 failures with line/col", async () => {
+  await ensureWb();
   const diags = extractDiagnostics(
     {
       specVerify: {
