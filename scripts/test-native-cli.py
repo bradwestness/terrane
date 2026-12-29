@@ -27269,7 +27269,9 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
 
                 # 5. Break topology.md (remove DLQ edge) -> dev must fail closed & keep previous monitor alive!
                 bad_topo = "# bad\n```mermaid\nflowchart LR\n  events_in([\"Events In\"]) --> router_valve{\"Router\"}\n  router_valve --> completed_sink[\"Done\"]\n  events_dlq[[\"DLQ\"]]\n```\n"
-                topo_path.write_text(bad_topo, encoding="utf-8")
+                topo_tmp = topo_path.with_suffix(".md.tmp")
+                topo_tmp.write_text(bad_topo, encoding="utf-8")
+                os.replace(topo_tmp, topo_path)
                 deadline = time.monotonic() + 10.0
                 failed_seen = False
                 while time.monotonic() < deadline:
@@ -27284,12 +27286,17 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
                     snap_still = json.loads(resp.read().decode("utf-8"))
                     assert snap_still["conserved"] is True
 
-                # 6. Restore a valid edited topology.md -> dev must validate, rebuild (build #2), reload, and stop at --max-reloads 1
-                topo_path.write_text(orig_topo + "\n<!-- live reload check -->\n", encoding="utf-8")
+                # 6. Restore a valid edited topology.md atomically -> dev must validate, rebuild, reload, and stop at --max-reloads 1
+                topo_tmp.write_text(orig_topo + "\n<!-- live reload check -->\n", encoding="utf-8")
+                os.replace(topo_tmp, topo_path)
                 rc = dev_proc.wait(timeout=25.0)
                 full_log = log_path.read_text("utf-8", "replace")
                 assert rc == 0, f"terrane dev exited {rc}; log:\n{full_log}"
-                assert "validating Weir topology" in full_log and "build #3" in full_log and "reached --max-reloads limit" in full_log, full_log
+                assert (
+                    "validating Weir topology" in full_log
+                    and "stopping previous process" in full_log
+                    and "reached --max-reloads limit" in full_log
+                ), full_log
             finally:
                 if dev_proc.poll() is None:
                     dev_proc.kill()
@@ -30936,9 +30943,30 @@ Exercises lazy HWM zeroing and returns `0` on success.
                 assert seen_db == "postgres://terrane:terrane@127.0.0.1:5432/app", f"unexpected child env: {seen_db!r}"
 
     def test_1_0_compat_ratchet_plates_dir_and_json_envelopes(self) -> None:
-        # 1. Verify 1.0 API/CLI/MCP compatibility ratchet against frozen baseline
+        # 1. Verify 1.0 API/CLI/MCP/VerifiedMark-profile compatibility ratchet against frozen baseline
         r_compat = run_cmd([sys.executable, str(self.repo_root / "scripts/check-api-compat.py")], cwd=self.repo_root)
         assert b"1.0 API compatibility ratchet passed" in r_compat.stdout, r_compat.stdout
+        assert b"spec sections" in r_compat.stdout, r_compat.stdout
+        base_j = json.loads((self.repo_root / ".terrane/api-compat-1.0-baseline.json").read_text(encoding="utf-8"))
+        sp = base_j.get("spec_profile", {})
+        assert sp.get("profile_ids", {}).get("core") == "verifiedmark-core/0.5", sp
+        assert sp.get("profile_ids", {}).get("profile") == "verifiedmark-wasm/0.5", sp
+        assert sp.get("profile_ids", {}).get("report") == "verifiedmark-report/0.5", sp
+        for req_sec in ("permissions", "limits", "behavior", "app", "graphql", "odata", "guidance", "wasm", "assets"):
+            assert req_sec in sp.get("sections", {}), f"missing frozen section {req_sec}"
+        # Negative check: dropping a frozen section fails the ratchet
+        with tempfile.TemporaryDirectory(prefix="terrane-spec-ratchet-neg-") as ntd:
+            fake_base = Path(ntd) / "baseline.json"
+            mut = json.loads(json.dumps(base_j))
+            mut["spec_profile"]["sections"]["nonexistent_frozen_section"] = {"core_allowed": False}
+            fake_base.write_text(json.dumps(mut), encoding="utf-8")
+            r_neg = subprocess.run(
+                [sys.executable, str(self.repo_root / "scripts/check-api-compat.py"), "--baseline", str(fake_base)],
+                cwd=self.repo_root,
+                capture_output=True,
+                text=True,
+            )
+            assert r_neg.returncode == 1 and "spec_profile BREAKING" in r_neg.stderr, (r_neg.returncode, r_neg.stderr)
 
         # 2. Verify standardized `"ok": true` JSON envelopes on `std list` and `init`
         r_std = run_cmd([self.terrane, "std", "list", "alloc", "--json"], cwd=self.repo_root)
