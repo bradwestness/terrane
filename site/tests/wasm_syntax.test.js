@@ -1,0 +1,237 @@
+// Unit & live-Wasm tests for `site/wasm-syntax.js` (token-driven `.trn`
+// highlighting from `sexpr_lexer.wasm`, `.trn.v.md` highlighting, SMT-LIB2 /
+// WIT highlighting, and inline LSP diagnostic aggregation).
+
+import { compileWasm, lexWithWasm } from "../wasm-host.js";
+import {
+  extractDiagnostics,
+  highlightSmt2,
+  highlightSpecMarkdown,
+  highlightTrnFromTokens,
+  highlightWit,
+} from "../wasm-syntax.js";
+
+const BOOTSTRAP = new URL(
+  "../../plates/compiler/.trn/bootstrap/",
+  import.meta.url,
+);
+
+function assert(cond, msg) {
+  if (!cond) throw new Error(msg || "assertion failed");
+}
+
+function stripTagsToLines(html) {
+  return html
+    .split('<span class="pg-code-line')
+    .slice(1)
+    .map((chunk) => {
+      const gt = chunk.indexOf(">");
+      const inner = chunk.slice(gt + 1, chunk.lastIndexOf("</span>"));
+      return inner
+        .replaceAll(/<[^>]+>/g, "")
+        .replaceAll("&lt;", "<")
+        .replaceAll("&gt;", ">")
+        .replaceAll("&quot;", '"')
+        .replaceAll("&amp;", "&");
+    });
+}
+
+Deno.test("highlightTrnFromTokens uses real sexpr_lexer.wasm UTF-8 spans with Unicode comments and error lines", async () => {
+  const wasmBytes = await Deno.readFile(new URL("sexpr_lexer.wasm", BOOTSTRAP));
+  const lexerMod = await compileWasm(wasmBytes);
+
+  const source = [
+    "; Terrane — UTF-8 comment with em-dash & <script> tag",
+    "(module examples/transfer_guard",
+    "  (fn can_transfer (params (val amount i64)) (eff pure) (ret bool)",
+    "    (req (gt amount 0))",
+    '    (body (let msg "ok <tag>") (ret (eq amount 42)))))',
+    "",
+  ].join("\n");
+
+  const lex = await lexWithWasm(lexerMod, source);
+  assert(lex.tokens.length > 20, "expected tokens from sexpr_lexer.wasm");
+
+  const html = highlightTrnFromTokens(source, lex.tokens, new Set([4]));
+  assert(
+    html.includes('<span class="tok-cm">; Terrane — UTF-8 comment'),
+    "comment not highlighted",
+  );
+  assert(
+    html.includes("&lt;script&gt;"),
+    "HTML angle brackets in comment must be escaped",
+  );
+  assert(
+    html.includes('<span class="tok-kw">module</span>'),
+    "module keyword missing",
+  );
+  assert(
+    html.includes('<span class="tok-fn">can_transfer</span>'),
+    "function name missing",
+  );
+  assert(
+    html.includes('<span class="tok-ct">pure</span>'),
+    "capability highlight missing",
+  );
+  assert(
+    html.includes('<span class="tok-ty">i64</span>'),
+    "type highlight missing",
+  );
+  assert(
+    html.includes('<span class="tok-ct">req</span>'),
+    "contract highlight missing",
+  );
+  assert(
+    html.includes('<span class="tok-op">gt</span>'),
+    "operator highlight missing",
+  );
+  assert(
+    html.includes('<span class="tok-str">&quot;ok &lt;tag&gt;&quot;</span>'),
+    "escaped string literal missing",
+  );
+  assert(
+    html.includes('<span class="pg-code-line is-error">'),
+    "error line marker missing",
+  );
+
+  // Verify 1:1 line count and text fidelity (crucial for textarea/backdrop alignment)
+  const lines = stripTagsToLines(html);
+  const srcLines = source.split("\n");
+  assert(
+    lines.length === srcLines.length,
+    `line count mismatch: ${lines.length} vs ${srcLines.length}`,
+  );
+  for (let i = 0; i < srcLines.length - 1; i += 1) {
+    assert(
+      lines[i] === srcLines[i],
+      `line ${i + 1} drifted:\n  got:  ${JSON.stringify(lines[i])}\n  want: ${
+        JSON.stringify(srcLines[i])
+      }`,
+    );
+  }
+});
+
+Deno.test("highlightSpecMarkdown highlights VerifiedMark headings, contracts, tables, and error lines safely", () => {
+  const spec = [
+    "# examples/transfer_guard",
+    "",
+    "## Permissions",
+    "- Only: `pure`",
+    "",
+    "## Limits",
+    "- Wasm size: `<= 4 KB`",
+    "",
+    "### `can_transfer(amount: int) -> bool`",
+    "- Given `amount > 0`",
+    "- Returns `result == true`",
+    "| amount | returns |",
+    "| 10 | true |",
+  ].join("\n");
+
+  const html = highlightSpecMarkdown(spec, new Set([4]));
+  assert(
+    html.includes('<span class="tok-fn"># examples/transfer_guard</span>'),
+  );
+  assert(html.includes('<span class="tok-kw">## Permissions</span>'));
+  assert(html.includes('<span class="tok-ct">Only:</span>'));
+  assert(html.includes('<span class="tok-ct">Wasm size:</span>'));
+  assert(html.includes('<span class="tok-ct">Given</span>'));
+  assert(html.includes('<span class="pg-code-line is-error">'));
+});
+
+Deno.test("highlightSmt2 and highlightWit color SMT-LIB2 and WIT outputs cleanly", () => {
+  const smt = "; VC #1\n(declare-const x Int)\n(assert (> x 0))\n(check-sat)";
+  const smtHtml = highlightSmt2(smt);
+  assert(smtHtml.includes('<span class="tok-cm">; VC #1</span>'));
+  assert(smtHtml.includes('<span class="tok-kw">declare-const</span>'));
+  assert(smtHtml.includes('<span class="tok-kw">Int</span>'));
+  assert(smtHtml.includes('<span class="tok-num">0</span>'));
+
+  const wit =
+    "// Generated by orchestrator.wasm\npackage examples:transfer;\ninterface api {\n  can-transfer: func(amount: s64) -> bool;\n}";
+  const witHtml = highlightWit(wit);
+  assert(
+    witHtml.includes(
+      '<span class="tok-cm">// Generated by orchestrator.wasm</span>',
+    ),
+  );
+  assert(witHtml.includes('<span class="tok-kw">package</span>'));
+  assert(witHtml.includes('<span class="tok-kw">interface</span>'));
+  assert(witHtml.includes('<span class="tok-ty">s64</span>'));
+  assert(witHtml.includes('<span class="tok-ty">bool</span>'));
+});
+
+Deno.test("extractDiagnostics aggregates spec, parse, checker, and Z3 failures with line/col", () => {
+  const diags = extractDiagnostics(
+    {
+      specVerify: {
+        ok: false,
+        spec: { ok: false, line: 5, error: "line 5: invalid Limits directive" },
+      },
+      parsed: { ok: false, line: 3, col: 14, error: "unexpected ')' at 3:14" },
+      check: {
+        ok: false,
+        diagnostics: [
+          {
+            code: "E_MISSING_EFFECT",
+            line: 7,
+            col: 9,
+            message: "operation requires undeclared capability 'fs'",
+          },
+        ],
+      },
+    },
+    {
+      allProved: false,
+      results: [
+        {
+          status: "refuted",
+          function: "can_transfer",
+          kind: "ens",
+          line: 9,
+          col: 5,
+          witness: { amount: "50", balance: "40" },
+        },
+      ],
+    },
+  );
+
+  assert(diags.length === 4, `expected 4 diagnostics, got ${diags.length}`);
+  assert(
+    diags[0].target === "spec" && diags[0].line === 5 &&
+      diags[0].code === "E_SPEC",
+  );
+  assert(
+    diags[1].target === "ir" && diags[1].line === 3 && diags[1].col === 14,
+  );
+  assert(
+    diags[2].target === "ir" && diags[2].line === 7 &&
+      diags[2].code === "E_MISSING_EFFECT",
+  );
+  assert(
+    diags[3].target === "ir" &&
+      diags[3].line === 9 &&
+      diags[3].code === "Z3_REFUTED" &&
+      diags[3].message.includes("amount=50, balance=40"),
+  );
+
+  // Boundary capability error pinpoints the `- Only:` line in the spec
+  const boundaryDiags = extractDiagnostics(
+    {
+      specVerify: {
+        ok: false,
+        spec: { ok: true },
+        failures: ["module uses disallowed capability [fs] forbidden by spec"],
+      },
+    },
+    null,
+    "# demo\n\n## Permissions\n- Only: `pure`\n",
+  );
+  assert(
+    boundaryDiags.length === 1 &&
+      boundaryDiags[0].target === "spec" &&
+      boundaryDiags[0].line === 4 &&
+      boundaryDiags[0].code === "E_BOUNDARY",
+    "boundary capability failure should pinpoint line 4 (- Only: `pure`)",
+  );
+});
