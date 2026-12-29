@@ -1,8 +1,19 @@
-import { extractSpecMeta, renderSpecMarkdown } from "../markdown-render.js";
+import {
+  extractSpecMeta,
+  initWorkbenchWasm,
+  renderSpecMarkdown,
+} from "../workbench-wasm.js";
 import { compileWasm, runScalarWasm } from "../wasm-host.js";
 
 const REPO = new URL("../../", import.meta.url);
 const DIST = new URL("../../site-dist/wasm/", import.meta.url);
+
+async function ensureWb() {
+  if (!globalThis.window) globalThis.window = globalThis;
+  await initWorkbenchWasm(
+    await Deno.readFile(new URL("workbench_core.wasm", DIST)),
+  );
+}
 
 function assert(cond, msg) {
   if (!cond) throw new Error(`Assertion failed: ${msg}`);
@@ -19,6 +30,7 @@ function assertEquals(actual, expected, msg = "") {
 }
 
 Deno.test("renderSpecMarkdown renders real order_fsm.trn.v.md with SVG state machine and tables", async () => {
+  await ensureWb();
   const md = await Deno.readTextFile(
     new URL("examples/snippets/order_fsm.trn.v.md", REPO),
   );
@@ -46,7 +58,8 @@ Deno.test("renderSpecMarkdown renders real order_fsm.trn.v.md with SVG state mac
   );
 });
 
-Deno.test("renderSpecMarkdown escapes raw HTML and prevents XSS injection", () => {
+Deno.test("renderSpecMarkdown escapes raw HTML and prevents XSS injection", async () => {
+  await ensureWb();
   const hostile = `# xss<script>alert(1)</script>
 
 Click <img src=x onerror=alert(2)> or **bold** and \`<tag>\`.

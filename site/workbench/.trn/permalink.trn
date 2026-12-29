@@ -1,0 +1,53 @@
+; Pure-Terrane RFC 1951 raw DEFLATE + base64url `#code=...` permalink codec (`site_workbench/permalink`).
+(module site_workbench/permalink
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/text/str as tstr)
+  (use std/compress/deflate as def)
+  (use std/crypto/encoding as enc)
+
+  (const MAX_DECOMPRESSED i64 65536)
+  (const MAX_ENCODED i64 32768)
+
+  (fn encode_permalink_json
+    (params (ref payload_json bytes))
+    (eff alloc)
+    (ens (or (eq (len result) 0) (ge (len result) 6)))
+    (ret bytes)
+    (body
+      (let n (len payload_json))
+      (if (or (eq n 0) (gt n MAX_DECOMPRESSED)) (then (ret "")))
+      (let cr (call def::deflate_compress payload_json))
+      (if (not (get cr ok)) (then (ret "")))
+      (let b64 (call enc::b64url_encode (get cr data)))
+      (if (or (eq (len b64) 0) (gt (len b64) MAX_ENCODED)) (then (ret "")))
+      (let out (call sb::str_buf_new (add (len b64) 8)))
+      (do (call sb::str_buf_push_bytes out "#code="))
+      (do (call sb::str_buf_push_bytes out b64))
+      (let res (call sb::str_buf_finish out))
+      (if (lt (len res) 6) (then (ret "")))
+      (ret res)))
+
+  (fn decode_permalink_hash
+    (params (ref hash bytes))
+    (eff alloc)
+    (ens (le (len result) 65536))
+    (ret bytes)
+    (body
+      (let n (len hash))
+      (if (or (le n 6) (not (call cur::slices_eq hash 0 6 "#code=" 0 6)))
+        (then (ret "")))
+      (let encoded (call tstr::trim (subslice_bytes hash 6 (sub n 6))))
+      (let elen (len encoded))
+      (if (or (eq elen 0) (gt elen MAX_ENCODED)) (then (ret "")))
+      (if (not (call enc::b64url_is_valid encoded)) (then (ret "")))
+      (let comp (call enc::b64url_decode encoded))
+      (if (eq (len comp) 0) (then (ret "")))
+      (let dr (call def::deflate_decompress comp MAX_DECOMPRESSED))
+      (if (not (get dr ok)) (then (ret "")))
+      (let raw (get dr data))
+      (let rlen (len raw))
+      (if (or (eq rlen 0) (gt rlen MAX_DECOMPRESSED)) (then (ret "")))
+      (if (ne (load_u8 raw 0) 123) (then (ret "")))
+      (ret raw)))
+)

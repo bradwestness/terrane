@@ -1,7 +1,17 @@
 import {
   decodePlaygroundHash,
   encodePlaygroundHash,
-} from "../playground-permalink.js";
+  initWorkbenchWasm,
+} from "../workbench-wasm.js";
+
+const DIST = new URL("../../site-dist/wasm/", import.meta.url);
+
+async function ensureWb() {
+  if (!globalThis.window) globalThis.window = globalThis;
+  await initWorkbenchWasm(
+    await Deno.readFile(new URL("workbench_core.wasm", DIST)),
+  );
+}
 
 function assert(cond, msg) {
   if (!cond) throw new Error(msg || "assertion failed");
@@ -18,6 +28,7 @@ function assertEquals(actual, expected, msg) {
 }
 
 Deno.test("encodePlaygroundHash / decodePlaygroundHash round-trip full custom spec + IR + Unicode", async () => {
+  await ensureWb();
   const customSpec =
     "# demo/custom\n\n## Permissions\n- Only: `pure`\n\nChecks €100 <= limit.\n";
   const customSource =
@@ -52,6 +63,7 @@ Deno.test("encodePlaygroundHash / decodePlaygroundHash round-trip full custom sp
 });
 
 Deno.test("encodePlaygroundHash omits redundant preset-matching spec and source for short links", async () => {
+  await ensureWb();
   const basePreset = {
     spec: "# big\n" + "x".repeat(2000),
     source: "(module big)\n" + "; comment\n".repeat(200),
@@ -86,6 +98,7 @@ Deno.test("encodePlaygroundHash omits redundant preset-matching spec and source 
 });
 
 Deno.test("decodePlaygroundHash gracefully rejects malformed, non-matching, and invalid hashes", async () => {
+  await ensureWb();
   assertEquals(await decodePlaygroundHash(""), null);
   assertEquals(await decodePlaygroundHash("#playground"), null);
   assertEquals(await decodePlaygroundHash("#code="), null);

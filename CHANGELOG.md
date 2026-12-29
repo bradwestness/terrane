@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Pure-Terrane `workbench_core.wasm` & Slipform/Tarmac Site Pages (`site/workbench/`, `site/builder/views/`):**
+  - Added pure-Terrane, Z3-verified (`Only: alloc`, `932/932` proofs, `53.6 KB`) **`site/workbench/`** (`workbench_core.wasm`) replacing `site/markdown-render.js`, `site/wasm-syntax.js`, and `site/playground-permalink.js` (`-1,123` lines of JS): RFC 1951 raw DEFLATE + base64url `#code=...` permalink codec (`std/compress/deflate`, `std/crypto/encoding`), live `.trn`/`.trn.v.md`/SMT-LIB2/`.wit` syntax highlighters (`ext/slipform/highlight`) + spec boundary line locator, and XSS-safe VerifiedMark spec Markdown + inline Mermaid `stateDiagram-v2` / `sequenceDiagram` SVG renderer.
+  - Converted `index.html`, `pave.html`, `weir.html`, `videos.html`, and `sitemap.xml` into compile-time verified Tarmac views under `site/builder/views/` sharing `layouts/site.trn.html` (`@theme(...)`) and `partials/footer.trn.html`.
+
+### Fixed
+- **Browser Wasm Stateless Arena Zero-on-Reset (`plates/ext/browser/.trn/bridge.trn`):** Zero-fill `[base, __terrane_heap_ptr)` when `TerraneWasm.load` resets the linear-memory arena between calls on stateless `Only: alloc` Wasm modules, matching native `arena_scope` zeroing semantics and preventing stale bytes across consecutive calls (caught while dogfooding `std/compress/deflate` in `workbench_core.wasm`).
+
 ## [1.0.0] - 2026-12-29
 
 ### Added
