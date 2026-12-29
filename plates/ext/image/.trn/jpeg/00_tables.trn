@@ -15,13 +15,45 @@
   (const BS_RST i64 4)
   (const BS_MRK i64 5)
 
+  (fn pow2_16
+    (params (val n i64))
+    (eff)
+    (req (and (ge n 0) (le n 16)))
+    (ens (and (ge result 1) (le result 65536)))
+    (ret i64)
+    (body
+      (if (eq n 16) (then (ret 65536)))
+      (let_mut r 1)
+      (let_mut m n)
+      (if (ge m 8) (then (set r (mul r 256)) (set m (sub m 8))))
+      (if (ge m 4) (then (set r (mul r 16)) (set m (sub m 4))))
+      (if (ge m 2) (then (set r (mul r 4)) (set m (sub m 2))))
+      (if (ge m 1) (then (set r (mul r 2))))
+      (ret r)))
+
+  (fn pow2_31
+    (params (val n i64))
+    (eff)
+    (req (and (ge n 0) (le n 31)))
+    (ens (and (ge result 1) (le result 2147483648)))
+    (ret i64)
+    (body
+      (let_mut r 1)
+      (let_mut m n)
+      (if (ge m 16) (then (set r (mul r 65536)) (set m (sub m 16))))
+      (if (ge m 8) (then (set r (mul r 256)) (set m (sub m 8))))
+      (if (ge m 4) (then (set r (mul r 16)) (set m (sub m 4))))
+      (if (ge m 2) (then (set r (mul r 4)) (set m (sub m 2))))
+      (if (ge m 1) (then (set r (mul r 2))))
+      (ret r)))
+
   (fn u16_be
     (params (ref b bytes) (val off i64))
     (eff)
     (req (and (ge off 0) (le (add off 2) (len b))))
     (ens (and (ge result 0) (le result 65535)))
     (ret i64)
-    (body (ret (bor (shl (load_u8 b off) 8) (load_u8 b (add off 1))))))
+    (body (ret (add (mul (load_u8 b off) 256) (load_u8 b (add off 1))))))
 
   (fn clamp_i16
     (params (val v i64))
@@ -43,7 +75,7 @@
       (if (gt blk 524287) (then (ret 0)))
       (let off (mul (add (mul blk 64) k) 2))
       (if (gt (add off 2) (len cbuf)) (then (ret 0)))
-      (let u (bor (load_u8 cbuf off) (shl (load_u8 cbuf (add off 1)) 8)))
+      (let u (add (load_u8 cbuf off) (mul (load_u8 cbuf (add off 1)) 256)))
       (if (ge u 32768) (then (ret (sub u 65536))))
       (ret u)))
 
@@ -58,8 +90,8 @@
       (if (gt (add off 2) (len cbuf)) (then (ret unit)))
       (let cv (call clamp_i16 v))
       (let u (select (lt cv 0) (add cv 65536) cv))
-      (store_u8 cbuf off (band u 255))
-      (store_u8 cbuf (add off 1) (band (shr_u u 8) 255))
+      (store_u8 cbuf off (rem u 256))
+      (store_u8 cbuf (add off 1) (div u 256))
       (ret unit)))
 
   (fn bs_fill
@@ -73,15 +105,18 @@
       (let_mut bcnt (load bs BS_CNT))
       (let_mut mrk (load bs BS_MRK))
       (if (or (lt pos 0) (gt pos end)) (then (set pos end)))
-      (if (or (lt bcnt 0) (gt bcnt 56)) (then (set bcnt 0) (set bbuf 0)))
+      (if (or (lt bcnt 0) (gt bcnt 31) (lt bbuf 0) (ge bbuf 4294967296))
+        (then (set bcnt 0) (set bbuf 0)))
       (let_mut steps 0)
-      (while (inv (and (ge steps 0) (le steps 8) (ge pos 0) (le pos end) (ge bcnt 0) (le bcnt 56)))
-        (decreases (sub 8 steps))
-        (and (lt bcnt 24) (lt steps 8))
+      (while (inv (and (ge steps 0) (le steps 4) (ge pos 0) (le pos end)
+                       (ge bcnt 0) (le bcnt 31) (ge bbuf 0) (lt bbuf 4294967296)))
+        (decreases (sub 4 steps))
+        (and (lt bcnt 24) (lt steps 4))
         (set steps (add steps 1))
+        (let lo24 (rem bbuf 16777216))
         (if (or (ne mrk 0) (ge pos end))
           (then
-            (set bbuf (shl (band bbuf 4294967295) 8))
+            (set bbuf (mul lo24 256))
             (set bcnt (add bcnt 8)))
           (else
             (let b (load_u8 src pos))
@@ -92,20 +127,20 @@
                   (and (lt pos end) (eq (load_u8 src pos) 255))
                   (set pos (add pos 1)))
                 (if (ge pos end)
-                  (then (set mrk 217) (set bbuf (shl (band bbuf 4294967295) 8)) (set bcnt (add bcnt 8)))
+                  (then (set mrk 217) (set bbuf (mul lo24 256)) (set bcnt (add bcnt 8)))
                   (else
                     (let nb (load_u8 src pos))
                     (set pos (add pos 1))
                     (if (eq nb 0)
                       (then
-                        (set bbuf (bor (shl (band bbuf 4294967295) 8) 255))
+                        (set bbuf (add (mul lo24 256) 255))
                         (set bcnt (add bcnt 8)))
                       (else
                         (set mrk nb)
-                        (set bbuf (shl (band bbuf 4294967295) 8))
+                        (set bbuf (mul lo24 256))
                         (set bcnt (add bcnt 8)))))))
               (else
-                (set bbuf (bor (shl (band bbuf 4294967295) 8) b))
+                (set bbuf (add (mul lo24 256) b))
                 (set bcnt (add bcnt 8)))))))
       (store bs BS_POS pos)
       (store bs BS_BUF bbuf)
@@ -124,11 +159,13 @@
       (let c0 (load bs BS_CNT))
       (if (lt c0 nb) (then (do (call bs_fill src end bs))))
       (let bcnt (load bs BS_CNT))
-      (if (or (lt bcnt nb) (gt bcnt 56)) (then (ret 0)))
+      (if (or (lt bcnt nb) (gt bcnt 31)) (then (ret 0)))
       (let bbuf (load bs BS_BUF))
+      (if (or (lt bbuf 0) (ge bbuf 4294967296)) (then (ret 0)))
       (let shift (sub bcnt nb))
-      (let mask (sub (shl 1 nb) 1))
-      (let val (band (shr_u bbuf shift) mask))
+      (let p_sh (call pow2_31 shift))
+      (let p_nb (call pow2_16 nb))
+      (let val (rem (div bbuf p_sh) p_nb))
       (store bs BS_CNT shift)
       (ret val)))
 
@@ -140,8 +177,8 @@
     (ret i64)
     (body
       (if (eq nb 0) (then (ret 0)))
-      (let half (shl 1 (sub nb 1)))
-      (if (lt v half) (then (ret (sub v (sub (shl 1 nb) 1)))))
+      (let half (call pow2_16 (sub nb 1)))
+      (if (lt v half) (then (ret (sub v (sub (call pow2_16 nb) 1)))))
       (ret v)))
 
   (fn bs_consume_restart

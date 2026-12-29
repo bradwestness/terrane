@@ -124,7 +124,8 @@
       (let p0_c (call clamp_i16 (load pred ci)))
       (let dc (call clamp_i16 (add p0_c diff)))
       (store pred ci dc)
-      (let scaled (select (lt dc 0) (sub 0 (shl (sub 0 dc) al)) (shl dc al)))
+      (let p_al (call pow2_16 al))
+      (let scaled (mul dc p_al))
       (do (call set_coef cbuf blk 0 scaled))
       (ret true)))
 
@@ -138,7 +139,10 @@
       (if (ne bit 0)
         (then
           (let cur (call get_coef cbuf blk 0))
-          (do (call set_coef cbuf blk 0 (bor cur (shl 1 al))))))
+          (let p1 (call pow2_16 al))
+          (let ucur (select (lt cur 0) (add cur 65536) cur))
+          (if (eq (rem (div ucur p1) 2) 0)
+            (then (do (call set_coef cbuf blk 0 (add cur p1)))))))
       (ret true)))
 
   (fn decode_ac_first
@@ -167,14 +171,14 @@
                 (if (le r 14)
                   (then
                     (let eob_add (call bs_read_bits src end bs r))
-                    (let eob_tot (sub (add (shl 1 r) eob_add) 1))
+                    (let eob_tot (sub (add (call pow2_16 r) eob_add) 1))
                     (store bs BS_EOB eob_tot)))
                 (break))))
           (else
             (set k (add k r))
             (if (gt k se) (then (break)))
             (let v (call jpg_extend (call bs_read_bits src end bs s) s))
-            (let scaled (select (lt v 0) (sub 0 (shl (sub 0 v) al)) (shl v al)))
+            (let scaled (mul v (call pow2_16 al)))
             (do (call set_coef cbuf blk k scaled))
             (set k (add k 1)))))
       (ret true)))
@@ -182,7 +186,7 @@
   (fn refine_nz_coef
     (params (ref src bytes) (val end i64) (mut bs buf) (mut cbuf bytes) (val blk i64) (val k i64) (val p1 i64))
     (eff)
-    (req (and (ge end 0) (le end (len src)) (ge (len bs) 6) (ge blk 0) (ge k 0) (lt k 64) (ge p1 1) (le p1 8192)))
+    (req (and (ge end 0) (le end (len src)) (ge (len bs) 6) (ge blk 0) (ge k 0) (lt k 64) (ge p1 1) (le p1 65536)))
     (ret unit)
     (body
       (let cur (call get_coef cbuf blk k))
@@ -191,7 +195,8 @@
           (let bit (call bs_read_bits src end bs 1))
           (if (ne bit 0)
             (then
-              (if (eq (band (select (lt cur 0) (sub 0 cur) cur) p1) 0)
+              (let ac (select (lt cur 0) (sub 0 cur) cur))
+              (if (eq (rem (div ac p1) 2) 0)
                 (then
                   (let nv (select (gt cur 0) (add cur p1) (sub cur p1)))
                   (do (call set_coef cbuf blk k nv))))))))
@@ -206,7 +211,7 @@
               (ge al 0) (le al 13) (ge blk 0)))
     (ret bool)
     (body
-      (let p1 (shl 1 al))
+      (let p1 (call pow2_16 al))
       (let_mut k ss)
       (if (eq (load bs BS_EOB) 0)
         (then
@@ -227,7 +232,7 @@
                     (if (le r 14)
                       (then
                         (let eb (call bs_read_bits src end bs r))
-                        (store bs BS_EOB (add (shl 1 r) eb))))
+                        (store bs BS_EOB (add (call pow2_16 r) eb))))
                     (break)))))
             (let k0 k)
             (while (inv (and (ge k k0) (ge k ss) (le k 80) (ge r 0) (le r 16))) (decreases (sub 80 k)) (le k se)

@@ -11,9 +11,9 @@
     (ens (ge result 0))
     (ret i64)
     (body
-      (ret (bor (shl (load_u8 b off) 24)
-                (bor (shl (load_u8 b (add off 1)) 16)
-                     (bor (shl (load_u8 b (add off 2)) 8) (load_u8 b (add off 3))))))))
+      (ret (add (mul (load_u8 b off) 16777216)
+                (add (mul (load_u8 b (add off 1)) 65536)
+                     (add (mul (load_u8 b (add off 2)) 256) (load_u8 b (add off 3))))))))
 
   (fn abs_i64
     (params (val x i64))
@@ -57,10 +57,10 @@
             (set c (load_u8 prev (sub x bpp)))))
         (let b (load_u8 prev x))
         (let_mut v r)
-        (if (eq flt 1) (then (set v (band (add r a) 255)))
-          (else (if (eq flt 2) (then (set v (band (add r b) 255)))
-            (else (if (eq flt 3) (then (set v (band (add r (shr_u (add a b) 1)) 255)))
-              (else (if (eq flt 4) (then (set v (band (add r (call paeth a b c)) 255))))))))))
+        (if (eq flt 1) (then (set v (rem (add r a) 256)))
+          (else (if (eq flt 2) (then (set v (rem (add r b) 256)))
+            (else (if (eq flt 3) (then (set v (rem (add r (div (add a b) 2)) 256)))
+              (else (if (eq flt 4) (then (set v (rem (add r (call paeth a b c)) 256))))))))))
         (store_u8 cur x v)
         (set x (add x 1)))
       (ret true)))
@@ -79,9 +79,18 @@
       (let ppb (div 8 bd))
       (let bi (div x ppb))
       (if (ge bi (len row)) (then (ret 0)))
-      (let shift (mul (sub (sub ppb 1) (rem x ppb)) bd))
-      (let mask (sub (shl 1 bd) 1))
-      (ret (band (shr_u (load_u8 row bi) shift) mask))))
+      (let bv (load_u8 row bi))
+      (let s (rem x ppb))
+      (if (eq bd 4)
+        (then (ret (select (eq s 0) (div bv 16) (rem bv 16)))))
+      (if (eq bd 2)
+        (then
+          (let hi (select (lt s 2) (div bv 16) (rem bv 16)))
+          (ret (select (eq (rem s 2) 0) (div hi 4) (rem hi 4)))))
+      (let v1 (select (lt s 4) (div bv 16) bv))
+      (let v2 (select (lt (rem s 4) 2) (div v1 4) v1))
+      (let v3 (select (eq (rem s 2) 0) (div v2 2) v2))
+      (ret (rem v3 2))))
 
   (fn scale_gray
     (params (val v i64) (val bd i64))
@@ -91,8 +100,8 @@
     (ret i64)
     (body
       (if (eq bd 1) (then (ret (select (ne v 0) 255 0))))
-      (if (eq bd 2) (then (ret (mul (band v 3) 85))))
-      (if (eq bd 4) (then (ret (mul (band v 15) 17))))
+      (if (eq bd 2) (then (ret (mul (rem v 4) 85))))
+      (if (eq bd 4) (then (ret (mul (rem v 16) 17))))
       (ret v)))
 
   (fn expand_row_rgba

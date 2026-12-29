@@ -36,7 +36,7 @@
     (ens (and (ge result 0) (le result 65535)))
     (ret i64)
     (body
-      (ret (bor (shl (load_u8 b off) 8) (load_u8 b (add off 1))))))
+      (ret (add (mul (load_u8 b off) 256) (load_u8 b (add off 1))))))
 
   (fn u16_le
     (params (ref b bytes) (val off i64))
@@ -45,7 +45,7 @@
     (ens (and (ge result 0) (le result 65535)))
     (ret i64)
     (body
-      (ret (bor (load_u8 b off) (shl (load_u8 b (add off 1)) 8)))))
+      (ret (add (load_u8 b off) (mul (load_u8 b (add off 1)) 256)))))
 
   (fn u32_be
     (params (ref b bytes) (val off i64))
@@ -58,7 +58,7 @@
       (let b1 (load_u8 b (add off 1)))
       (let b2 (load_u8 b (add off 2)))
       (let b3 (load_u8 b (add off 3)))
-      (ret (bor (shl b0 24) (bor (shl b1 16) (bor (shl b2 8) b3))))))
+      (ret (add (mul b0 16777216) (add (mul b1 65536) (add (mul b2 256) b3))))))
 
   (fn pack_dims
     (params (val w i64) (val h i64))
@@ -67,7 +67,7 @@
     (ret i64)
     (body
       (if (or (lt w 1) (gt w MAX_IMAGE_DIM) (lt h 1) (gt h MAX_IMAGE_DIM)) (then (ret 0)))
-      (ret (bor (shl w 32) h))))
+      (ret (add (mul w 4294967296) h))))
 
   (fn probe_jpeg_dims
     (params (ref data bytes))
@@ -122,23 +122,23 @@
         (then
           (if (and (eq (load_u8 data 23) 157) (eq (load_u8 data 24) 1) (eq (load_u8 data 25) 42))
             (then
-              (let w (band (call u16_le data 26) 16383))
-              (let h (band (call u16_le data 28) 16383))
+              (let w (rem (call u16_le data 26) 16384))
+              (let h (rem (call u16_le data 28) 16384))
               (ret (call pack_dims w h))))
           (ret 0)))
       ; VP8L (lossless)
       (if (and (eq c0 86) (eq c1 80) (eq c2 56) (eq c3 76) (eq (load_u8 data 20) 47))
         (then
           (let b0 (load_u8 data 21)) (let b1 (load_u8 data 22)) (let b2 (load_u8 data 23)) (let b3 (load_u8 data 24))
-          (let bits (bor b0 (bor (shl b1 8) (bor (shl b2 16) (shl b3 24)))))
-          (let w (add (band bits 16383) 1))
-          (let h (add (band (shr_u bits 14) 16383) 1))
+          (let bits (add b0 (add (mul b1 256) (add (mul b2 65536) (mul b3 16777216)))))
+          (let w (add (rem bits 16384) 1))
+          (let h (add (rem (div bits 16384) 16384) 1))
           (ret (call pack_dims w h))))
       ; VP8X (extended)
       (if (and (eq c0 86) (eq c1 80) (eq c2 56) (eq c3 88))
         (then
-          (let w (add (bor (load_u8 data 24) (bor (shl (load_u8 data 25) 8) (shl (load_u8 data 26) 16))) 1))
-          (let h (add (bor (load_u8 data 27) (bor (shl (load_u8 data 28) 8) (shl (load_u8 data 29) 16))) 1))
+          (let w (add (add (load_u8 data 24) (add (mul (load_u8 data 25) 256) (mul (load_u8 data 26) 65536))) 1))
+          (let h (add (add (load_u8 data 27) (add (mul (load_u8 data 28) 256) (mul (load_u8 data 29) 65536))) 1))
           (ret (call pack_dims w h))))
       (ret 0)))
 
@@ -168,7 +168,7 @@
     (req (ge packed 0))
     (ens (ge result 0))
     (ret i64)
-    (body (ret (shr_u packed 32))))
+    (body (ret (div packed 4294967296))))
 
   (fn image_dims_h
     (params (val packed i64))
@@ -176,7 +176,7 @@
     (req (ge packed 0))
     (ens (ge result 0))
     (ret i64)
-    (body (ret (band packed 4294967295))))
+    (body (ret (rem packed 4294967296))))
 
   (fn image_has_alpha
     (params (ref img Image))
@@ -252,7 +252,7 @@
           (let wx_hi (select (lt px1 x1_fp) px1 x1_fp))
           (let wx_r (select (gt wx_hi wx_lo) (sub wx_hi wx_lo) 1))
           (let wx (select (gt wx_r 256) 256 wx_r))
-          (let w (shr_u (mul wx wy) 4))
+          (let w (div (mul wx wy) 16))
           (let wt (select (gt w 0) (select (gt w 4096) 4096 w) 1))
           (let off (add row_off (mul sx 4)))
           (if (and (ge off 0) (le (add off 4) slen) (lt wsum 999999000000)
