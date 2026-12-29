@@ -10,7 +10,7 @@
 
 | Module | Permissions | Purpose |
 | :--- | :--- | :--- |
-| `ext/browser/bridge` | `alloc` | Server-side helper emitting `TerraneWasm.load` boot JS (`bridge_js`, `boot_module_js`, `bridge_script_tag`) |
+| `ext/browser/bridge` | `alloc` | Server-side helper emitting `TerraneWasm.load` boot JS (`bridge_js`, `boot_module_js`, `bridge_script_tag`) plus canonical zero-FOUC theme bootstrap (`theme_init_script`, `theme_init_csp_hash`) |
 | `ext/browser/js` | `alloc, dom` | Low-level JS handle microkernel (`str`, `num`, `obj`, `arr`, `get`, `set`, `call0..6`, `new0..2`, `fn_wrap`, `then_ok`, `on_event`, `drop`, `retain`, `json_parse`, `json_stringify`) |
 | `ext/browser/dom` | `alloc, dom` | DOM manipulation, keyed focus-preserving `morph` (`swap`, `swap_ex` with View Transitions), event delegation (`on`, `on_delegate`), `on_sse`, `fetch`, `fetch_pave`, History API, timers, `raf`, and explicit `js_call` hooks |
 | `ext/browser/net` | `alloc, dom` | `AbortController`, streaming `fetch_ex`/`fetch_stream`, `send_beacon`, WebSockets (`ws_open`/`ws_send_text`/`ws_send_bin`), WebRTC DataChannels (`rtc_create_dc`), WebTransport, Push, Background Sync, Web Workers & SharedWorkers |
@@ -20,7 +20,7 @@
 | `ext/browser/device` | `alloc, dom` | High-level PWA/media/RTC helpers: Service Worker registration, PWA install prompt, Notifications, Clipboard, File Picker/Saver, camera/mic streams, WebSocket & 1:1 WebRTC signaling |
 | `ext/browser/pwa` | `alloc` | Server-side PWA generators: Web App Manifest (`pwa_manifest_response`), offline precaching Service Worker (`pwa_service_worker_response`), `<head>` meta tags, and device bridge tag |
 | `ext/browser/sec` | `alloc, dom` | WebCrypto (`crypto_random_bytes`, `subtle_digest`, HMAC, AES-GCM), WebAuthn passkeys (`webauthn_create`/`get`), Geolocation, Permissions, WebBluetooth, WebUSB, WebSerial, WebHID, WebMIDI, and WebNFC |
-| `ext/browser/ux` | `alloc, dom` | Keyboard/Pointer/Touch/Drag-Drop events, Resize/Intersection/Mutation Observers, `matchMedia`, focus/scroll/rects, timers/rAF, Web Share, Badging, Vibration, Page Visibility, Online status, Gamepad, and DeviceMotion/Orientation |
+| `ext/browser/ux` | `alloc, dom` | Keyboard/Pointer/Touch/Drag-Drop events, Resize/Intersection/Mutation Observers, `matchMedia`, zero-boilerplate `mount_theme_toggle`, focus/scroll/rects, timers/rAF, Web Share, Badging, Vibration, Page Visibility, Online status, Gamepad, and DeviceMotion/Orientation |
 
 ---
 

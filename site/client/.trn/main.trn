@@ -7,7 +7,7 @@
   (use std/html/builder as hb)
   (use ext/browser/js as js)
   (use ext/browser/dom as dom)
-  (use ext/browser/storage as st)
+  (use ext/browser/ux as ux)
   (use ext/browser/device as dev)
 
   (fn bytes_eq
@@ -122,53 +122,6 @@
     (ens (ge (len result) 16))
     (ret bytes)
     (body (ret "<div class=\"docs-search-empty\">No matching guides found.</div>")))
-
-  (fn resolve_theme
-    (params)
-    (eff alloc dom)
-    (ret bytes)
-    (body
-      (let root (call js::get js::JS_DOC "documentElement"))
-      (let attr (call js::to_str_drop (call js::call1_str root "getAttribute" "data-theme")))
-      (do (call js::drop root))
-      (if (or (call bytes_eq attr "dark") (call bytes_eq attr "light")) (then (ret attr)))
-      (let mq (call js::call1_str js::JS_WIN "matchMedia" "(prefers-color-scheme: dark)"))
-      (let is_dark (select (gt mq 0) (call js::get_bool mq "matches") false))
-      (do (call js::drop mq))
-      (ret (select is_dark "dark" "light"))))
-
-  (fn apply_theme
-    (params (ref next bytes))
-    (eff alloc dom)
-    (ret unit)
-    (body
-      (let root (call js::get js::JS_DOC "documentElement"))
-      (do (call js::drop (call js::call2_str root "setAttribute" "data-theme" next)))
-      (do (call js::drop root))
-      (let pressed (select (call bytes_eq next "dark") "true" "false"))
-      (do (call dom::set_attr "#theme-toggle" "aria-pressed" pressed))
-      (let _ok (call st::local_set "theme" next))
-      (ret unit)))
-
-  (fn mount_theme_toggle
-    (params)
-    (eff alloc dom)
-    (ret unit)
-    (body
-      (let btn (call js::query_el "#theme-toggle"))
-      (if (le btn 0) (then (ret unit)))
-      (let cur (call resolve_theme))
-      (let pressed (select (call bytes_eq cur "dark") "true" "false"))
-      (do (call js::drop (call js::call2_str btn "setAttribute" "aria-pressed" pressed)))
-      (let on_click (lambda js::JsHandler
-                      (cap)
-                      (params (val _e i64) (val _u i64))
-                      (let next (call toggle_theme_name (call resolve_theme)))
-                      (do (call apply_theme next))
-                      (ret 0)))
-      (do (call js::on_event btn "click" on_click))
-      (do (call js::drop btn))
-      (ret unit)))
 
   (fn mount_mobile_menu
     (params)
@@ -542,7 +495,7 @@
     (eff alloc dom)
     (ret unit)
     (body
-      (do (call mount_theme_toggle))
+      (do (call ux::mount_theme_toggle "#theme-toggle" "theme" false))
       (do (call mount_mobile_menu))
       (do (call mount_copy_buttons))
       (do (call mount_docs_search))

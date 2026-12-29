@@ -17,6 +17,7 @@ Tarmac layout inheritance, slots, and typed params
     <link rel="stylesheet" href="@asset('app.css')">
     @svg('icons/check.svg')
     <script type="module" src="@wasm('ui/counter')"></script>
+    @theme('theme', '#f9f6ee', '#1b1814')
   </main>
 @endslot
 
@@ -72,6 +73,12 @@ Tarmac layout inheritance, slots, and typed params
     (wasm_directive
       keyword: (directive_builtin)
       path: (string_literal))
+    (content)
+    (theme_directive
+      keyword: (directive_builtin)
+      key: (string_literal)
+      light: (string_literal)
+      dark: (string_literal))
     (content)
     end_keyword: (directive_keyword)))
 

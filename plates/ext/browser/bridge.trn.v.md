@@ -10,6 +10,7 @@ compiled directly from pure Terrane (`ext/browser/js`, `ext/browser/dom`, `ext/b
 
 ## Dependencies
 - `std/alloc` (allow: `alloc`)
+- `std/crypto` (allow: `alloc`)
 - `std/http` (allow: `alloc`)
 
 ## Limits
@@ -52,3 +53,32 @@ Returns an inline `<script>...</script>` HTML fragment embedding `bridge_js()` f
 inclusion inside Pave `views/*.html` pages.
 
 - Returns `len(result) >= 80`
+
+### `theme_init_script(storage_key: bytes) -> bytes`
+
+Returns the canonical zero-FOUC inline `<script>...</script>` tag (byte-identical to Tarmac's
+`@theme(...)` inline script) that applies a saved `"light"` or `"dark"` value from
+`localStorage.getItem(key)` to `document.documentElement.setAttribute("data-theme", t)` before
+first paint. Validates `storage_key` against `[A-Za-z0-9_.-]{1,64}` and safely falls back to
+`"theme"` when empty or invalid.
+
+- Returns `len(result) >= 120`
+
+| storage_key | returns |
+| --- | --- |
+| "" | "<script>(function(){try{var t=localStorage.getItem(\"theme\");if(t===\"light\"||t===\"dark\")document.documentElement.setAttribute(\"data-theme\",t)}catch(e){}})()</script>" |
+| "theme" | "<script>(function(){try{var t=localStorage.getItem(\"theme\");if(t===\"light\"||t===\"dark\")document.documentElement.setAttribute(\"data-theme\",t)}catch(e){}})()</script>" |
+| "bad\"key" | "<script>(function(){try{var t=localStorage.getItem(\"theme\");if(t===\"light\"||t===\"dark\")document.documentElement.setAttribute(\"data-theme\",t)}catch(e){}})()</script>" |
+
+### `theme_init_csp_hash(storage_key: bytes) -> bytes`
+
+Returns the exact CSP `script-src` SHA-256 hash token (`'sha256-<base64>'`) for the inline script
+emitted by `@theme(storage_key, ...)` and `theme_init_script(storage_key)`, allowing strict
+Content-Security-Policy headers without `'unsafe-inline'`.
+
+- Returns `len(result) == 53`
+
+| storage_key | returns |
+| --- | --- |
+| "" | "'sha256-rOv7kVUpO9kde+Sbj4GdI42G7PirmXyRUbKkDjMhj+w='" |
+| "theme" | "'sha256-rOv7kVUpO9kde+Sbj4GdI42G7PirmXyRUbKkDjMhj+w='" |

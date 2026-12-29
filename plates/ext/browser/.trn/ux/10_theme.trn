@@ -1,0 +1,110 @@
+; Pure-Terrane zero-boilerplate browser theme toggle (`ext/browser/ux`, part 10).
+; Pairs with Tarmac `@theme(...)` or `ext/browser/bridge::theme_init_script(...)`.
+(module ext/browser/ux
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use ext/browser/js as js)
+  (use ext/browser/storage as st)
+
+  (fn theme_sys_mode
+    (params)
+    (eff dom)
+    (ret bytes)
+    (body
+      (ret (select (call match_media "(prefers-color-scheme: dark)") "dark" "light"))))
+
+  (fn theme_root_attr
+    (params)
+    (eff alloc dom)
+    (ret bytes)
+    (body
+      (let root (call js::get js::JS_DOC "documentElement"))
+      (if (le root 0) (then (ret "")))
+      (let attr (call js::to_str_drop (call js::call1_str root "getAttribute" "data-theme")))
+      (do (call js::drop root))
+      (if (or (call cur::bytes_eq attr "dark") (call cur::bytes_eq attr "light")) (then (ret attr)))
+      (ret "")))
+
+  (fn theme_sync_btn
+    (params (ref btn_sel bytes) (val follow_system bool))
+    (eff alloc dom)
+    (ret unit)
+    (body
+      (let btn (call js::query_el btn_sel))
+      (if (le btn 0) (then (ret unit)))
+      (let ovr (call theme_root_attr))
+      (let sys (call theme_sys_mode))
+      (let has_ovr (gt (len ovr) 0))
+      (let eff_t (select has_ovr ovr sys))
+      (let next (select (call cur::bytes_eq eff_t "dark") "light" "dark"))
+      (let b (call sb::str_buf_new 64))
+      (do (call sb::str_buf_push_bytes b "Switch to "))
+      (do (call sb::str_buf_push_bytes b next))
+      (do (call sb::str_buf_push_bytes b " mode"))
+      (if (and follow_system has_ovr (call cur::bytes_eq next sys))
+        (then (do (call sb::str_buf_push_bytes b " (follow system)"))))
+      (let lbl (call sb::str_buf_finish b))
+      (do (call js::drop (call js::call2_str btn "setAttribute" "aria-label" lbl)))
+      (do (call js::drop (call js::call2_str btn "setAttribute" "title" lbl)))
+      (let pressed (select follow_system
+                     (select has_ovr "true" "false")
+                     (select (call cur::bytes_eq eff_t "dark") "true" "false")))
+      (do (call js::drop (call js::call2_str btn "setAttribute" "aria-pressed" pressed)))
+      (do (call js::drop btn))
+      (ret unit)))
+
+  (fn mount_theme_toggle
+    (params (ref btn_sel bytes) (ref storage_key bytes) (val follow_system bool))
+    (eff alloc dom)
+    (ret unit)
+    (body
+      (let sel (select (gt (len btn_sel) 0) btn_sel "#theme-toggle"))
+      (let key (select (gt (len storage_key) 0) storage_key "theme"))
+      (let btn (call js::query_el sel))
+      (if (gt btn 0)
+        (then
+          (let on_click (lambda js::JsHandler
+                          (cap (sel bytes) (key bytes) (follow_system bool))
+                          (params (val _e i64) (val _u i64))
+                          (let ovr (call theme_root_attr))
+                          (let sys (call theme_sys_mode))
+                          (let eff_t (select (gt (len ovr) 0) ovr sys))
+                          (let target (select (call cur::bytes_eq eff_t "dark") "light" "dark"))
+                          (let root (call js::get js::JS_DOC "documentElement"))
+                          (if (gt root 0)
+                            (then
+                              (if (and follow_system (call cur::bytes_eq target sys))
+                                (then
+                                  (do (call js::drop (call js::call1_str root "removeAttribute" "data-theme")))
+                                  (do (call st::local_remove key)))
+                                (else
+                                  (do (call js::drop (call js::call2_str root "setAttribute" "data-theme" target)))
+                                  (let _ok (call st::local_set key target))))
+                              (do (call js::drop root))))
+                          (do (call theme_sync_btn sel follow_system))
+                          (ret 0)))
+          (do (call js::on_event btn "click" on_click))
+          (do (call js::drop btn))))
+      (let mq (call js::call1_str js::JS_WIN "matchMedia" "(prefers-color-scheme: dark)"))
+      (if (gt mq 0)
+        (then
+          (if (call js::has_prop mq "addEventListener")
+            (then
+              (let on_sys (lambda js::JsHandler
+                            (cap (sel bytes) (key bytes) (follow_system bool))
+                            (params (val _e i64) (val _u i64))
+                            (let saved (call st::local_get key))
+                            (if (and (not (call cur::bytes_eq saved "dark")) (not (call cur::bytes_eq saved "light")))
+                              (then
+                                (let root (call js::get js::JS_DOC "documentElement"))
+                                (if (gt root 0)
+                                  (then
+                                    (do (call js::drop (call js::call1_str root "removeAttribute" "data-theme")))
+                                    (do (call js::drop root))))))
+                            (do (call theme_sync_btn sel follow_system))
+                            (ret 0)))
+              (do (call js::on_event mq "change" on_sys))))
+          (do (call js::drop mq))))
+      (do (call theme_sync_btn sel follow_system))
+      (ret unit)))
+)

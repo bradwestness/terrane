@@ -26,6 +26,7 @@ module.exports = grammar({
         $.asset_directive,
         $.svg_directive,
         $.wasm_directive,
+        $.theme_directive,
         $.interpolation,
         $.content,
       ),
@@ -158,6 +159,26 @@ module.exports = grammar({
         field("key", $.identifier),
         "=",
         field("value", $.string_literal),
+      ),
+
+    theme_directive: ($) =>
+      seq(
+        field("keyword", alias("@theme", $.directive_builtin)),
+        "(",
+        optional(
+          seq(
+            field("key", $.string_literal),
+            optional(
+              seq(
+                ",",
+                field("light", $.string_literal),
+                ",",
+                field("dark", $.string_literal),
+              ),
+            ),
+          ),
+        ),
+        ")",
       ),
 
     interpolation: ($) =>

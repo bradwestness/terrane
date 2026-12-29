@@ -28,6 +28,13 @@
       (if (ne (call hs::response_status resp) 200) (then (ret false)))
       (let tag (call br::bridge_script_tag))
       (if (lt (call cur::index_of_slice tag 0 "<script>window.TerraneWasm=") 0) (then (ret false)))
+      (let ts (call br::theme_init_script "site.theme"))
+      (if (lt (call cur::index_of_slice ts 0 "localStorage.getItem(\"site.theme\")") 0) (then (ret false)))
+      (if (lt (call cur::index_of_slice ts 0 "setAttribute(\"data-theme\",t)") 0) (then (ret false)))
+      (let th (call br::theme_init_csp_hash ""))
+      (if (not (call cur::bytes_eq th "'sha256-rOv7kVUpO9kde+Sbj4GdI42G7PirmXyRUbKkDjMhj+w='")) (then (ret false)))
+      (let th2 (call br::theme_init_csp_hash "site.theme"))
+      (if (or (ne (len th2) 53) (call cur::bytes_eq th th2)) (then (ret false)))
       (ret (ge (call cur::index_of_slice tag 0 "</script>") 0))))
 
   (fn test_browser_pwa_and_device_bridge

@@ -19,7 +19,7 @@ Terrane dogfoods **Slipform** + **Tarmac** in [`site/builder/`](../site/builder/
 
 ## Composing Slipform with Tarmac Templates (`views/*.trn.html`)
 
-Because **Tarmac** compiles every `<plate>/views/*` template into a dependency-free `Only: alloc` module, Slipform sites reuse the exact same `@params`, `@extends`, `@slot`, `@yield`, `@include`, `@if`/`@else`/`@endif`, `@each`, `@raw`, `@asset`, `@svg`, and `{{ expr }}` syntax as Pave without depending on `ext/pave`:
+Because **Tarmac** compiles every `<plate>/views/*` template into a dependency-free `Only: alloc` module, Slipform sites reuse the exact same `@params`, `@extends`, `@slot`, `@yield`, `@include`, `@if`/`@else`/`@endif`, `@each`, `@raw`, `@asset`, `@svg`, `@theme`, and `{{ expr }}` syntax as Pave without depending on `ext/pave`:
 
 ```markdown
 # my_site

@@ -9,8 +9,9 @@ enforces format-appropriate compile-time structural validation (HTML5 balanced t
 for `.trn.html`; strict case-sensitive balanced tags, `<?...?>`, and `<![CDATA[...]]>` for
 `.trn.xml`/`.trn.rss`/`.trn.atom`/`.trn.svg`; disallowing `<script>` in `.trn.svg`), validates
 `@if`/`@else`/`@endif` and `@each (item in items) ... @endeach` branch/loop tag balance, declared
-variable references, and compile-time `@asset(...)` / `@svg(...)` / `@wasm(...)` references against
-`_plate.trn.v.md` `## Assets` and `client/<name>.trn.v.md`, and synthesizes a 100% dependency-free,
+variable references, compile-time `@theme(...)` zero-FOUC theme bootstrap tags in `.trn.html`, and
+compile-time `@asset(...)` / `@svg(...)` / `@wasm(...)` references against `_plate.trn.v.md`
+`## Assets` and `client/<name>.trn.v.md`, and synthesizes a 100% dependency-free,
 Z3-verifiable `<plate>/views/<name>` module exporting `render(...) -> bytes` and streaming
 `render_into(...)` with format-aware auto-escaping (HTML, XML, JSON, or plain UTF-8) and safe URL
 scheme validation on HTML/SVG URL attributes.

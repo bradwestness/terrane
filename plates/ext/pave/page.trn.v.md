@@ -9,6 +9,7 @@ full-page vs partial-fragment rendering (`page_or_partial`), safe redirects (`re
 
 ## Dependencies
 - `std/core` (allow: `pure`)
+- `std/alloc` (allow: `alloc`)
 - `std/html` (allow: `alloc`)
 - `std/http` (allow: `alloc`)
 
@@ -113,3 +114,26 @@ Returns the canonical `<link rel="icon" type="image/svg+xml" href="/favicon.svg"
 pointing to the built-in Pave SVG favicon route.
 
 - Returns `len(result) >= 16`
+
+### `theme_from_cookie(req_headers: bytes, cookie_name: bytes) -> bytes`
+
+Extracts a validated `"light"` or `"dark"` theme preference from the `Cookie:` header in
+normalized `name: value\n` request headers `req_headers` under `cookie_name` (defaulting to
+`"theme"` when empty), returning `""` when absent or invalid. Intended for zero-JS SSR Pave pages
+rendering `<html data-theme="{{ theme }}">`.
+
+| req_headers | cookie_name | returns |
+| --- | --- | --- |
+| "host: localhost\ncookie: sid=1; theme=dark; a=b\n" | "theme" | "dark" |
+| "cookie: theme=light\n" | "" | "light" |
+| "cookie: theme=invalid\n" | "theme" | "" |
+| "host: localhost\n" | "theme" | "" |
+
+### `set_theme_cookie(resp: bytes, cookie_name: bytes, theme: bytes) -> bytes`
+
+Appends a `Set-Cookie` header persisting `theme` (`"light"` or `"dark"`, `Path=/; SameSite=Lax;
+Max-Age=31536000`) to `resp` under `cookie_name` (defaulting to `"theme"` when empty or invalid),
+or clears the cookie (`Max-Age=0`) when `theme` is empty, `"system"`, or anything other than
+`"light"`/`"dark"`.
+
+- Returns `len(result) >= len(resp)`
