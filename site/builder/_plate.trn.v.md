@@ -12,6 +12,7 @@ and `presets.json`, and update `sitemap.xml` — zero Node.js and zero Python.
 ## Dependencies
 - `std` (allow: `alloc, io, fs`)
 - `ext/slipform` (allow: `alloc`)
+- `ext/browser` (allow: `alloc`)
 
 ## Entrypoint
 - `main`

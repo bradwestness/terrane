@@ -92,22 +92,6 @@ async function loadPresets() {
   }
 }
 
-function initThemeToggle() {
-  const btn = byId("theme-toggle");
-  if (!btn) return;
-  btn.addEventListener("click", () => {
-    const root = document.documentElement;
-    const isDark = root.getAttribute("data-theme") === "dark";
-    const next = isDark ? "light" : "dark";
-    root.setAttribute("data-theme", next);
-    try {
-      localStorage.setItem("theme", next);
-    } catch {
-      // Ignore private-browsing storage errors.
-    }
-  });
-}
-
 function getCurrentPreset() {
   const key = byId("pg-preset")?.value;
   return (key && presets[key]) || Object.values(presets)[0];
@@ -1169,7 +1153,6 @@ function initPlaygroundControls() {
 }
 
 async function boot() {
-  initThemeToggle();
   await loadPresets();
   initPlaygroundControls();
 }

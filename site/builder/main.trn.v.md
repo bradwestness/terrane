@@ -13,6 +13,7 @@ template, highlights static code examples in `<out>/{index,pave,weir}.html` via
 ## Dependencies
 - `std` (allow: `alloc, io, fs`)
 - `ext/slipform` (allow: `alloc`)
+- `ext/browser` (allow: `alloc`)
 
 ## Limits
 - Wasm size: <= 192 KB
