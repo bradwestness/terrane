@@ -1,6 +1,6 @@
-# ext/blacktop/tests/blacktop_suite
+# ext/slipform/tests/slipform_suite
 
-Unit tests for `ext/blacktop/{highlight,markdown,site_index}` verifying `.trn` / `.trn.v.md` / `smt2` /
+Unit tests for `ext/slipform/{highlight,markdown,site_index}` verifying `.trn` / `.trn.v.md` / `smt2` /
 `bash` / `json` / `sql` / `graphql` / `http` syntax highlighting, static HTML
 `<pre class="... language-*">` rewriting, CommonMark/GFM Markdown tables with wikilinks,
 YAML/TOML frontmatter, safe URL neutralization, collapsible sidebar + prev/next pager, search
@@ -12,7 +12,7 @@ index JSON, and deduplicated `sitemap.xml` injection.
 ## Dependencies
 - `std/core` (allow: `pure`)
 - `std/text` (allow: `alloc`)
-- `ext/blacktop` (allow: `alloc`)
+- `ext/slipform` (allow: `alloc`)
 
 ## Limits
 - Wasm size: <= 96 KB

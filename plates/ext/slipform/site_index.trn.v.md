@@ -1,4 +1,4 @@
-# ext/blacktop/site_index
+# ext/slipform/site_index
 
 Pure, Z3-verified static site navigation, TOC, client-side search-index JSON, and `sitemap.xml`
 builders (`ssg_render_sidebar_html`, `ssg_sidebar_nav_meta`, `ssg_render_toc_html`,

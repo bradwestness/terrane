@@ -40,7 +40,7 @@
 - [[NoSQL, Analytics, Search & S3|Ext-NoSQL-Analytics-Search-and-S3]]
 - [[Messaging & Streaming|Ext-Messaging-and-Streaming]]
 - [[Browser Wasm & Web APIs|Ext-Browser-Wasm]]
-- [[Blacktop Static Site Generator|Blacktop]]
+- [[Slipform Static Site Generator|Slipform]]
 - [[Host, Config, CLI & OTel|Ext-Host-Config-CLI-and-Observability]]
 - [[XML, Testcontainers, Bench & FFI|Ext-XML-Testcontainers-Bench-and-FFI]]
 
