@@ -1,15 +1,10 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="color-scheme" content="light dark" />
-  <title>Pave — The App Framework Family for Terrane</title>
+@extends('layouts/site.trn.html')
+@slot('title')Pave — The App Framework Family for Terrane@endslot
+@slot('nav_pave') aria-current="page"@endslot
+@slot('head_extra')
   <meta name="description" content="Pave is the three-pronged paved path for building verified apps in Terrane: Pave for Web, Pave Desktop for Linux/macOS/Windows, and Pave Mobile for iOS and Android—sharing one Z3-verified core." />
   <meta name="author" content="Brad Westness" />
   <link rel="canonical" href="https://terrane.westness.cc/pave.html" />
-  <meta name="theme-color" content="#f9f6ee" media="(prefers-color-scheme: light)" />
-  <meta name="theme-color" content="#1b1814" media="(prefers-color-scheme: dark)" />
 
   <meta property="og:type" content="article" />
   <meta property="og:site_name" content="Terrane" />
@@ -18,49 +13,8 @@
   <meta property="og:description" content="One Z3-verified pure core. Three paved paths: Pave (Web), Pave Desktop (Linux, macOS, Windows), and Pave Mobile (iOS, Android)—zero Node, zero npm, zero Electron." />
   <meta property="og:url" content="https://terrane.westness.cc/pave.html" />
   <meta property="og:image" content="https://terrane.westness.cc/assets/logo.png" />
-
-  <link rel="icon" href="assets/icon.png" type="image/png" />
-  <link rel="apple-touch-icon" href="assets/logo.png" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:ital,wght@0,400;0,500;1,400&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css" />
-  <script>
-    (function () {
-      try {
-        var saved = localStorage.getItem("theme");
-        if (saved === "light" || saved === "dark") {
-          document.documentElement.setAttribute("data-theme", saved);
-        }
-      } catch (e) {}
-    })();
-  </script>
-</head>
-<body>
-  <header class="topbar">
-    <div class="topbar-inner">
-      <a class="brand" href="./">
-        <img src="assets/icon.png" alt="Terrane" width="24" height="24" />
-        <span class="brand-wordmark">Terrane</span>
-        <span class="brand-edition">Reference Monograph</span>
-      </a>
-      <nav class="nav" aria-label="Primary">
-        <a href="./">Overview</a>
-        <a href="pave.html" aria-current="page">Pave</a>
-        <a href="weir.html">Weir</a>
-        <a href="docs/">Docs</a>
-        <a href="videos.html">Videos</a>
-        <a href="./#playground">Workbench</a>
-        <a href="api/index.html">API</a>
-        <a href="https://github.com/bradwestness/terrane">GitHub</a>
-      </nav>
-      <button id="theme-toggle" class="theme-toggle" type="button" aria-label="Switch reading lamp theme" title="Switch reading lamp theme">
-        <svg class="icon-moon" xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
-        <svg class="icon-sun" xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
-      </button>
-    </div>
-  </header>
-
+@endslot
+@slot('content')
   <div class="ency-shell">
     <aside class="ency-toc" aria-label="Table of contents">
       <div class="toc-sticky">
@@ -495,27 +449,7 @@ terrane build . --native -o ./my-app</code></pre>
         </ul>
       </section>
 
-      <footer class="footer">
-        <div class="footer-links">
-          <a href="./">Overview</a>
-          <a href="pave.html">Pave</a>
-          <a href="weir.html">Weir</a>
-          <a href="docs/">Docs</a>
-          <a href="videos.html">Videos</a>
-          <a href="api/index.html">API Docs</a>
-          <a href="https://github.com/bradwestness/terrane/discussions">Discussions</a>
-          <a href="https://github.com/bradwestness/terrane/releases">Releases</a>
-          <a href="https://github.com/bradwestness/terrane">GitHub</a>
-          <a href="https://westness.cc/discord" title="Join #terrane on the westness.cc Discord">Discord (#terrane)</a>
-          <a href="https://westness.cc">westness.cc</a>
-        </div>
-        <p class="colophon">
-          Terrane is open-source software licensed under the MIT License. Created by Brad Westness.
-        </p>
-      </footer>
+@include('partials/footer.trn.html')
     </main>
   </div>
-
-  <script type="module" src="terrane.boot.mjs" data-wasm="wasm/site_ui.wasm"></script>
-</body>
-</html>
+@endslot
