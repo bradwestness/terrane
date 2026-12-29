@@ -13,7 +13,7 @@
 - [[Overview & Quick Start|Pave-Web-Framework]] (Web · Desktop · Mobile)
 - [[Pave Desktop & Mobile|Pave-Desktop]]
 - [[Routing & Controllers|Pave-Routing-and-Requests]]
-- [[Views, Layouts & Templates|Pave-Views-and-Templates]]
+- [[Tarmac Views & Templates|Pave-Views-and-Templates]]
 - [[Static Assets & Streaming|Pave-Assets-and-Static-Files]]
 - [[HATEOAS & Browser Wasm|Pave-HATEOAS-and-Browser-Wasm]]
 - [[Forms, Data Binding & Flash|Pave-Forms-Data-Binding-and-Flash]]
@@ -40,6 +40,7 @@
 - [[NoSQL, Analytics, Search & S3|Ext-NoSQL-Analytics-Search-and-S3]]
 - [[Messaging & Streaming|Ext-Messaging-and-Streaming]]
 - [[Browser Wasm & Web APIs|Ext-Browser-Wasm]]
+- [[Blacktop Static Site Generator|Blacktop]]
 - [[Host, Config, CLI & OTel|Ext-Host-Config-CLI-and-Observability]]
 - [[XML, Testcontainers, Bench & FFI|Ext-XML-Testcontainers-Bench-and-FFI]]
 

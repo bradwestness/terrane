@@ -1,0 +1,57 @@
+<!-- @params title: bytes, description: bytes, canonical: bytes, section: bytes, edit_url: bytes, sidebar_html: raw, body_html: raw, toc_html: raw, pager_html: raw -->
+@extends('layouts/base.html')
+
+@slot('title'){{ title }} — Terrane Docs@endslot
+
+@slot('head_extra')
+  <meta name="description" content="{{ description }}">
+  <link rel="canonical" href="{{ canonical }}">
+@endslot
+
+@slot('content')
+  <div class="docs-shell">
+    <aside id="docs-sidebar" class="docs-sidebar" aria-label="Documentation navigation">
+      <div class="docs-sidebar-sticky">
+        <div class="docs-search-wrap">
+          <label class="docs-search-box" for="docs-search-input">
+            <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><path d="m21 21-4.3-4.3"></path></svg>
+            <input id="docs-search-input" type="search" placeholder="Search docs…" autocomplete="off" aria-label="Search documentation">
+            <kbd class="docs-kbd">Ctrl K</kbd>
+          </label>
+          <div id="docs-search-results" class="docs-search-results" hidden></div>
+        </div>
+        <nav class="docs-nav">
+          @raw(sidebar_html)
+        </nav>
+      </div>
+    </aside>
+
+    <main class="docs-main">
+      <article class="docs-article">
+        <header class="docs-header">
+          <p class="article-kicker">{{ section }}</p>
+          <h1>{{ title }}</h1>
+        </header>
+        <div class="docs-prose">
+          @raw(body_html)
+        </div>
+        <nav class="docs-pager" aria-label="Page navigation">
+          @raw(pager_html)
+        </nav>
+        <footer class="docs-footer">
+          <a href="{{ edit_url }}" target="_blank" rel="noopener">Edit this page on GitHub <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"></path><path d="M10 14 21 3"></path><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path></svg></a>
+          <span>·</span>
+          <a href="https://github.com/bradwestness/terrane/discussions" target="_blank" rel="noopener">Discussions <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"></path><path d="M10 14 21 3"></path><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path></svg></a>
+          <span>·</span>
+          <a href="../api/index.html">API Reference</a>
+          <span>·</span>
+          <a href="../pave.html">Pave</a>
+          <span>·</span>
+          <a href="../weir.html">Weir</a>
+        </footer>
+      </article>
+    </main>
+
+    @raw(toc_html)
+  </div>
+@endslot

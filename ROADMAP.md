@@ -21,6 +21,9 @@ Terrane is currently **experimental** (`0.x`). All five post-audit hardening pha
 
 Concrete milestones gating a `1.0.0-rc.1` -> `1.0.0` release:
 
+- **Bitumen — Pure-Terrane Client-Side Wasm SPA Framework (`ext/bitumen` on `ext/browser` + Tarmac `views/*`):**
+  - Build **Bitumen**, a zero-Node, Z3-verified client-side SPA plate (`Only: alloc, dom`) layered cleanly on `ext/browser/{bridge,dom,ux,net,storage}` and **Tarmac** compile-time `views/*` templates: Elm/TEA-style Z3-provable `update(state, msg) -> state` transitions, keyed DOM patching, History API client-side routing, and deterministic `std/sim` session replay for offline-first and rich client apps alongside **Pave** and **Blacktop**.
+
 - **Public 1.0 Launch, Release & Launch Media:**
   - Verify the 4-platform Clean-Room Release Gate (`.github/workflows/clean-room-gate.yml`), cut `v1.0.0-rc.1` -> `v1.0.0` with SLSA provenance attestations, and promote `scripts/stage0-toolchain.lock`.
   - Publish a concise technical launch post + 90-second launch trailer video (live Z3 proof & counterexample, 17 KB `FROM scratch` OCI image, and Pave/Weir highlights) for Show HN, Lobste.rs, and `r/ProgrammingLanguages`.

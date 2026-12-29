@@ -217,8 +217,8 @@ Deno.test("index.html, sitemap.xml, build-site.sh, and docs assets wire pave.htm
     "build-site.sh missing docs-search.js copy",
   );
   assert(
-    buildScript.includes("scripts/build-docs.py"),
-    "build-site.sh missing build-docs.py invocation",
+    buildScript.includes("site/builder"),
+    "build-site.sh missing pure-Terrane site/builder invocation",
   );
   assert(
     docsCss.includes(".docs-shell"),
@@ -252,11 +252,9 @@ Deno.test("index.html, sitemap.xml, build-site.sh, and docs assets wire pave.htm
     const needle of [
       "site/playground-permalink.js",
       "site/wasm-syntax.js",
-      "scripts/syntax_highlight.py",
+      "site/builder",
       "transfer_guard.wasm",
       "billing_calc.wasm",
-      '"z3_counterexample"',
-      '"cap_confinement"',
     ]
   ) {
     assert(
@@ -264,4 +262,20 @@ Deno.test("index.html, sitemap.xml, build-site.sh, and docs assets wire pave.htm
       `build-site.sh missing 1.0 playground asset/preset: ${needle}`,
     );
   }
+  const presetsSrc = await Deno.readTextFile(
+    new URL("../builder/.trn/presets.trn", import.meta.url),
+  );
+  for (const needle of ['"z3_counterexample"', '"cap_confinement"']) {
+    assert(
+      presetsSrc.includes(needle),
+      `site/builder/.trn/presets.trn missing 1.0 preset: ${needle}`,
+    );
+  }
+  const docsView = await Deno.readTextFile(
+    new URL("../builder/views/docs_page.html", import.meta.url),
+  );
+  assert(
+    docsView.includes("@extends('layouts/base.html')"),
+    "site/builder/views/docs_page.html should use compile-time @extends layout inheritance",
+  );
 });

@@ -36,10 +36,8 @@ SITE_ONLY_PREFIXES = (
 )
 
 SITE_ONLY_EXACT = {
-    "scripts/build-docs.py",
     "scripts/build-site.sh",
     "scripts/build-plate-indexes.py",
-    "scripts/syntax_highlight.py",
     ".github/workflows/publish-site.yml",
     ".github/workflows/publish-wiki.yml",
     ".github/workflows/publish-vscode.yml",
@@ -189,10 +187,12 @@ def is_docs_only_path(path: str) -> bool:
 
 def is_site_only_path(path: str) -> bool:
     norm = path.replace("\\", "/").lstrip("./")
-    if norm.endswith(".v.md"):
-        return False
     if norm in SITE_ONLY_EXACT:
         return True
+    if norm.startswith("site/"):
+        return True
+    if norm.endswith(".v.md"):
+        return False
     return any(norm.startswith(prefix) for prefix in SITE_ONLY_PREFIXES)
 
 

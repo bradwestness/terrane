@@ -12,7 +12,7 @@
 | :--- | :--- | :--- |
 | **Try Terrane in 5 minutes** | [[Getting Started\|Getting-Started]] | [[Editor, Tree-sitter & LSP Setup\|Editor-Setup]] · [[MCP Compiler Oracle\|MCP-Oracle]] |
 | **Build a CLI, API, or Container Service** | [[Building Apps & Architecture\|Building-Apps]] | [[Extensions Directory\|Extensions]] · [[GraphQL, OData v4 & QueryPlan\|Ext-GraphQL-OData-and-API-Query]] · [[Docker & OCI Images\|Docker-and-Containers]] |
-| **Build a Web, Desktop, or Mobile App** | [[Pave Framework\|Pave-Web-Framework]] ([Overview](https://terrane.westness.cc/pave.html)) | [[Routing\|Pave-Routing-and-Requests]] · [[Views\|Pave-Views-and-Templates]] · [[Auth & Policies\|Pave-Auth-Security-and-Policies]] · [[Desktop & Mobile\|Pave-Desktop]] |
+| **Build a Web, Desktop, Mobile, or Static Site** | [[Pave Framework\|Pave-Web-Framework]] ([Overview](https://terrane.westness.cc/pave.html)) | [[Tarmac Views\|Pave-Views-and-Templates]] · [[Blacktop SSG\|Blacktop]] · [[Auth & Policies\|Pave-Auth-Security-and-Policies]] · [[Desktop & Mobile\|Pave-Desktop]] |
 | **Build an Event-Driven or Rules Service** | [[Weir Framework\|Weir]] ([Overview](https://terrane.westness.cc/weir.html)) | [[Sources & Fault Isolation\|Weir-Sources-Sinks-and-Fault-Isolation]] · [[Valves & Decisions\|Weir-Valves-Rules-Decisions-and-Caching]] · [[Simulation & Ops\|Weir-Topologies-Simulation-and-Ops]] |
 | **Learn the Spec, Language & Standard Library** | [[Human Spec Format (.trn.v.md)\|Spec-Format]] | [[CLI Reference\|CLI-Reference]] · [[Language Reference (.trn)\|Language-Reference]] · [[Standard Library & Async\|Standard-Library-and-Async]] |
 
