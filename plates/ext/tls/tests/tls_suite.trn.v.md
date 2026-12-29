@@ -9,6 +9,7 @@ wildcard SAN, IPv4/IPv6 SAN, and validity-window enforcement.
 - Only: `alloc`
 
 ## Dependencies
+- `std/alloc` (allow: `alloc`)
 - `std/crypto` (allow: `alloc`)
 - `ext/tls` (allow: `alloc`)
 
@@ -45,3 +46,10 @@ Verifies `ext/tls/verify::verify_tls_cert_verify_sig` accepts a valid RFC 8446 E
 `CertificateVerify` transcript signature and rejects forged/tampered signatures, wrong transcript
 hashes, wrong client/server role context, and unsupported schemes (ensuring a constant-`true`
 or constant-`false` stub cannot pass).
+
+### `test_rsa_pss_server_certificate_verify() -> bool`
+
+Verifies RSA PKCS#8 private key parsing (`std/crypto/rsa_sign::parse_rsa_private_key_pem`) and
+RFC 8446 `rsa_pss_rsae_sha256` (`0x0804`) server `CertificateVerify` signing roundtrips cleanly
+against `ext/tls/verify::verify_tls_cert_verify_sig`, while rejecting tampered signatures and
+wrong client/server role contexts.
