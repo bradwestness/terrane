@@ -9,6 +9,8 @@ import re
 import sys
 from dataclasses import dataclass
 
+from syntax_highlight import highlight_code
+
 LUCIDE_SEARCH = '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>'
 LUCIDE_MENU = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="18" y2="18"/></svg>'
 LUCIDE_COPY = '<svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>'
@@ -203,7 +205,7 @@ def render_markdown(md_text: str, known_pages: set[str]) -> tuple[str, str, list
                 i += 1
             if i < n:
                 i += 1
-            code_body = html.escape("\n".join(code_lines))
+            code_body = highlight_code("\n".join(code_lines), lang)
             lang_label = html.escape(lang) if lang else "text"
             cls = f" language-{html.escape(lang, quote=True)}" if lang else ""
             out.append(

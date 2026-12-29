@@ -237,6 +237,9 @@ Deno.test("index.html, sitemap.xml, build-site.sh, and docs assets wire pave.htm
       'id="pg-share-btn"',
       'id="pg-fix-btn"',
       'id="pg-witness-card"',
+      'id="pg-spec-backdrop"',
+      'id="pg-source-backdrop"',
+      'id="pg-diag-list"',
       'data-spec-view="split"',
     ]
   ) {
@@ -248,6 +251,8 @@ Deno.test("index.html, sitemap.xml, build-site.sh, and docs assets wire pave.htm
   for (
     const needle of [
       "site/playground-permalink.js",
+      "site/wasm-syntax.js",
+      "scripts/syntax_highlight.py",
       "transfer_guard.wasm",
       "billing_calc.wasm",
       '"z3_counterexample"',

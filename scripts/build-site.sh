@@ -22,6 +22,7 @@ cp "$ROOT/site/wasm-host.js" "$OUT/"
 cp "$ROOT/site/wasm-check.js" "$OUT/"
 cp "$ROOT/site/wasm-prove.js" "$OUT/"
 cp "$ROOT/site/wasm-spec.js" "$OUT/"
+cp "$ROOT/site/wasm-syntax.js" "$OUT/"
 cp "$ROOT/site/markdown-render.js" "$OUT/"
 cp "$ROOT/site/wasm-runner.js" "$OUT/"
 cp "$ROOT/site/coi-serviceworker.js" "$OUT/"
@@ -67,6 +68,9 @@ fi
 
 # Build the zero-Node static documentation portal under $OUT/docs/
 python3 "$ROOT/scripts/build-docs.py" "$ROOT" "$OUT"
+
+# Apply zero-JS build-time syntax highlighting to static monograph examples
+python3 "$ROOT/scripts/syntax_highlight.py" "$OUT/index.html" "$OUT/pave.html" "$OUT/weir.html"
 
 # Build BLAKE3-indexed plates/index.json and advisories/index.json for `terrane outdated/update/audit`
 python3 "$ROOT/scripts/build-plate-indexes.py" "$ROOT" "$OUT" --bin "$BIN"

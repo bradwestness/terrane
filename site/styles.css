@@ -1258,9 +1258,192 @@ pre code {
   flex: 1 1 auto;
 }
 
+.pg-split-ir-slot .pg-code-wrap,
 .pg-split-ir-slot .pg-editor {
   min-height: 440px;
+  height: 100%;
   outline: none;
+}
+
+/* Synchronized Wasm-Highlighted Editor Overlay & LSP Diagnostics */
+.pg-code-wrap {
+  position: relative;
+  display: grid;
+  flex: 1 1 auto;
+  min-height: 440px;
+  background: var(--paper-code);
+  overflow: hidden;
+}
+
+.pg-code-wrap-ir {
+  min-height: 260px;
+}
+
+.pg-code-wrap.is-unlocked {
+  background: var(--paper-elevated);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.pg-code-backdrop,
+.pg-code-wrap textarea {
+  grid-area: 1 / 1;
+  width: 100%;
+  height: 100%;
+  min-height: inherit;
+  margin: 0;
+  padding: 0.9rem 1rem;
+  border: 0;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  line-height: 1.55;
+  tab-size: 2;
+  white-space: pre;
+  word-wrap: normal;
+  overflow-wrap: normal;
+  letter-spacing: 0;
+}
+
+.pg-code-backdrop {
+  pointer-events: none;
+  overflow: hidden;
+  color: var(--ink);
+  background: transparent;
+  user-select: none;
+}
+
+.pg-code-wrap textarea {
+  position: relative;
+  z-index: 1;
+  background: transparent;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  caret-color: var(--ink);
+  resize: vertical;
+  overflow: auto;
+  outline: none;
+}
+
+.pg-code-wrap textarea::selection {
+  background: var(--accent-soft);
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+}
+
+.pg-code-line {
+  display: block;
+  width: max-content;
+  min-width: 100%;
+  height: 1.55em;
+}
+
+.pg-code-line.is-error {
+  background: var(--crimson-soft);
+  box-shadow: inset 3px 0 0 var(--crimson);
+  border-radius: 2px;
+}
+
+.pg-diag-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.32rem;
+  margin-top: 0.65rem;
+}
+
+.pg-diag-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.45rem;
+  width: 100%;
+  text-align: left;
+  padding: 0.36rem 0.55rem;
+  border: 1px solid rgba(153, 46, 41, 0.28);
+  border-left: 3px solid var(--crimson);
+  border-radius: var(--radius-sm);
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 0.76rem;
+  line-height: 1.38;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.pg-diag-item:hover {
+  background: var(--crimson-soft);
+  border-color: var(--crimson);
+}
+
+.pg-diag-loc {
+  font-family: var(--font-mono);
+  font-size: 0.71rem;
+  font-weight: 600;
+  color: var(--crimson);
+  background: var(--crimson-soft);
+  padding: 0.05rem 0.34rem;
+  border-radius: 3px;
+  white-space: nowrap;
+}
+
+.pg-diag-stage {
+  font-family: var(--font-mono);
+  font-size: 0.69rem;
+  font-weight: 600;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+.pg-diag-msg {
+  flex: 1 1 180px;
+  color: var(--ink-secondary);
+}
+
+/* Warm Geological Syntax Highlighting Palette (shared across site, docs & workbench) */
+.tok-cm {
+  color: var(--ink-muted);
+  font-style: italic;
+}
+
+.tok-kw {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.tok-ct {
+  color: var(--ochre);
+  font-weight: 600;
+}
+
+.tok-ty {
+  color: var(--slate);
+}
+
+.tok-fn {
+  color: var(--slate);
+  font-weight: 600;
+}
+
+.tok-str {
+  color: var(--sage);
+}
+
+.tok-num {
+  color: var(--ochre);
+}
+
+.tok-op {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.tok-err {
+  color: var(--crimson);
+  font-weight: 700;
+  text-decoration: underline wavy var(--crimson);
+}
+
+.tok-pun {
+  color: var(--ink-muted);
 }
 
 .pg-witness-card {
@@ -1671,9 +1854,7 @@ pre code {
   fill: var(--ink-muted);
 }
 
-.pg-spec-editor,
-.pg-raw-spec,
-.pg-editor {
+.pg-raw-spec {
   width: 100%;
   min-height: 440px;
   margin: 0;
@@ -1686,15 +1867,6 @@ pre code {
   line-height: 1.55;
   resize: vertical;
   overflow: auto;
-}
-
-.pg-editor {
-  min-height: 260px;
-}
-
-.pg-editor-unlocked {
-  background: var(--paper-elevated);
-  outline: 1px solid var(--accent);
 }
 
 /* Compact Verdict Card & Inline Status Strip */

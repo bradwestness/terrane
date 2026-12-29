@@ -24,6 +24,13 @@ import {
   decodePlaygroundHash,
   encodePlaygroundHash,
 } from "./playground-permalink.js";
+import {
+  extractDiagnostics,
+  highlightSmt2,
+  highlightSpecMarkdown,
+  highlightTrnFromTokens,
+  highlightWit,
+} from "./wasm-syntax.js";
 
 const FALLBACK_PRESETS = {
   order_fsm: {
@@ -106,8 +113,133 @@ function getCurrentPreset() {
   return (key && presets[key]) || Object.values(presets)[0];
 }
 
+function syncBackdropScroll(ta, backdrop) {
+  if (!ta || !backdrop) return;
+  backdrop.scrollTop = ta.scrollTop;
+  backdrop.scrollLeft = ta.scrollLeft;
+}
+
+function selectLineInTextarea(ta, backdrop, lineNo, colNo = 1) {
+  if (!ta) return;
+  const lines = ta.value.split("\n");
+  const idx = Math.max(0, Math.min(lines.length - 1, (lineNo || 1) - 1));
+  let offset = 0;
+  for (let i = 0; i < idx; i += 1) offset += lines[i].length + 1;
+  const lineLen = lines[idx]?.length ?? 0;
+  const colOff = Math.max(0, Math.min(lineLen, (colNo || 1) - 1));
+  ta.focus();
+  ta.setSelectionRange(offset + colOff, offset + lineLen);
+  const linePx = parseFloat(getComputedStyle(ta).lineHeight) || 19.5;
+  ta.scrollTop = Math.max(0, idx * linePx - ta.clientHeight * 0.35);
+  syncBackdropScroll(ta, backdrop);
+}
+
+function jumpToDiagnostic(diag) {
+  if (!diag) return;
+  const preset = getCurrentPreset();
+  if (diag.target === "spec") {
+    if (activeSpecView === "rendered") {
+      activeSpecView = "edit";
+      renderSpecPane(preset);
+    }
+    selectLineInTextarea(
+      byId("pg-spec-editor"),
+      byId("pg-spec-backdrop"),
+      diag.line,
+      diag.col,
+    );
+  } else {
+    if (activeSpecView !== "split") {
+      activeSpecView = "split";
+      renderSpecPane(preset);
+    }
+    selectLineInTextarea(
+      byId("pg-source"),
+      byId("pg-source-backdrop"),
+      diag.line,
+      diag.col,
+    );
+  }
+}
+
+function renderDiagnosticsBar(diags) {
+  const box = byId("pg-diag-list");
+  if (!box) return;
+  box.replaceChildren();
+  if (!diags || diags.length === 0) {
+    box.hidden = true;
+    return;
+  }
+  box.hidden = false;
+  for (const diag of diags.slice(0, 6)) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "pg-diag-item";
+    btn.title = `Jump to ${
+      diag.target === "spec" ? ".trn.v.md" : ".trn"
+    } line ${diag.line}:${diag.col}`;
+
+    const loc = document.createElement("code");
+    loc.className = "pg-diag-loc";
+    loc.textContent = `${
+      diag.target === "spec" ? "spec" : ".trn"
+    }:${diag.line}:${diag.col}`;
+
+    const stage = document.createElement("span");
+    stage.className = "pg-diag-stage";
+    stage.textContent = diag.code || diag.stage;
+
+    const msg = document.createElement("span");
+    msg.className = "pg-diag-msg";
+    msg.textContent = diag.message;
+
+    btn.append(loc, stage, msg);
+    btn.addEventListener("click", () => jumpToDiagnostic(diag));
+    box.appendChild(btn);
+  }
+}
+
+function syncCodeBackdrops(
+  run = lastPipelineResult?.run,
+  proofReport = lastProofReport,
+) {
+  const specTa = byId("pg-spec-editor");
+  const diags = extractDiagnostics(
+    run,
+    proofReport,
+    specTa?.value ?? activeSpecText,
+  );
+  const specErrLines = new Set();
+  const irErrLines = new Set();
+  for (const d of diags) {
+    if (d.target === "spec" && d.line > 0) specErrLines.add(d.line);
+    if (d.target === "ir" && d.line > 0) irErrLines.add(d.line);
+  }
+
+  const specBackdrop = byId("pg-spec-backdrop");
+  if (specTa && specBackdrop) {
+    specBackdrop.innerHTML = highlightSpecMarkdown(specTa.value, specErrLines);
+    syncBackdropScroll(specTa, specBackdrop);
+  }
+
+  const irTa = byId("pg-source");
+  const irBackdrop = byId("pg-source-backdrop");
+  if (irTa && irBackdrop) {
+    const tokens = run?.parsed?.lex?.tokens ?? null;
+    irBackdrop.innerHTML = highlightTrnFromTokens(
+      irTa.value,
+      tokens,
+      irErrLines,
+    );
+    syncBackdropScroll(irTa, irBackdrop);
+  }
+
+  renderDiagnosticsBar(diags);
+}
+
 function syncSplitEditorPlacement() {
   const editor = byId("pg-source");
+  const sourceWrap = byId("pg-source-wrap");
   const splitSlot = byId("pg-split-ir-slot");
   const hoodWrap = byId("pg-ir-editor-wrap");
   const workflow = byId("pg-workflow");
@@ -125,16 +257,19 @@ function syncSplitEditorPlacement() {
   if (splitSpecHead) splitSpecHead.hidden = !isSplit;
   if (splitIrCol) splitIrCol.hidden = !isSplit;
 
-  if (editor && splitSlot && hoodWrap) {
+  const moveEl = sourceWrap || editor;
+  if (editor && moveEl && splitSlot && hoodWrap) {
     if (isSplit) {
-      if (editor.parentElement !== splitSlot) splitSlot.appendChild(editor);
+      if (moveEl.parentElement !== splitSlot) splitSlot.appendChild(moveEl);
       editor.readOnly = false;
       editor.classList.add("pg-editor-unlocked");
+      sourceWrap?.classList.add("is-unlocked");
     } else {
-      if (editor.parentElement !== hoodWrap) hoodWrap.appendChild(editor);
+      if (moveEl.parentElement !== hoodWrap) hoodWrap.appendChild(moveEl);
       const unlocked = Boolean(unlockCb?.checked);
       editor.readOnly = !unlocked;
       editor.classList.toggle("pg-editor-unlocked", unlocked);
+      sourceWrap?.classList.toggle("is-unlocked", unlocked);
     }
   }
 
@@ -144,6 +279,7 @@ function syncSplitEditorPlacement() {
       b.getAttribute("data-spec-view") === activeSpecView,
     );
   }
+  syncCodeBackdrops();
 }
 
 function renderSpecPane(preset) {
@@ -248,7 +384,7 @@ function renderHoodContent() {
     const pre = document.createElement("pre");
     pre.className = "pg-pre";
     if (run.specVerify?.wit) {
-      pre.textContent = run.specVerify.wit;
+      pre.innerHTML = highlightWit(run.specVerify.wit);
     } else if (run.specVerify?.spec && !run.specVerify.spec.ok) {
       pre.className = "pg-pre pg-pre-err";
       pre.textContent =
@@ -310,9 +446,15 @@ function renderHoodContent() {
     pre.textContent = formatAstTree(run.parsed);
   } else if (activeHoodView === "smt") {
     pre.className = "pg-pre";
-    pre.textContent = run.vcs?.ok
-      ? `${formatVcSummary(run.vcs)}\n\n${run.vcs.smtBundle}`
-      : `smt_vcgen.wasm unavailable: ${run.vcs?.error ?? "check failed"}`;
+    if (run.vcs?.ok) {
+      pre.innerHTML = highlightSmt2(
+        `${formatVcSummary(run.vcs)}\n\n${run.vcs.smtBundle}`,
+      );
+    } else {
+      pre.textContent = `smt_vcgen.wasm unavailable: ${
+        run.vcs?.error ?? "check failed"
+      }`;
+    }
   } else {
     pre.className = run.check.ok ? "pg-pre" : "pg-pre pg-pre-err";
     pre.textContent = formatCheckReport(run.check);
@@ -454,6 +596,7 @@ function renderPipelineGates(run, sizes) {
     renderProofPanel(null);
     syncRunnerControls(run, preset);
     renderHoodContent();
+    syncCodeBackdrops(run, null);
     return;
   }
 
@@ -629,6 +772,7 @@ function renderPipelineGates(run, sizes) {
   }
   syncRunnerControls(run, preset);
   renderHoodContent();
+  syncCodeBackdrops(run, lastProofReport);
 }
 
 async function runLiveZ3Proofs() {
@@ -934,8 +1078,17 @@ function initPlaygroundControls() {
 
   let specDebounceTimer = null;
   const specEditor = byId("pg-spec-editor");
+  const specBackdrop = byId("pg-spec-backdrop");
+  const irBackdrop = byId("pg-source-backdrop");
+  specEditor?.addEventListener("scroll", () => {
+    syncBackdropScroll(specEditor, specBackdrop);
+  });
+  editor.addEventListener("scroll", () => {
+    syncBackdropScroll(editor, irBackdrop);
+  });
   specEditor?.addEventListener("input", () => {
     activeSpecText = specEditor.value;
+    syncCodeBackdrops(null, null);
     const resetBtn = byId("pg-spec-reset");
     if (resetBtn) {
       resetBtn.hidden = activeSpecText === (getCurrentPreset()?.spec || "");
@@ -974,11 +1127,13 @@ function initPlaygroundControls() {
   unlockCb?.addEventListener("change", () => {
     editor.readOnly = !unlockCb.checked;
     editor.classList.toggle("pg-editor-unlocked", unlockCb.checked);
+    byId("pg-source-wrap")?.classList.toggle("is-unlocked", unlockCb.checked);
   });
 
   let debounceTimer = null;
   editor.addEventListener("input", () => {
     if (editor.readOnly) return;
+    syncCodeBackdrops(null, null);
     clearTimeout(debounceTimer);
     debounceTimer = setTimeout(() => runCompilerPipeline(), 180);
   });

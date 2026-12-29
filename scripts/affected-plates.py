@@ -39,6 +39,7 @@ SITE_ONLY_EXACT = {
     "scripts/build-docs.py",
     "scripts/build-site.sh",
     "scripts/build-plate-indexes.py",
+    "scripts/syntax_highlight.py",
     ".github/workflows/publish-site.yml",
     ".github/workflows/publish-wiki.yml",
     ".github/workflows/publish-vscode.yml",
