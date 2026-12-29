@@ -187,10 +187,12 @@ def is_docs_only_path(path: str) -> bool:
 
 def is_site_only_path(path: str) -> bool:
     norm = path.replace("\\", "/").lstrip("./")
-    if norm.endswith(".v.md"):
-        return False
     if norm in SITE_ONLY_EXACT:
         return True
+    if norm.startswith("site/"):
+        return True
+    if norm.endswith(".v.md"):
+        return False
     return any(norm.startswith(prefix) for prefix in SITE_ONLY_PREFIXES)
 
 
