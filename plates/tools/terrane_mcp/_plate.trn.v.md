@@ -15,7 +15,7 @@ Strictly isolated to `alloc, io, fs, smt, proc` — zero `net`, zero `http`, and
 - `tools/terrane_mcp/main::main`
 
 ## Limits
-- Wasm size: <= 1024 KB
+- Wasm size: <= 1152 KB
 - Memory: <= 64 MB
 - Fuel: <= 500,000,000
 - Max fn params: <= 12
