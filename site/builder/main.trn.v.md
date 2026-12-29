@@ -2,9 +2,9 @@
 
 Pure-Terrane static site builder CLI for `terrane.westness.cc`.
 Compiles all `docs/*.md` guides into `<out>/docs/*.html` (+ `index.html` and `search-index.json`)
-using `ext/blacktop/{markdown,site_index}` and the compile-time verified `site_builder/views/docs_page`
+using `ext/slipform/{markdown,site_index}` and the compile-time verified `site_builder/views/docs_page`
 template, highlights static code examples in `<out>/{index,pave,weir}.html` via
-`ext/blacktop/highlight::highlight_html_blocks`, updates `<out>/sitemap.xml`, and emits
+`ext/slipform/highlight::highlight_html_blocks`, updates `<out>/sitemap.xml`, and emits
 `<out>/presets.json`.
 
 ## Permissions
@@ -12,7 +12,7 @@ template, highlights static code examples in `<out>/{index,pave,weir}.html` via
 
 ## Dependencies
 - `std` (allow: `alloc, io, fs`)
-- `ext/blacktop` (allow: `alloc`)
+- `ext/slipform` (allow: `alloc`)
 
 ## Limits
 - Wasm size: <= 192 KB

@@ -1,9 +1,9 @@
-; Native unit test suite for `ext/blacktop/{highlight,markdown,site_index}`.
-(module ext/blacktop/tests/blacktop_suite
+; Native unit test suite for `ext/slipform/{highlight,markdown,site_index}`.
+(module ext/slipform/tests/slipform_suite
   (use std/text/str as tstr)
-  (use ext/blacktop/highlight as hl)
-  (use ext/blacktop/markdown as md)
-  (use ext/blacktop/site_index as idx)
+  (use ext/slipform/highlight as hl)
+  (use ext/slipform/markdown as md)
+  (use ext/slipform/site_index as idx)
 
   (fn test_highlight_languages
     (params)
