@@ -1,6 +1,6 @@
 # Tarmac — Views, Layouts & Templates (`views/*`)
 
-**Tarmac** is Terrane's unified, compile-time verified view & template engine shared across **[[Pave|Pave-Web-Framework]]** (Web · Desktop · Mobile), **[[Slipform|Slipform]]** (`ext/slipform` Static Site Generator), and **Bitumen** (client-side Wasm SPAs on [[`ext/browser`|Ext-Browser-Wasm]]).
+**Tarmac** is Terrane's unified, compile-time verified view & template engine shared across **[[Pave|Pave-Web-Framework]]** (Web · Desktop · Mobile) and **[[Slipform|Slipform]]** (`ext/slipform` Static Site Generator).
 
 Any Tarmac template placed in `<plate>/views/` with a compound `.trn.<ext>` extension (`.trn.html`, `.trn.xml`, `.trn.rss`, `.trn.atom`, `.trn.svg`, `.trn.txt`, `.trn.md`, `.trn.json`) is automatically compiled at build time into a **dependency-free, `Only: alloc`, Z3-verified** Terrane module `<plate>/views/<name>` exporting:
 
@@ -9,11 +9,11 @@ Any Tarmac template placed in `<plate>/views/` with a compound `.trn.<ext>` exte
 
 > **Why `.trn.html`?** Just like `.trn.v.md` distinguishes human-authored VerifiedMark specs from plain Markdown, `.trn.<ext>` distinguishes Tarmac templates from plain static HTML/XML/SVG files so **Tree-sitter (`editors/tree-sitter-tarmac/`)**, **VS Code (`editors/terrane-vscode/`)**, **GitHub Linguist**, and **`terrane lsp`** attach unambiguously without hijacking static `.html` pages. `views/notes.trn.html` compiles directly to `<plate>/views/notes`.
 
-Because compiled Tarmac views require **only `alloc`** and have zero dependency on `ext/pave`, the exact same template syntax works seamlessly across all three Terrane web architectures:
+Because compiled Tarmac views require **only `alloc`** and have zero dependency on `ext/pave`, the exact same template syntax works seamlessly across Terrane web and static-site architectures:
 
 - **Pave (`ext/pave`):** Server-rendered HTML responses, HATEOAS partials, SSE fragments, and desktop/mobile WebViews.
 - **Slipform (`ext/slipform`):** Build-time static HTML docs portals, blogs, `sitemap.xml`, and RSS/Atom feeds (dogfooded by Terrane's own [`site/builder/`](../site/builder/)).
-- **Bitumen (`ext/browser` Wasm SPAs):** Client-side `Only: alloc, dom` modules rendering typed HTML fragments directly into the browser DOM via `ext/browser/dom`.
+- **Browser Wasm (`ext/browser`):** Client-side `Only: alloc, dom` modules rendering typed HTML fragments directly into the browser DOM via `ext/browser/dom`.
 
 Because Tarmac templates compile down to verified `.trn` code, **HTML tag balance, attribute quoting, URL scheme safety, `@include` path confinement, `@asset` existence, and `@svg` script rejection are all verified at compile time**—before your server, static site generator, or browser binary ever runs.
 
