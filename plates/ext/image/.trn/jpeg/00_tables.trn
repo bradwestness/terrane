@@ -1,0 +1,218 @@
+; JPEG tables, bit reader, and signed-i16 coefficient buffer helpers (`ext/image/jpeg`, part 00).
+(module ext/image/jpeg
+  (use ext/image/core as ic)
+
+  ; Zigzag index (0..63) -> natural 8x8 index (0..63), 1 byte each.
+  (const ZIGZAG bytes "\x00\x01\x08\x10\x09\x02\x03\x0a\x11\x18\x20\x19\x12\x0b\x04\x05\x0c\x13\x1a\x21\x28\x30\x29\x22\x1b\x14\x0d\x06\x07\x0e\x15\x1c\x23\x2a\x31\x38\x39\x32\x2b\x24\x1d\x16\x0f\x17\x1e\x25\x2c\x33\x3a\x3b\x34\x2d\x26\x1f\x27\x2e\x35\x3c\x3d\x36\x2f\x37\x3e\x3f")
+
+  ; Bit-reader state `bs` (len >= 6):
+  ; bs[0] = byte pos, bs[1] = bit buffer (MSB-aligned in low bcnt bits),
+  ; bs[2] = bcnt (0..56), bs[3] = eobrun, bs[4] = rst_left, bs[5] = seen_marker
+  (const BS_POS i64 0)
+  (const BS_BUF i64 1)
+  (const BS_CNT i64 2)
+  (const BS_EOB i64 3)
+  (const BS_RST i64 4)
+  (const BS_MRK i64 5)
+
+  (fn pow2_16
+    (params (val n i64))
+    (eff)
+    (req (and (ge n 0) (le n 16)))
+    (ens (and (ge result 1) (le result 65536)))
+    (ret i64)
+    (body
+      (if (eq n 16) (then (ret 65536)))
+      (let_mut r 1)
+      (let_mut m n)
+      (if (ge m 8) (then (set r (mul r 256)) (set m (sub m 8))))
+      (if (ge m 4) (then (set r (mul r 16)) (set m (sub m 4))))
+      (if (ge m 2) (then (set r (mul r 4)) (set m (sub m 2))))
+      (if (ge m 1) (then (set r (mul r 2))))
+      (ret r)))
+
+  (fn pow2_31
+    (params (val n i64))
+    (eff)
+    (req (and (ge n 0) (le n 31)))
+    (ens (and (ge result 1) (le result 2147483648)))
+    (ret i64)
+    (body
+      (let_mut r 1)
+      (let_mut m n)
+      (if (ge m 16) (then (set r (mul r 65536)) (set m (sub m 16))))
+      (if (ge m 8) (then (set r (mul r 256)) (set m (sub m 8))))
+      (if (ge m 4) (then (set r (mul r 16)) (set m (sub m 4))))
+      (if (ge m 2) (then (set r (mul r 4)) (set m (sub m 2))))
+      (if (ge m 1) (then (set r (mul r 2))))
+      (ret r)))
+
+  (fn u16_be
+    (params (ref b bytes) (val off i64))
+    (eff)
+    (req (and (ge off 0) (le (add off 2) (len b))))
+    (ens (and (ge result 0) (le result 65535)))
+    (ret i64)
+    (body (ret (add (mul (load_u8 b off) 256) (load_u8 b (add off 1))))))
+
+  (fn clamp_i16
+    (params (val v i64))
+    (eff)
+    (ens (and (ge result -32768) (le result 32767)))
+    (ret i64)
+    (body
+      (if (lt v -32768) (then (ret -32768)))
+      (if (gt v 32767) (then (ret 32767)))
+      (ret v)))
+
+  (fn get_coef
+    (params (ref cbuf bytes) (val blk i64) (val k i64))
+    (eff)
+    (req (and (ge blk 0) (ge k 0) (lt k 64)))
+    (ens (and (ge result -32768) (le result 32767)))
+    (ret i64)
+    (body
+      (if (gt blk 524287) (then (ret 0)))
+      (let off (mul (add (mul blk 64) k) 2))
+      (if (gt (add off 2) (len cbuf)) (then (ret 0)))
+      (let u (add (load_u8 cbuf off) (mul (load_u8 cbuf (add off 1)) 256)))
+      (if (ge u 32768) (then (ret (sub u 65536))))
+      (ret u)))
+
+  (fn set_coef
+    (params (mut cbuf bytes) (val blk i64) (val k i64) (val v i64))
+    (eff)
+    (req (and (ge blk 0) (ge k 0) (lt k 64)))
+    (ret unit)
+    (body
+      (if (gt blk 524287) (then (ret unit)))
+      (let off (mul (add (mul blk 64) k) 2))
+      (if (gt (add off 2) (len cbuf)) (then (ret unit)))
+      (let cv (call clamp_i16 v))
+      (let u (select (lt cv 0) (add cv 65536) cv))
+      (store_u8 cbuf off (rem u 256))
+      (store_u8 cbuf (add off 1) (div u 256))
+      (ret unit)))
+
+  (fn bs_fill
+    (params (ref src bytes) (val end i64) (mut bs buf))
+    (eff)
+    (req (and (ge end 0) (le end (len src)) (ge (len bs) 6)))
+    (ret unit)
+    (body
+      (let_mut pos (load bs BS_POS))
+      (let_mut bbuf (load bs BS_BUF))
+      (let_mut bcnt (load bs BS_CNT))
+      (let_mut mrk (load bs BS_MRK))
+      (if (or (lt pos 0) (gt pos end)) (then (set pos end)))
+      (if (or (lt bcnt 0) (gt bcnt 31) (lt bbuf 0) (ge bbuf 4294967296))
+        (then (set bcnt 0) (set bbuf 0)))
+      (let_mut steps 0)
+      (while (inv (and (ge steps 0) (le steps 4) (ge pos 0) (le pos end)
+                       (ge bcnt 0) (le bcnt 31) (ge bbuf 0) (lt bbuf 4294967296)))
+        (decreases (sub 4 steps))
+        (and (lt bcnt 24) (lt steps 4))
+        (set steps (add steps 1))
+        (let lo24 (rem bbuf 16777216))
+        (if (or (ne mrk 0) (ge pos end))
+          (then
+            (set bbuf (mul lo24 256))
+            (set bcnt (add bcnt 8)))
+          (else
+            (let b (load_u8 src pos))
+            (set pos (add pos 1))
+            (if (eq b 255)
+              (then
+                (while (inv (and (ge pos 0) (le pos end))) (decreases (sub end pos))
+                  (and (lt pos end) (eq (load_u8 src pos) 255))
+                  (set pos (add pos 1)))
+                (if (ge pos end)
+                  (then (set mrk 217) (set bbuf (mul lo24 256)) (set bcnt (add bcnt 8)))
+                  (else
+                    (let nb (load_u8 src pos))
+                    (set pos (add pos 1))
+                    (if (eq nb 0)
+                      (then
+                        (set bbuf (add (mul lo24 256) 255))
+                        (set bcnt (add bcnt 8)))
+                      (else
+                        (set mrk nb)
+                        (set bbuf (mul lo24 256))
+                        (set bcnt (add bcnt 8)))))))
+              (else
+                (set bbuf (add (mul lo24 256) b))
+                (set bcnt (add bcnt 8)))))))
+      (store bs BS_POS pos)
+      (store bs BS_BUF bbuf)
+      (store bs BS_CNT bcnt)
+      (store bs BS_MRK mrk)
+      (ret unit)))
+
+  (fn bs_read_bits
+    (params (ref src bytes) (val end i64) (mut bs buf) (val nb i64))
+    (eff)
+    (req (and (ge end 0) (le end (len src)) (ge (len bs) 6) (ge nb 0) (le nb 16)))
+    (ens (and (ge result 0) (le result 65535)))
+    (ret i64)
+    (body
+      (if (eq nb 0) (then (ret 0)))
+      (let c0 (load bs BS_CNT))
+      (if (lt c0 nb) (then (do (call bs_fill src end bs))))
+      (let bcnt (load bs BS_CNT))
+      (if (or (lt bcnt nb) (gt bcnt 31)) (then (ret 0)))
+      (let bbuf (load bs BS_BUF))
+      (if (or (lt bbuf 0) (ge bbuf 4294967296)) (then (ret 0)))
+      (let shift (sub bcnt nb))
+      (let p_sh (call pow2_31 shift))
+      (let p_nb (call pow2_16 nb))
+      (let val (rem (div bbuf p_sh) p_nb))
+      (store bs BS_CNT shift)
+      (ret val)))
+
+  (fn jpg_extend
+    (params (val v i64) (val nb i64))
+    (eff)
+    (req (and (ge v 0) (le v 65535) (ge nb 0) (le nb 16)))
+    (ens (and (ge result -65535) (le result 65535)))
+    (ret i64)
+    (body
+      (if (eq nb 0) (then (ret 0)))
+      (let half (call pow2_16 (sub nb 1)))
+      (if (lt v half) (then (ret (sub v (sub (call pow2_16 nb) 1)))))
+      (ret v)))
+
+  (fn bs_consume_restart
+    (params (ref src bytes) (val end i64) (mut bs buf))
+    (eff)
+    (req (and (ge end 0) (le end (len src)) (ge (len bs) 6)))
+    (ret unit)
+    (body
+      (let mrk (load bs BS_MRK))
+      (if (and (ge mrk 208) (le mrk 215))
+        (then
+          (store bs BS_BUF 0)
+          (store bs BS_CNT 0)
+          (store bs BS_MRK 0)
+          (ret unit)))
+      (store bs BS_BUF 0)
+      (store bs BS_CNT 0)
+      (let_mut pos (load bs BS_POS))
+      (if (or (lt pos 0) (gt pos end)) (then (set pos end)))
+      (while (inv (and (ge pos 0) (le pos end))) (decreases (sub end pos)) (lt pos end)
+        (let p0 pos)
+        (if (eq (load_u8 src pos) 255)
+          (then
+            (set pos (add pos 1))
+            (while (inv (and (ge pos (add p0 1)) (le pos end))) (decreases (sub end pos))
+              (and (lt pos end) (eq (load_u8 src pos) 255))
+              (set pos (add pos 1)))
+            (if (lt pos end)
+              (then
+                (let m (load_u8 src pos))
+                (set pos (add pos 1))
+                (if (and (ge m 208) (le m 215)) (then (break)))
+                (if (ne m 0) (then (store bs BS_MRK m) (break))))))
+          (else (set pos (add pos 1)))))
+      (store bs BS_POS pos)
+      (ret unit)))
+)

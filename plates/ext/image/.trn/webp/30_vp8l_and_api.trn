@@ -1,0 +1,376 @@
+; Lossless VP8L WebP encoder (RGBA alpha + Subtract-Green + canonical prefix coding) and unified API (`ext/image/webp`, part 30).
+(module ext/image/webp
+  ; LSB-first bit writer `lw` (len >= 2): lw[0] = bit_buf, lw[1] = bit_cnt (0..32)
+  (fn lw_put
+    (params (mut lw buf) (mut out sb::StrBuf) (val bits i64) (val nbits i64))
+    (eff alloc)
+    (req (and (ge (len lw) 2) (ge nbits 0) (le nbits 24)))
+    (ret unit)
+    (body
+      (let b0 (load lw 0))
+      (let c0 (load lw 1))
+      (let_mut bbuf (select (lt b0 0) 0 (select (gt b0 4294967295) 4294967295 b0)))
+      (let_mut bcnt (select (lt c0 0) 0 (select (gt c0 32) 32 c0)))
+      (let mask (sub (shl 1 nbits) 1))
+      (set bbuf (bor bbuf (shl (band bits mask) bcnt)))
+      (set bcnt (add bcnt nbits))
+      (let_mut steps 0)
+      (while (inv (and (ge steps 0) (le steps 8) (ge bcnt 0) (le bcnt 56)))
+        (decreases (sub 8 steps))
+        (and (ge bcnt 8) (lt steps 8))
+        (set steps (add steps 1))
+        (do (call sb::str_buf_push_u8 out (band bbuf 255)))
+        (set bbuf (shr_u bbuf 8))
+        (set bcnt (sub bcnt 8)))
+      (store lw 0 bbuf)
+      (store lw 1 bcnt)
+      (ret unit)))
+
+  (fn lw_flush
+    (params (mut lw buf) (mut out sb::StrBuf))
+    (eff alloc)
+    (req (ge (len lw) 2))
+    (ret unit)
+    (body
+      (let c0 (load lw 1))
+      (if (gt c0 0) (then (do (call sb::str_buf_push_u8 out (band (load lw 0) 255)))))
+      (store lw 0 0) (store lw 1 0)
+      (ret unit)))
+
+  ; Emits a VP8L prefix code for an alphabet of `nsyms` (`256` or `280` or `40`):
+  ; - If 0..1 symbols have non-zero freq: emits VP8L simple 1-symbol code (10 bits total!)
+  ; - If 2 symbols have non-zero freq: emits VP8L simple 2-symbol code (18 bits total!)
+  ; - Otherwise: emits uniform 8-bit fixed-length normal prefix code (every symbol 0..255 gets length 8;
+  ;   for Green alphabet 280, symbols 0..255 get length 8 and 256..279 get length 0!)
+  ; Writes per-symbol (bit_len, rev_code) into `lens[0..nsyms]` and `codes[0..nsyms]`.
+  (fn rev_bits_n
+    (params (val v i64) (val nbits i64))
+    (eff)
+    (req (and (ge v 0) (le v 511) (ge nbits 1) (le nbits 9)))
+    (ens (and (ge result 0) (le result 511)))
+    (ret i64)
+    (body
+      (let_mut r 0) (let_mut i 0)
+      (while (inv (and (ge i 0) (le i nbits) (ge r 0) (le r 511))) (decreases (sub nbits i)) (lt i nbits)
+        (let bit (band (shr_u v i) 1))
+        (let rlo (rem r 256))
+        (set r (add (mul rlo 2) (select (ne bit 0) 1 0)))
+        (set i (add i 1)))
+      (ret r)))
+
+  ; Emits the Kraft-exact VP8L Green prefix code (0..255 = len 9, 256..271 = len 5 for LZ77 lengths 1..256).
+  (fn vp8l_write_green_lz_code
+    (params (mut lw buf) (mut out sb::StrBuf) (mut lens buf) (mut codes buf))
+    (eff alloc)
+    (req (and (ge (len lw) 2) (ge (len lens) 280) (ge (len codes) 280)))
+    (ret unit)
+    (body
+      ; Code-length alphabet order (13 entries): 17,18,0,1,2,3,4,5(idx7),16(idx8),6,7,8,9(idx12)
+      ; Assign cl[16]=1 (code 0b0), cl[5]=2 (code 0b10 -> LSB 0b01 = 1), cl[9]=2 (code 0b11 -> LSB 0b11 = 3).
+      (do (call lw_put lw out 0 1))  ; is_simple = 0
+      (do (call lw_put lw out 9 4))  ; num_code_lengths = 9 + 4 = 13
+      (let_mut ci 0)
+      (while (inv (and (ge ci 0) (le ci 13))) (decreases (sub 13 ci)) (lt ci 13)
+        (let cl (select (eq ci 8) 1 (select (or (eq ci 7) (eq ci 12)) 2 0)))
+        (do (call lw_put lw out cl 3))
+        (set ci (add ci 1)))
+      ; max_symbol = 48 tokens (48 - 2 = 46 in 8 bits): 256 lengths of 9 + 16 lengths of 5.
+      (do (call lw_put lw out 1 1))
+      (do (call lw_put lw out 3 3))
+      (do (call lw_put lw out 46 8))
+      ; 256 lengths of 9: sym 9 (code 3, 2b) + 42*(sym 16=0, 1b + 3, 2b) + 1*(sym 16=0, 1b + 0, 2b)
+      (do (call lw_put lw out 3 2))
+      (let_mut rep 0)
+      (while (inv (and (ge rep 0) (le rep 42))) (decreases (sub 42 rep)) (lt rep 42)
+        (do (call lw_put lw out 0 1))
+        (do (call lw_put lw out 3 2))
+        (set rep (add rep 1)))
+      (do (call lw_put lw out 0 1))
+      (do (call lw_put lw out 0 2))
+      ; 16 lengths of 5: sym 5 (code 1, 2b) + 2*(sym 16=0, 1b + 3, 2b) + 1*(sym 16=0, 1b + 0, 2b)
+      (do (call lw_put lw out 1 2))
+      (do (call lw_put lw out 0 1)) (do (call lw_put lw out 3 2))
+      (do (call lw_put lw out 0 1)) (do (call lw_put lw out 3 2))
+      (do (call lw_put lw out 0 1)) (do (call lw_put lw out 0 2))
+      ; Canonical codes: len 5 (syms 256..271 -> 0..15), len 9 (syms 0..255 -> 256..511)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i 256))) (decreases (sub 256 i)) (lt i 256)
+        (store lens i 9)
+        (store codes i (call rev_bits_n (add 256 i) 9))
+        (set i (add i 1)))
+      (set i 0)
+      (while (inv (and (ge i 0) (le i 16))) (decreases (sub 16 i)) (lt i 16)
+        (store lens (add 256 i) 5)
+        (store codes (add 256 i) (call rev_bits_n i 5))
+        (set i (add i 1)))
+      (ret unit)))
+
+  ; Emits a VP8L LZ77 match of `run_len` (`2..256`) pixels at distance symbol `dist_sym` (`0`=above, `1`=left).
+  (fn vp8l_emit_lz_match
+    (params (mut lw buf) (mut out sb::StrBuf) (ref lg buf) (ref cg buf) (val run_len i64) (val dist_sym i64))
+    (eff alloc)
+    (req (and (ge (len lw) 2) (ge (len lg) 280) (ge (len cg) 280)
+              (ge run_len 2) (le run_len 256) (ge dist_sym 0) (le dist_sym 1)))
+    (ret unit)
+    (body
+      (let_mut code 0) (let_mut eb 0) (let_mut ev 0)
+      (if (le run_len 4)
+        (then (set code (sub run_len 1)))
+        (else
+          (let lm1 (sub run_len 1))
+          (let_mut k 2)
+          (while (inv (and (ge k 2) (le k 8))) (decreases (sub 8 k))
+            (and (lt k 8) (ge lm1 (shl 1 (add k 1))))
+            (set k (add k 1)))
+          (set eb (sub k 1))
+          (let half (band (shr_u lm1 eb) 1))
+          (set code (add (mul k 2) half))
+          (set ev (band lm1 (sub (shl 1 eb) 1)))))
+      (let sym (add 256 code))
+      (if (and (ge sym 256) (lt sym 272))
+        (then
+          (let gl (load lg sym))
+          (if (and (gt gl 0) (le gl 15)) (then (do (call lw_put lw out (load cg sym) gl))))
+          (if (and (gt eb 0) (le eb 12)) (then (do (call lw_put lw out ev eb))))
+          ; Distance alphabet is simple 2-symbol code (0=above, 1=left) -> 1 bit!
+          (do (call lw_put lw out dist_sym 1))))
+      (ret unit)))
+
+  (fn vp8l_match_run
+    (params (ref px bytes) (val p i64) (val npix i64) (val off i64))
+    (eff)
+    (req (and (ge p 0) (le p npix) (ge off 1) (le off p) (eq (len px) (mul npix 4))))
+    (ens (and (ge result 0) (le result 256) (le (add p result) npix)))
+    (ret i64)
+    (body
+      (let lim0 (sub npix p))
+      (let lim (select (gt lim0 256) 256 lim0))
+      (let_mut k 0)
+      (while (inv (and (ge k 0) (le k lim))) (decreases (sub lim k)) (lt k lim)
+        (let a (mul (add p k) 4))
+        (let b (mul (sub (add p k) off) 4))
+        (if (or (ne (load_u8 px a) (load_u8 px b))
+                (ne (load_u8 px (add a 1)) (load_u8 px (add b 1)))
+                (ne (load_u8 px (add a 2)) (load_u8 px (add b 2)))
+                (ne (load_u8 px (add a 3)) (load_u8 px (add b 3))))
+          (then (break)))
+        (set k (add k 1)))
+      (ret k)))
+
+  (fn rev_bits8
+    (params (val v i64))
+    (eff)
+    (req (and (ge v 0) (le v 255)))
+    (ens (and (ge result 0) (le result 255)))
+    (ret i64)
+    (body (ret (band (call rev_bits_n v 8) 255))))
+
+  (fn vp8l_write_channel_code
+    (params (mut lw buf) (mut out sb::StrBuf) (ref freq buf) (val nsyms i64) (mut lens buf) (mut codes buf))
+    (eff alloc)
+    (req (and (ge (len lw) 2) (ge nsyms 40) (le nsyms 280)
+              (ge (len freq) nsyms) (ge (len lens) nsyms) (ge (len codes) nsyms)))
+    (ret unit)
+    (body
+      (let_mut nz_cnt 0) (let_mut s0 0) (let_mut s1 0)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i nsyms) (ge nz_cnt 0) (le nz_cnt i) (ge s0 0) (lt s0 nsyms) (ge s1 0) (lt s1 nsyms)))
+        (decreases (sub nsyms i)) (lt i nsyms)
+        (store lens i 0) (store codes i 0)
+        (if (gt (load freq i) 0)
+          (then
+            (if (eq nz_cnt 0) (then (set s0 i)))
+            (if (eq nz_cnt 1) (then (set s1 i)))
+            (set nz_cnt (add nz_cnt 1))))
+        (set i (add i 1)))
+      (if (le nz_cnt 1)
+        (then
+          ; Simple 1-symbol code: is_simple=1 (1b), num_syms-1=0 (1b), is_first_8bits (1b), sym (1b or 8b)
+          (do (call lw_put lw out 1 1))
+          (do (call lw_put lw out 0 1))
+          (if (le s0 1)
+            (then (do (call lw_put lw out 0 1)) (do (call lw_put lw out s0 1)))
+            (else (do (call lw_put lw out 1 1)) (do (call lw_put lw out s0 8))))
+          (store lens s0 0) (store codes s0 0)
+          (ret unit)))
+      (if (and (eq nz_cnt 2) (le s0 255) (le s1 255))
+        (then
+          ; Simple 2-symbol code: is_simple=1 (1b), num_syms-1=1 (1b), is_first_8bits=1 (1b), s0 (8b), s1 (8b)
+          (do (call lw_put lw out 1 1))
+          (do (call lw_put lw out 1 1))
+          (do (call lw_put lw out 1 1))
+          (do (call lw_put lw out s0 8))
+          (do (call lw_put lw out s1 8))
+          (store lens s0 1) (store codes s0 0)
+          (store lens s1 1) (store codes s1 1)
+          (ret unit)))
+      (if (lt nsyms 256) (then (ret unit)))
+      ; Normal prefix code: emit code-length-code that gives length 8 to symbols 0..255 using RLE symbol 16!
+      ; Code-length alphabet order (19 entries): 17, 18, 0, 1, 2, 3, 4, 5, 16, 6, 7, 8, ...
+      ; We only need 2 code-length symbols: sym 8 (value 8) and sym 16 (repeat prev 3..6 times)!
+      ; In the VP8L code-length order: index 8 = sym 16, index 11 = sym 8 -> num_code_lengths = 12 (emit 12-4 = 8 in 4 bits).
+      ; Assign code_length_code_lengths[8] = 1 (code 0 = sym 16), code_length_code_lengths[11] = 1 (code 1 = sym 8).
+      ; Wait: canonical order puts lower symbol index FIRST: sym 8 (code 0, len 1) and sym 16 (code 1, len 1)!
+      (do (call lw_put lw out 0 1))  ; is_simple = 0 (normal)
+      (do (call lw_put lw out 8 4))  ; num_code_lengths = 8 + 4 = 12
+      ; Emit 12 3-bit code-length-code-lengths: indices 0..7 = 0, idx 8 (sym 16) = 1, idx 9..10 = 0, idx 11 (sym 8) = 1
+      (let_mut ci 0)
+      (while (inv (and (ge ci 0) (le ci 12))) (decreases (sub 12 ci)) (lt ci 12)
+        (let cl (select (or (eq ci 8) (eq ci 11)) 1 0))
+        (do (call lw_put lw out cl 3))
+        (set ci (add ci 1)))
+      ; use_max_symbol = 1 (1b), length_nbits = 3 (8 bits -> max_symbol = 44 tokens -> emit 44-2 = 42 in 8 bits!)
+      ; 44 code-length tokens (1 literal sym 8 + 42*6 + 1*3 = 256 lengths) stop cleanly before 256..279!
+      (do (call lw_put lw out 1 1))
+      (do (call lw_put lw out 3 3))   ; (3*2 + 2) = 8 bits for max_symbol_minus_2
+      (do (call lw_put lw out 42 8))  ; max_symbol = 44 code-length tokens
+      ; Emit sym 8 once (code 0, 1 bit), then 42 repeats of 6 (42*6 = 252) + 1 repeat of 3 = 1 + 252 + 3 = 256!
+      (do (call lw_put lw out 0 1))   ; sym 8 -> len 8 for symbol 0
+      (let_mut rep 0)
+      (while (inv (and (ge rep 0) (le rep 42))) (decreases (sub 42 rep)) (lt rep 42)
+        (do (call lw_put lw out 1 1)) ; sym 16 (repeat prev)
+        (do (call lw_put lw out 3 2)) ; 3 + 3 = 6 repeats
+        (set rep (add rep 1)))
+      (do (call lw_put lw out 1 1))   ; sym 16
+      (do (call lw_put lw out 0 2))   ; 0 + 3 = 3 repeats -> total 256!
+      ; Populate lookup table: every symbol 0..255 has len=8 and code=rev_bits8(s)
+      (set i 0)
+      (while (inv (and (ge i 0) (le i 256))) (decreases (sub 256 i)) (lt i 256)
+        (store lens i 8)
+        (store codes i (call rev_bits8 i))
+        (set i (add i 1)))
+      (ret unit)))
+
+  (fn frame_vp8l_riff
+    (params (ref payload bytes))
+    (eff alloc)
+    (ens (ge (len result) 20))
+    (ret bytes)
+    (body
+      (let plen0 (len payload))
+      (let plen (select (gt plen0 60000000) 60000000 plen0))
+      (let pad (band plen 1))
+      (let riff_sz (add 12 (add plen pad)))
+      (let out (alloc_bytes (add 20 (add plen pad))))
+      (store_u8 out 0 82) (store_u8 out 1 73) (store_u8 out 2 70) (store_u8 out 3 70)
+      (do (call store_u32_le_at out 4 riff_sz))
+      (store_u8 out 8 87) (store_u8 out 9 69) (store_u8 out 10 66) (store_u8 out 11 80)
+      (store_u8 out 12 86) (store_u8 out 13 80) (store_u8 out 14 56) (store_u8 out 15 76)
+      (do (call store_u32_le_at out 16 plen))
+      (if (gt plen 0) (then (copy_bytes out 20 payload 0 plen)))
+      (ret out)))
+
+  (fn webp_encode_vp8l
+    (params (ref img ic::Image))
+    (eff alloc)
+    (ens (and (implies (not (get img ok)) (eq (len result) 0))
+              (implies (and (get img ok) (ge (get img width) 1) (le (get img width) 4096)
+                            (ge (get img height) 1) (le (get img height) 4096)
+                            (eq (len (get img rgba)) (mul (mul (get img width) (get img height)) 4)))
+                       (ge (len result) 20))))
+    (ret bytes)
+    (body
+      (if (not (get img ok)) (then (ret (alloc_bytes 0))))
+      (let w (get img width)) (let h (get img height))
+      (let px (get img rgba))
+      (if (or (lt w 1) (gt w 4096) (lt h 1) (gt h 4096)
+              (ne (len px) (mul (mul w h) 4)))
+        (then (ret (alloc_bytes 0))))
+      (let npix (mul w h))
+      (let fg (alloc 280)) (let fr (alloc 256)) (let fb (alloc 256)) (let fa (alloc 256)) (let fd (alloc 40))
+      (let_mut p 0)
+      (while (inv (and (ge p 0) (le p npix))) (decreases (sub npix p)) (lt p npix)
+        (let o (mul p 4))
+        (let r0 (load_u8 px o)) (let g0 (load_u8 px (add o 1)))
+        (let b0 (load_u8 px (add o 2))) (let a0 (load_u8 px (add o 3)))
+        ; Subtract-Green transform: r' = (r - g) & 255, b' = (b - g) & 255
+        (let rt (band (sub (add r0 256) g0) 255))
+        (let bt (band (sub (add b0 256) g0) 255))
+        (store fg g0 1) (store fr rt 1) (store fb bt 1) (store fa a0 1)
+        (set p (add p 1)))
+      (let lg (alloc 280)) (let cg (alloc 280))
+      (let lr (alloc 256)) (let cr (alloc 256))
+      (let lb (alloc 256)) (let cb (alloc 256))
+      (let la (alloc 256)) (let ca (alloc 256))
+      (let ld (alloc 40))  (let cd (alloc 40))
+      (let lw (alloc 2)) (store lw 0 0) (store lw 1 0)
+      (let body_sb (call sb::str_buf_new 65536))
+      ; VP8L header: signature 0x2f, 14b (w-1), 14b (h-1), 1b alpha_is_used=1, 3b version=0
+      (do (call sb::str_buf_push_u8 body_sb 47))
+      (let hdr (bor (sub w 1) (bor (shl (sub h 1) 14) (shl 1 28))))
+      (do (call push_u32_le body_sb hdr))
+      ; Transform: 1 (has transform), 2 (SUBTRACT_GREEN = 0b10), 0 (end transforms)
+      (do (call lw_put lw body_sb 1 1))
+      (do (call lw_put lw body_sb 2 2))
+      (do (call lw_put lw body_sb 0 1))
+      ; color_cache_used = 0, use_meta_huffman = 0
+      (do (call lw_put lw body_sb 0 1))
+      (do (call lw_put lw body_sb 0 1))
+      ; 5 prefix codes: Green(280 with LZ77 lengths 1..256), Red(256), Blue(256), Alpha(256), Distance(2: 0=above, 1=left)
+      (store fd 0 1) (store fd 1 1)
+      (do (call vp8l_write_green_lz_code lw body_sb lg cg))
+      (do (call vp8l_write_channel_code lw body_sb fr 256 lr cr))
+      (do (call vp8l_write_channel_code lw body_sb fb 256 lb cb))
+      (do (call vp8l_write_channel_code lw body_sb fa 256 la ca))
+      (do (call vp8l_write_channel_code lw body_sb fd 40 ld cd))
+      ; Encode pixels with horizontal (left, dist=1) + vertical (above, dist=w) LZ77 RLE back-references!
+      (set p 0)
+      (while (inv (and (ge p 0) (le p npix))) (decreases (sub npix p)) (lt p npix)
+        (let_mut best_l 0) (let_mut best_d 1)
+        (if (ge p 1)
+          (then
+            (let rl (call vp8l_match_run px p npix 1))
+            (if (gt rl best_l) (then (set best_l rl) (set best_d 1)))))
+        (if (ge p w)
+          (then
+            (let ra (call vp8l_match_run px p npix w))
+            (if (gt ra best_l) (then (set best_l ra) (set best_d 0)))))
+        (if (ge best_l 2)
+          (then
+            (do (call vp8l_emit_lz_match lw body_sb lg cg best_l best_d))
+            (set p (add p best_l)))
+          (else
+            (let o (mul p 4))
+            (let r0 (load_u8 px o)) (let g0 (load_u8 px (add o 1)))
+            (let b0 (load_u8 px (add o 2))) (let a0 (load_u8 px (add o 3)))
+            (let rt (band (sub (add r0 256) g0) 255))
+            (let bt (band (sub (add b0 256) g0) 255))
+            (let gl (load lg g0)) (if (and (gt gl 0) (le gl 15)) (then (do (call lw_put lw body_sb (load cg g0) gl))))
+            (let rl (load lr rt)) (if (and (gt rl 0) (le rl 15)) (then (do (call lw_put lw body_sb (load cr rt) rl))))
+            (let bl (load lb bt)) (if (and (gt bl 0) (le bl 15)) (then (do (call lw_put lw body_sb (load cb bt) bl))))
+            (let al (load la a0)) (if (and (gt al 0) (le al 15)) (then (do (call lw_put lw body_sb (load ca a0) al))))
+            (set p (add p 1)))))
+      (do (call lw_flush lw body_sb))
+      (ret (call frame_vp8l_riff (call sb::str_buf_finish body_sb)))))
+
+  (fn webp_encode
+    (params (ref img ic::Image) (val quality i64))
+    (eff alloc)
+    (req (and (ge quality 1) (le quality 100)))
+    (ens (and (implies (not (get img ok)) (eq (len result) 0))
+              (implies (and (get img ok) (ge (get img width) 1) (le (get img width) 4096)
+                            (ge (get img height) 1) (le (get img height) 4096)
+                            (eq (len (get img rgba)) (mul (mul (get img width) (get img height)) 4)))
+                       (ge (len result) 20))))
+    (ret bytes)
+    (body
+      (if (not (get img ok)) (then (ret (alloc_bytes 0))))
+      (if (call ic::image_has_alpha img) (then (ret (call webp_encode_vp8l img))))
+      (ret (call webp_encode_vp8 img quality))))
+
+  (fn image_decode
+    (params (ref data bytes))
+    (eff alloc)
+    (ens (or (not (get result ok))
+             (and (ge (get result width) 1) (ge (get result height) 1)
+                  (eq (len (get result rgba)) (mul (mul (get result width) (get result height)) 4)))))
+    (ret ic::Image)
+    (body
+      (let n (len data))
+      (if (and (ge n 8) (eq (load_u8 data 0) 137) (eq (load_u8 data 1) 80)
+               (eq (load_u8 data 2) 78) (eq (load_u8 data 3) 71))
+        (then (ret (call png::png_decode data))))
+      (if (and (ge n 4) (eq (load_u8 data 0) 255) (eq (load_u8 data 1) 216))
+        (then (ret (call jpg::jpeg_decode data))))
+      (ret (call ic::image_invalid))))
+)

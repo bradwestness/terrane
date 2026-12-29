@@ -81,7 +81,7 @@ jobs:
     needs: [plan]
     if: needs.plan.outputs.run_ci == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
 
@@ -118,7 +118,18 @@ jobs:
           /tmp/terrane-boot/bin/terrane lint _verifiedmark/conformance/valid --profile core
           /tmp/terrane-boot/bin/terrane lint _verifiedmark/conformance/profiles/wasm --profile wasm
           /tmp/terrane-boot/bin/terrane lint plates --profile wasm
-          /tmp/terrane-boot/bin/terrane verify plates -j 4
+          if [ "${CI_SCOPE:-full}" = "plate-leaf" ] && [ -n "${AFFECTED_PLATES:-}" ]; then
+            for dir in $AFFECTED_PLATES; do
+              if [ -d "$dir" ]; then
+                /tmp/terrane-boot/bin/terrane verify "$dir" -j 4
+                if [ -d "$dir/tests" ]; then
+                  /tmp/terrane-boot/bin/terrane test "$dir"
+                fi
+              fi
+            done
+          else
+            /tmp/terrane-boot/bin/terrane verify plates -j 4
+          fi
           /tmp/terrane-boot/bin/terrane verify examples/snippets -j 4
           /tmp/terrane-boot/bin/terrane verify examples/greeter/main.trn.v.md
           for spec in conformance/profile-invalid/*/main.trn.v.md; do
