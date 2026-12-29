@@ -52,6 +52,17 @@
       (if (not (call tstr::contains body_html "<a href=\"#\">bad</a>")) (then (ret false)))
       (if (not (call tstr::contains body_html "<table class=\"booktabs\">")) (then (ret false)))
       (if (not (call tstr::contains body_html "<span class=\"tok-kw\">ret</span>")) (then (ret false)))
+      (if (not (call tstr::contains body_html "<span class=\"docs-code-lang\">terrane</span>")) (then (ret false)))
+      (let det_doc "Intro:\n<details>\n<summary>Under the hood: <code>.trn</code> & <script>x</script></summary>\n\n```lisp\n(ret 1)\n```\n\n</details>\n")
+      (let det_rec (call md::md_render_doc det_doc "" ""))
+      (let det_html (call md::md_record_field det_rec 3))
+      (if (not (call tstr::contains det_html "<details class=\"docs-details\"><summary>Under the hood: <code>.trn</code> &amp; &lt;script&gt;x&lt;/script&gt;</summary>")) (then (ret false)))
+      (if (not (call tstr::contains det_html "<span class=\"docs-code-lang\">terrane</span>")) (then (ret false)))
+      (if (not (call tstr::contains det_html "</details>")) (then (ret false)))
+      (if (call tstr::contains det_html "&lt;details&gt;") (then (ret false)))
+      (let f4_doc "````markdown\n```trn\n(ret 2)\n```\n````\n")
+      (let f4_html (call md::md_record_field (call md::md_render_doc f4_doc "" "") 3))
+      (if (not (call tstr::contains f4_html "```trn")) (then (ret false)))
       (ret true)))
 
   (fn test_sidebar_search_and_sitemap
