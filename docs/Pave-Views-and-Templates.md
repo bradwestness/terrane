@@ -2,12 +2,12 @@
 
 **Tarmac** is Terrane's unified, compile-time verified view & template engine shared across **[[Pave|Pave-Web-Framework]]** (Web · Desktop · Mobile), **[[Slipform|Slipform]]** (`ext/slipform` Static Site Generator), and **Bitumen** (client-side Wasm SPAs on [[`ext/browser`|Ext-Browser-Wasm]]).
 
-Any Tarmac template placed in `<plate>/views/` using the preferred compound `.tmc.<ext>` extension (`.tmc.html`, `.tmc.xml`, `.tmc.rss`, `.tmc.atom`, `.tmc.svg`, `.tmc.txt`, `.tmc.md`, `.tmc.json`) — or legacy bare extensions (`.html`, `.xml`, `.rss`, `.atom`, `.svg`, `.txt`, `.md`, `.json`) — is automatically compiled at build time into a **dependency-free, `Only: alloc`, Z3-verified** Terrane module `<plate>/views/<name>` exporting:
+Any Tarmac template placed in `<plate>/views/` with a compound `.trn.<ext>` extension (`.trn.html`, `.trn.xml`, `.trn.rss`, `.trn.atom`, `.trn.svg`, `.trn.txt`, `.trn.md`, `.trn.json`) is automatically compiled at build time into a **dependency-free, `Only: alloc`, Z3-verified** Terrane module `<plate>/views/<name>` exporting:
 
 - `render(p0, p1, ...) -> bytes`
 - `render_into(dst: bytes, cursor: buf, p0, p1, ...) -> bytes` (zero-copy append into an existing byte buffer)
 
-> **Why `.tmc.html`?** Just like `.trn.v.md` distinguishes human-authored VerifiedMark specs from plain Markdown, `.tmc.<ext>` distinguishes Tarmac templates from plain static HTML/XML/SVG files so **Tree-sitter (`editors/tree-sitter-tarmac/`)**, **VS Code (`editors/terrane-vscode/`)**, **GitHub Linguist**, and **`terrane lsp`** attach automatically without hijacking static `.html` pages. Both `views/notes.tmc.html` and `views/notes.html` compile to the exact same module path `<plate>/views/notes`.
+> **Why `.trn.html`?** Just like `.trn.v.md` distinguishes human-authored VerifiedMark specs from plain Markdown, `.trn.<ext>` distinguishes Tarmac templates from plain static HTML/XML/SVG files so **Tree-sitter (`editors/tree-sitter-tarmac/`)**, **VS Code (`editors/terrane-vscode/`)**, **GitHub Linguist**, and **`terrane lsp`** attach unambiguously without hijacking static `.html` pages. `views/notes.trn.html` compiles directly to `<plate>/views/notes`.
 
 Because compiled Tarmac views require **only `alloc`** and have zero dependency on `ext/pave`, the exact same template syntax works seamlessly across all three Terrane web architectures:
 
@@ -51,7 +51,7 @@ Declare template inputs on the first line using `<!-- @params ... -->`:
 
 Share a base HTML document across all pages without duplicating `<head>`, navigation, or footers. Layouts support up to **4 inheritance levels** and optional default fallbacks on `@yield`:
 
-**`views/layout.tmc.html`**
+**`views/layout.trn.html`**
 ```tarmac
 <!doctype html>
 <html lang="en">
@@ -61,14 +61,14 @@ Share a base HTML document across all pages without duplicating `<head>`, naviga
   <link rel="stylesheet" href="@asset('app.css')">
 </head>
 <body pave-boost="true">
-  @include('nav.tmc.html')
+  @include('nav.trn.html')
   <main id="main">@yield('body')</main>
   <footer>@yield('footer', 'Built with Pave')</footer>
 </body>
 </html>
 ```
 
-**`views/nav.tmc.html`**
+**`views/nav.trn.html`**
 ```tarmac
 <nav class="top-nav">
   <a href="/">Home</a>
@@ -76,10 +76,10 @@ Share a base HTML document across all pages without duplicating `<head>`, naviga
 </nav>
 ```
 
-**`views/notes.tmc.html`**
+**`views/notes.trn.html`**
 ```tarmac
 <!-- @params title: bytes, items: bytes, is_empty: bool -->
-@extends('layout.tmc.html')
+@extends('layout.trn.html')
 @slot('title'){{ title }} — Notes@endslot
 @slot('body')
 <section>
@@ -111,15 +111,15 @@ Calling `views/notes` from `.trn`:
 </details>
 
 Notice what happened automatically:
-1. `@extends('layout.tmc.html')` expanded `layout.tmc.html`, injecting `@slot('title')` and `@slot('body')` into `@yield(...)` and using `'Built with Pave'` for the unprovided `@yield('footer', ...)`.
-2. `@include('nav.tmc.html')` inlined `views/nav.tmc.html` at compile time (and rejects any `../` or absolute path traversal at compile time).
+1. `@extends('layout.trn.html')` expanded `layout.trn.html`, injecting `@slot('title')` and `@slot('body')` into `@yield(...)` and using `'Built with Pave'` for the unprovided `@yield('footer', ...)`.
+2. `@include('nav.trn.html')` inlined `views/nav.trn.html` at compile time (and rejects any `../` or absolute path traversal at compile time).
 3. `@each (item in items)` iterated each newline-delimited entry in `items`, auto-escaping every `{{ item }}` against XSS and verifying balanced `<li>...</li>` tags.
 
 ---
 
 ## 3. Partials (`@include`) & Loops (`@each`)
 
-### `@include('partial.html')`
+### `@include('partial.trn.html')`
 - Resolves relative to `<plate>/views/` (up to 8 expansion passes, allowing partials to include sub-partials).
 - Strips any leading `<!-- @params ... -->` header from the included partial if present.
 - Rejects `..`, leading `/`, `\`, or NUL bytes at compile time.
@@ -127,7 +127,7 @@ Notice what happened automatically:
 ### `@each (item in items) ... @endeach`
 - Iterates newline-separated (`\n`, trimming optional `\r`) non-empty slices of any `bytes` parameter `items`, binding loop variable `item` as an auto-escaped `bytes` value (up to 4 nested loops).
 - HTML tag balance is verified statically across the loop body (so an unclosed `<li><span>{{ item }}</li>` fails `terrane verify`).
-- For rich multi-field rows (e.g. a note with `id`, `title`, `body`, `pin_url`), render each row with a dedicated child view (`views/note_item.html`) into a `StrBuf` and pass the pre-verified fragment as a `raw` parameter (`@raw(items_html)`).
+- For rich multi-field rows (e.g. a note with `id`, `title`, `body`, `pin_url`), render each row with a dedicated child view (`views/note_item.trn.html`) into a `StrBuf` and pass the pre-verified fragment as a `raw` parameter (`@raw(items_html)`).
 
 ---
 

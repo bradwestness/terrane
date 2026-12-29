@@ -3,7 +3,7 @@ Tarmac layout inheritance, slots, and typed params
 ==================
 
 <!-- @params title: bytes, body_html: raw, logged_in: bool -->
-@extends('layouts/base.tmc.html')
+@extends('layouts/base.trn.html')
 @slot('content')
   <main>
     <h1>{{ title }}</h1>
@@ -13,7 +13,7 @@ Tarmac layout inheritance, slots, and typed params
       <a href="/login">Sign in</a>
     @endif
     @raw(body_html)
-    @include('partials/footer.tmc.html')
+    @include('partials/footer.trn.html')
     <link rel="stylesheet" href="@asset('app.css')">
     @svg('icons/check.svg')
     <script type="module" src="@wasm('ui/counter')"></script>

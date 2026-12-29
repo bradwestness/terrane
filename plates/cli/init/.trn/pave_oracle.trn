@@ -210,7 +210,7 @@
       (let p_plate (call join_path root "_plate.trn.v.md"))
       (let p_main_md (call join_path root "main.trn.v.md"))
       (let p_main_trn (call join_path root ".trn/main.trn"))
-      (let p_view (call join_path root "views/index.html"))
+      (let p_view (call join_path root "views/index.trn.html"))
       (let p_test (call join_path root "tests/app_suite.trn.v.md"))
 
       (let has_plate (host fs.exists p_plate))

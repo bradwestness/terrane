@@ -1,4 +1,4 @@
-; Tarmac (.tmc.*) auto-indentation queries
+; Tarmac (.trn.*) auto-indentation queries
 
 [
   (slot_block)

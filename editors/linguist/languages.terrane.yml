@@ -19,14 +19,14 @@ Tarmac:
   group: HTML
   color: "#d97706"
   extensions:
-    - ".tmc.html"
-    - ".tmc.xml"
-    - ".tmc.rss"
-    - ".tmc.atom"
-    - ".tmc.svg"
-    - ".tmc.txt"
-    - ".tmc.md"
-    - ".tmc.json"
+    - ".trn.html"
+    - ".trn.xml"
+    - ".trn.rss"
+    - ".trn.atom"
+    - ".trn.svg"
+    - ".trn.txt"
+    - ".trn.md"
+    - ".trn.json"
   tm_scope: text.html.tarmac
   ace_mode: html
   codemirror_mode: htmlmixed

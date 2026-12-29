@@ -1,6 +1,6 @@
 ; Pave Desktop project scaffold (`terrane init [name] --desktop`, `cli/init/scaffold`, part 1c).
 (module cli/init/scaffold
-  (const DESKTOP_AGENTS_SUFFIX bytes "\n## Pave Desktop Workflow (Views + Controller + Verified Core)\n- This repository is a **Pave Desktop** app (`ffi/pave_desktop/app` + compile-time `views/*.html` + Verified Pure Core `core.trn.v.md`).\n- Author all HTML/CSS UI in compile-time verified `views/*.html` and `views/partials/*.html` templates using declarative `pave-action=\"...\"` and `ffi/pave_desktop/app::desktop_app_swap` — never concatenate raw HTML or ad-hoc JS patch strings inside `.trn`.\n- Keep pure business logic and state machines in `core.trn.v.md` (`Only: alloc`, zero `ffi`) so Z3 proves it cleanly.\n- Use **Light-DOM Web Components** (`ext/pave/components`: `<pave-copy>`, `<pave-dialog>`, `<pave-toast>`, `<pave-tabs>`, `<pave-hotkey>` with `action=\"pave\" pave-action=\"...\"`) bundled automatically via `desktop_app_runtime_tags()`.\n- Keep OS WebView, tray, theme, and dialog controller wiring quarantined in `main.trn.v.md`.\n- Configure app identity, window size, mode, and custom SVG icons under `## App` in `_plate.trn.v.md`.\n- Verify & test: `terrane verify . && terrane test .`\n- Package & install: `terrane bundle .` / `terrane install .`\n")
+  (const DESKTOP_AGENTS_SUFFIX bytes "\n## Pave Desktop Workflow (Views + Controller + Verified Core)\n- This repository is a **Pave Desktop** app (`ffi/pave_desktop/app` + compile-time `views/*.trn.html` + Verified Pure Core `core.trn.v.md`).\n- Author all HTML/CSS UI in compile-time verified `views/*.trn.html` and `views/partials/*.trn.html` templates using declarative `pave-action=\"...\"` and `ffi/pave_desktop/app::desktop_app_swap` — never concatenate raw HTML or ad-hoc JS patch strings inside `.trn`.\n- Keep pure business logic and state machines in `core.trn.v.md` (`Only: alloc`, zero `ffi`) so Z3 proves it cleanly.\n- Use **Light-DOM Web Components** (`ext/pave/components`: `<pave-copy>`, `<pave-dialog>`, `<pave-toast>`, `<pave-tabs>`, `<pave-hotkey>` with `action=\"pave\" pave-action=\"...\"`) bundled automatically via `desktop_app_runtime_tags()`.\n- Keep OS WebView, tray, theme, and dialog controller wiring quarantined in `main.trn.v.md`.\n- Configure app identity, window size, mode, and custom SVG icons under `## App` in `_plate.trn.v.md`.\n- Verify & test: `terrane verify . && terrane test .`\n- Package & install: `terrane bundle .` / `terrane install .`\n")
 
   (const DESKTOP_COUNTER_PARTIAL_HTML bytes "<!-- @params count: int -->\n<p class=\"count\">Verified clicks: <strong>{{ count }}</strong></p>\n")
 
@@ -14,7 +14,7 @@
       (let sb (call std/alloc/str_buf::str_buf_new 768))
       (do (call std/alloc/str_buf::str_buf_push_bytes sb "# "))
       (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
-      (do (call std/alloc/str_buf::str_buf_push_bytes sb "\n\nCross-platform Pave Desktop application pairing compile-time verified `views/*.html` templates,\na Z3-verified pure core (`core`), and a quarantined desktop controller (`main`) on `ffi/pave_desktop/app`.\n\n## App\n- Id: `"))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "\n\nCross-platform Pave Desktop application pairing compile-time verified `views/*.trn.html` templates,\na Z3-verified pure core (`core`), and a quarantined desktop controller (`main`) on `ffi/pave_desktop/app`.\n\n## App\n- Id: `"))
       (do (call std/alloc/str_buf::str_buf_push_bytes sb slug))
       (do (call std/alloc/str_buf::str_buf_push_bytes sb "`\n- Name: `"))
       (do (call std/alloc/str_buf::str_buf_push_bytes sb slug))
@@ -31,7 +31,7 @@
       (let sb (call std/alloc/str_buf::str_buf_new 768))
       (do (call std/alloc/str_buf::str_buf_push_bytes sb "# "))
       (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
-      (do (call std/alloc/str_buf::str_buf_push_bytes sb "/core\n\nVerified pure desktop application state transitions (zero `ffi`, zero raw HTML strings).\nHTML markup lives in compile-time verified `views/index.html` and `views/partials/counter.html`.\n\n## Permissions\n- Only: `alloc`\n\n## Dependencies\n- `std/alloc` (allow: `alloc`)\n\n## Limits\n- Wasm size: <= 32 KB\n- Memory: <= 512 KB\n- Fuel: <= 1,000,000\n- Overflow: checked\n\n## Behavior\n\n### `next_count(cur: int, delta: int) -> int`\n\nUpdates the counter clamped to `0..=1000000`.\n\n- Given `0 <= cur <= 1000000 and -1000 <= delta <= 1000`\n- Returns `0 <= result <= 1000000`\n\n| cur | delta | returns |\n| --- | --- | --- |\n| 0 | 1 | 1 |\n| 5 | -10 | 0 |\n| 1000000 | 1 | 1000000 |\n"))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "/core\n\nVerified pure desktop application state transitions (zero `ffi`, zero raw HTML strings).\nHTML markup lives in compile-time verified `views/index.trn.html` and `views/partials/counter.trn.html`.\n\n## Permissions\n- Only: `alloc`\n\n## Dependencies\n- `std/alloc` (allow: `alloc`)\n\n## Limits\n- Wasm size: <= 32 KB\n- Memory: <= 512 KB\n- Fuel: <= 1,000,000\n- Overflow: checked\n\n## Behavior\n\n### `next_count(cur: int, delta: int) -> int`\n\nUpdates the counter clamped to `0..=1000000`.\n\n- Given `0 <= cur <= 1000000 and -1000 <= delta <= 1000`\n- Returns `0 <= result <= 1000000`\n\n| cur | delta | returns |\n| --- | --- | --- |\n| 0 | 1 | 1 |\n| 5 | -10 | 0 |\n| 1000000 | 1 | 1000000 |\n"))
       (ret (call std/alloc/str_buf::str_buf_finish sb))))
 
   (fn build_desktop_core_trn
@@ -53,7 +53,7 @@
       (let sb (call std/alloc/str_buf::str_buf_new 512))
       (do (call std/alloc/str_buf::str_buf_push_bytes sb "# "))
       (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
-      (do (call std/alloc/str_buf::str_buf_push_bytes sb "/main\n\nQuarantined Pave Desktop controller built on `ffi/pave_desktop/app` and compile-time `views/*.html`.\n\n## Permissions\n- Only: `alloc, io, clock, fs, ffi`\n\n## Dependencies\n- `std/core` (allow: `pure`)\n- `std/alloc` (allow: `alloc`)\n- `std/cli` (allow: `alloc`)\n- `std/time` (allow: `clock`)\n- `ext/pave` (allow: `alloc`)\n- `ffi/pave_desktop/app` (allow: `alloc, clock, ffi`)\n\n## Limits\n- Overflow: checked\n\n## Behavior\n\n### `main() -> int`\n\nRuns the Pave Desktop tray + WebView controller (or exits `0` immediately when `--headless` is passed).\n\n- Returns `result >= 0`\n"))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "/main\n\nQuarantined Pave Desktop controller built on `ffi/pave_desktop/app` and compile-time `views/*.trn.html`.\n\n## Permissions\n- Only: `alloc, io, clock, fs, ffi`\n\n## Dependencies\n- `std/core` (allow: `pure`)\n- `std/alloc` (allow: `alloc`)\n- `std/cli` (allow: `alloc`)\n- `std/time` (allow: `clock`)\n- `ext/pave` (allow: `alloc`)\n- `ffi/pave_desktop/app` (allow: `alloc, clock, ffi`)\n\n## Limits\n- Overflow: checked\n\n## Behavior\n\n### `main() -> int`\n\nRuns the Pave Desktop tray + WebView controller (or exits `0` immediately when `--headless` is passed).\n\n- Returns `result >= 0`\n"))
       (ret (call std/alloc/str_buf::str_buf_finish sb))))
 
   (fn build_desktop_main_trn
@@ -89,9 +89,9 @@
       (let sb (call std/alloc/str_buf::str_buf_new 512))
       (do (call std/alloc/str_buf::str_buf_push_bytes sb "# "))
       (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
-      (do (call std/alloc/str_buf::str_buf_push_bytes sb "/tests/app_suite\n\nPure unit tests for the verified Pave Desktop core (`core`) and compiled `views/*.html`.\n\n## Permissions\n- Only: `alloc`\n\n## Dependencies\n- `std/core` (allow: `pure`)\n- `ext/pave` (allow: `alloc`)\n- `"))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "/tests/app_suite\n\nPure unit tests for the verified Pave Desktop core (`core`) and compiled `views/*.trn.html`.\n\n## Permissions\n- Only: `alloc`\n\n## Dependencies\n- `std/core` (allow: `pure`)\n- `ext/pave` (allow: `alloc`)\n- `"))
       (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
-      (do (call std/alloc/str_buf::str_buf_push_bytes sb "` (allow: `alloc`)\n\n## Tests\n\n### `test_counter_and_view() -> bool`\nVerifies counter clamping and compile-time verified `views/index.html` + `views/partials/counter.html` rendering.\n"))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "` (allow: `alloc`)\n\n## Tests\n\n### `test_counter_and_view() -> bool`\nVerifies counter clamping and compile-time verified `views/index.trn.html` + `views/partials/counter.trn.html` rendering.\n"))
       (ret (call std/alloc/str_buf::str_buf_finish sb))))
 
   (fn build_desktop_test_trn

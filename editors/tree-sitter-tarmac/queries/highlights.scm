@@ -1,4 +1,4 @@
-; Tarmac (.tmc.html, .tmc.xml, .tmc.svg, ...) Tree-sitter syntax highlighting queries
+; Tarmac (.trn.html, .trn.xml, .trn.svg, ...) Tree-sitter syntax highlighting queries
 
 (directive_keyword) @keyword.directive
 (directive_control) @keyword.control

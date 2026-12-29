@@ -7,14 +7,14 @@
       "title": "Tarmac",
       "scope": "text.html.tarmac",
       "file-types": [
-        "tmc.html",
-        "tmc.xml",
-        "tmc.rss",
-        "tmc.atom",
-        "tmc.svg",
-        "tmc.txt",
-        "tmc.md",
-        "tmc.json"
+        "trn.html",
+        "trn.xml",
+        "trn.rss",
+        "trn.atom",
+        "trn.svg",
+        "trn.txt",
+        "trn.md",
+        "trn.json"
       ],
       "highlights": "queries/highlights.scm",
       "injections": "queries/injections.scm",
@@ -26,7 +26,7 @@
   "metadata": {
     "version": "1.0.0",
     "license": "MIT OR Apache-2.0",
-    "description": "Tree-sitter grammar for Terrane Tarmac compile-time verified view templates (.tmc.html, .tmc.xml, .tmc.svg, ...)",
+    "description": "Tree-sitter grammar for Terrane Tarmac compile-time verified view templates (.trn.html, .trn.xml, .trn.svg, ...)",
     "authors": [
       {
         "name": "Brad Westness",

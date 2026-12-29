@@ -2,7 +2,7 @@
 
 Tree-sitter grammar and editor queries (`highlights.scm`, `injections.scm`, `indents.scm`,
 `folds.scm`) for **Tarmac** — Terrane's compile-time verified view & template engine
-(`.tmc.html`, `.tmc.xml`, `.tmc.rss`, `.tmc.atom`, `.tmc.svg`, `.tmc.txt`, `.tmc.md`, `.tmc.json`)
+(`.trn.html`, `.trn.xml`, `.trn.rss`, `.trn.atom`, `.trn.svg`, `.trn.txt`, `.trn.md`, `.trn.json`)
 shared across **Pave**, **Slipform**, and **Bitumen**.
 
 Host markup (`content`) is injected as HTML via `queries/injections.scm` with `#set! injection.combined`
@@ -32,14 +32,14 @@ parser_config.tarmac = {
 
 vim.filetype.add({
   pattern = {
-    [".*%.tmc%.html$"] = "tarmac",
-    [".*%.tmc%.xml$"] = "tarmac",
-    [".*%.tmc%.rss$"] = "tarmac",
-    [".*%.tmc%.atom$"] = "tarmac",
-    [".*%.tmc%.svg$"] = "tarmac",
-    [".*%.tmc%.txt$"] = "tarmac",
-    [".*%.tmc%.md$"] = "tarmac",
-    [".*%.tmc%.json$"] = "tarmac",
+    [".*%.trn%.html$"] = "tarmac",
+    [".*%.trn%.xml$"] = "tarmac",
+    [".*%.trn%.rss$"] = "tarmac",
+    [".*%.trn%.atom$"] = "tarmac",
+    [".*%.trn%.svg$"] = "tarmac",
+    [".*%.trn%.txt$"] = "tarmac",
+    [".*%.trn%.md$"] = "tarmac",
+    [".*%.trn%.json$"] = "tarmac",
   },
 })
 
@@ -63,14 +63,14 @@ name = "tarmac"
 scope = "text.html.tarmac"
 injection-regex = "tarmac|tmc"
 file-types = [
-  { glob = "*.tmc.html" },
-  { glob = "*.tmc.xml" },
-  { glob = "*.tmc.rss" },
-  { glob = "*.tmc.atom" },
-  { glob = "*.tmc.svg" },
-  { glob = "*.tmc.txt" },
-  { glob = "*.tmc.md" },
-  { glob = "*.tmc.json" },
+  { glob = "*.trn.html" },
+  { glob = "*.trn.xml" },
+  { glob = "*.trn.rss" },
+  { glob = "*.trn.atom" },
+  { glob = "*.trn.svg" },
+  { glob = "*.trn.txt" },
+  { glob = "*.trn.md" },
+  { glob = "*.trn.json" },
 ]
 indent = { tab-width = 2, unit = "  " }
 language-servers = ["terrane-lsp"]
@@ -84,7 +84,7 @@ Then run `hx --grammar fetch && hx --grammar build`.
 
 ## Zed
 
-Point a local Zed dev extension at `editors/tree-sitter-tarmac` for `.tmc.*` syntax highlighting
+Point a local Zed dev extension at `editors/tree-sitter-tarmac` for `.trn.*` syntax highlighting
 with HTML injection, and attach `terrane lsp` for live Tarmac template diagnostics, parameter/asset/layout
 hover, go-to-definition (`@extends`, `@include`, `@asset`, `@svg`, `{{ param }}`), and document symbols.
 See [docs/Editor-Setup.md](../../docs/Editor-Setup.md) for the complete editor setup guide.

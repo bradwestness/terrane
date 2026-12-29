@@ -1,7 +1,7 @@
 /// <reference types="tree-sitter-cli/dsl" />
 // @ts-check
 // Tree-sitter grammar for Terrane Tarmac compile-time verified view templates
-// (.tmc.html, .tmc.xml, .tmc.rss, .tmc.atom, .tmc.svg, .tmc.txt, .tmc.md, .tmc.json).
+// (.trn.html, .trn.xml, .trn.rss, .trn.atom, .trn.svg, .trn.txt, .trn.md, .trn.json).
 // Host document markup (HTML/XML/SVG/Markdown/JSON) is captured as `content` nodes
 // and highlighted via `queries/injections.scm`.
 

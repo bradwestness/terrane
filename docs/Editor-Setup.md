@@ -1,10 +1,9 @@
 # Editor, Tree-sitter, LSP & MCP Setup
 
 Terrane ships first-class editor support directly inside this repository under `editors/`, pairing
-syntax highlighting for `.trn`, `.trn.v.md`, and **Tarmac** view templates (`.tmc.html`,
-`.tmc.xml`, `.tmc.rss`, `.tmc.atom`, `.tmc.svg`, `.tmc.txt`, `.tmc.md`, `.tmc.json`, plus legacy
-`views/*.html`) with Terrane's built-in stdio language server (`terrane lsp`) and MCP compiler
-oracle (`terrane mcp`).
+syntax highlighting for `.trn`, `.trn.v.md`, and **Tarmac** view templates (`.trn.html`,
+`.trn.xml`, `.trn.rss`, `.trn.atom`, `.trn.svg`, `.trn.txt`, `.trn.md`, `.trn.json`) with Terrane's
+built-in stdio language server (`terrane lsp`) and MCP compiler oracle (`terrane mcp`).
 
 ---
 
@@ -13,12 +12,12 @@ oracle (`terrane mcp`).
 The zero-dependency **Terrane** extension (`bradwestness.terrane`) provides:
 
 - **Syntax highlighting** for `.trn` (`source.terrane`), `.trn.v.md` (`text.md.terrane-spec`, with
-  embedded `.trn` and Mermaid fences), and **Tarmac** templates (`.tmc.html` / `.tmc.*` via
+  embedded `.trn` and Mermaid fences), and **Tarmac** templates (`.trn.html` / `.trn.*` via
   `text.html.tarmac` + `text.html.basic`, highlighting `@params`, `@extends`/`@slot`/`@yield`/
   `@include`, `@if`/`@each`, `@raw`/`@asset`/`@svg`/`@wasm`, `{{ ... }}`, `pave-*` attributes, and
   `<pave-copy>`, `<pave-dialog>`, `<pave-toast>`, `<pave-tabs>`, `<pave-hotkey>` Light-DOM Web
   Components).
-- **Live `terrane lsp` integration** across `.trn`, `.trn.v.md`, and `.tmc.*` Tarmac templates
+- **Live `terrane lsp` integration** across `.trn`, `.trn.v.md`, and `.trn.*` Tarmac templates
   (live template diagnostics, `@extends`/`@include`/`@asset`/`@svg`/`@wasm`/`{{ param }}` hover &
   go-to-definition, and Tarmac document outline symbols) over stdio JSON-RPC 2.0 with zero
   `node_modules`.
@@ -51,7 +50,7 @@ code --install-extension terrane-1.0.0.vsix
 ## Neovim (`tree-sitter-terrane` + `tree-sitter-tarmac` + `terrane lsp`)
 
 Point `nvim-treesitter` at `editors/tree-sitter-terrane` (`.trn`) and `editors/tree-sitter-tarmac`
-(`.tmc.*` with combined HTML injection via `queries/injections.scm`), and attach `terrane lsp`:
+(`.trn.*` with combined HTML injection via `queries/injections.scm`), and attach `terrane lsp`:
 
 ```lua
 local parser_config = require("nvim-treesitter.parsers").get_parser_configs()
@@ -78,14 +77,14 @@ vim.filetype.add({
   extension = { trn = "terrane" },
   pattern = {
     [".*%.trn%.v%.md$"] = "markdown",
-    [".*%.tmc%.html$"] = "tarmac",
-    [".*%.tmc%.xml$"] = "tarmac",
-    [".*%.tmc%.rss$"] = "tarmac",
-    [".*%.tmc%.atom$"] = "tarmac",
-    [".*%.tmc%.svg$"] = "tarmac",
-    [".*%.tmc%.txt$"] = "tarmac",
-    [".*%.tmc%.md$"] = "tarmac",
-    [".*%.tmc%.json$"] = "tarmac",
+    [".*%.trn%.html$"] = "tarmac",
+    [".*%.trn%.xml$"] = "tarmac",
+    [".*%.trn%.rss$"] = "tarmac",
+    [".*%.trn%.atom$"] = "tarmac",
+    [".*%.trn%.svg$"] = "tarmac",
+    [".*%.trn%.txt$"] = "tarmac",
+    [".*%.trn%.md$"] = "tarmac",
+    [".*%.trn%.json$"] = "tarmac",
   },
 })
 
@@ -129,14 +128,14 @@ name = "tarmac"
 scope = "text.html.tarmac"
 injection-regex = "tarmac|tmc"
 file-types = [
-  { glob = "*.tmc.html" },
-  { glob = "*.tmc.xml" },
-  { glob = "*.tmc.rss" },
-  { glob = "*.tmc.atom" },
-  { glob = "*.tmc.svg" },
-  { glob = "*.tmc.txt" },
-  { glob = "*.tmc.md" },
-  { glob = "*.tmc.json" },
+  { glob = "*.trn.html" },
+  { glob = "*.trn.xml" },
+  { glob = "*.trn.rss" },
+  { glob = "*.trn.atom" },
+  { glob = "*.trn.svg" },
+  { glob = "*.trn.txt" },
+  { glob = "*.trn.md" },
+  { glob = "*.trn.json" },
 ]
 indent = { tab-width = 2, unit = "  " }
 language-servers = ["terrane-lsp"]

@@ -4973,7 +4973,7 @@ class NativeCliSuite:
                 "<svg><script>alert(1)</script></svg>",
                 encoding="utf-8",
             )
-            (pdir / "views" / "card.html").write_text(
+            (pdir / "views" / "card.trn.html").write_text(
                 "<!-- @params title: bytes, link: bytes, count: int, active: bool, extra: raw -->\n"
                 "<section>\n"
                 '  <link rel="stylesheet" href="@asset(\'app.css\')">\n'
@@ -4984,18 +4984,18 @@ class NativeCliSuite:
                 "</section>\n",
                 encoding="utf-8",
             )
-            (pdir / "views" / "feed.xml").write_text(
+            (pdir / "views" / "feed.trn.xml").write_text(
                 "<!-- @params title: bytes, link: bytes -->\n"
                 '<?xml version="1.0" encoding="UTF-8"?>\n'
                 '<rss version="2.0"><channel><title>{{ title }}</title>'
                 "<link>{{ link }}</link><note><![CDATA[<raw & xml>]]></note></channel></rss>\n",
                 encoding="utf-8",
             )
-            (pdir / "views" / "note.txt").write_text(
+            (pdir / "views" / "note.trn.txt").write_text(
                 "@params who: bytes, n: int\nHello {{ who }} #{{ n }}\n",
                 encoding="utf-8",
             )
-            (pdir / "views" / "payload.json").write_text(
+            (pdir / "views" / "payload.trn.json").write_text(
                 '@params msg: bytes, count: int\n{"msg":"{{ msg }}","count":{{ count }}}\n',
                 encoding="utf-8",
             )
@@ -5051,16 +5051,16 @@ class NativeCliSuite:
 
             # 2. Compile-time template rejection checks (all must fail before emitting any binary)
             bad_templates = [
-                ("bad_view.html", "mismatched closing tag", "<!-- @params x: bytes -->\n<div><span>{{ x }}</div></span>\n"),
-                ("bad_view.html", "unclosed HTML/XML tag", "<!-- @params x: bytes -->\n<div><p>{{ x }}</p>\n"),
-                ("bad_view.html", "unknown template variable", "<!-- @params x: bytes -->\n<p>{{ typo }}</p>\n"),
-                ("bad_view.html", "missing static asset", "<!-- @params x: bytes -->\n<link rel=\"stylesheet\" href=\"@asset('nope.css')\">\n"),
-                ("bad_view.html", "disallowed <script", "<!-- @params x: bytes -->\n<div>@svg('icons/bad.svg')</div>\n"),
-                ("bad_view.html", "unbalanced HTML tags", "<!-- @params ok: bool -->\n@if (ok)<div>@endif\n"),
-                ("bad_view.xml", "mismatched closing tag", "<!-- @params x: bytes -->\n<Item>{{ x }}</item>\n"),
-                ("bad_view.xml", "mismatched closing tag '</channel>'", "<!-- @params x: bytes -->\n<channel><link>{{ x }}</channel>\n"),
-                ("bad_view.svg", "disallowed <script> tag", "<!-- @params x: bytes -->\n<svg><script>{{ x }}</script></svg>\n"),
-                ("feed.html", "duplicate view namespace", "<!-- @params x: bytes -->\n<p>{{ x }}</p>\n"),
+                ("bad_view.trn.html", "mismatched closing tag", "<!-- @params x: bytes -->\n<div><span>{{ x }}</div></span>\n"),
+                ("bad_view.trn.html", "unclosed HTML/XML tag", "<!-- @params x: bytes -->\n<div><p>{{ x }}</p>\n"),
+                ("bad_view.trn.html", "unknown template variable", "<!-- @params x: bytes -->\n<p>{{ typo }}</p>\n"),
+                ("bad_view.trn.html", "missing static asset", "<!-- @params x: bytes -->\n<link rel=\"stylesheet\" href=\"@asset('nope.css')\">\n"),
+                ("bad_view.trn.html", "disallowed <script", "<!-- @params x: bytes -->\n<div>@svg('icons/bad.svg')</div>\n"),
+                ("bad_view.trn.html", "unbalanced HTML tags", "<!-- @params ok: bool -->\n@if (ok)<div>@endif\n"),
+                ("bad_view.trn.xml", "mismatched closing tag", "<!-- @params x: bytes -->\n<Item>{{ x }}</item>\n"),
+                ("bad_view.trn.xml", "mismatched closing tag '</channel>'", "<!-- @params x: bytes -->\n<channel><link>{{ x }}</channel>\n"),
+                ("bad_view.trn.svg", "disallowed <script> tag", "<!-- @params x: bytes -->\n<svg><script>{{ x }}</script></svg>\n"),
+                ("feed.trn.html", "duplicate view namespace", "<!-- @params x: bytes -->\n<p>{{ x }}</p>\n"),
             ]
             for fname, expected_err, bad_src in bad_templates:
                 bad_path = pdir / "views" / fname
@@ -12076,17 +12076,17 @@ class NativeCliSuite:
             )
             spec_path = p_dir / "calc.trn.v.md"
             trn_path = t_dir / "calc.trn"
-            view_path = v_dir / "page.html"
+            view_path = v_dir / "page.trn.html"
             (v_dir / "layouts").mkdir(parents=True)
-            tmc_layout_path = v_dir / "layouts" / "base.tmc.html"
-            tmc_page_path = v_dir / "tarmac_page.tmc.html"
+            tmc_layout_path = v_dir / "layouts" / "base.trn.html"
+            tmc_page_path = v_dir / "tarmac_page.trn.html"
             tmc_layout_path.write_text(
                 "<!doctype html><html><body>@yield('content')</body></html>\n",
                 encoding="utf-8",
             )
             tmc_page_src = (
                 "<!-- @params title: bytes, body_html: raw -->\n"
-                "@extends('layouts/base.tmc.html')\n"
+                "@extends('layouts/base.trn.html')\n"
                 "@slot('content')\n"
                 "<h1>{{ title }}</h1>\n"
                 "<div>@raw(body_html)</div>\n"
@@ -12326,7 +12326,7 @@ class NativeCliSuite:
                 sym_names = [s["name"] for s in sym_r["result"]]
                 assert "add_one" in sym_names and "use_it" in sym_names, sym_r
 
-                # 2g2. Tarmac `.tmc.html` live LSP: didOpen, @extends hover + goto-def, @raw hover, DocumentSymbols
+                # 2g2. Tarmac `.trn.html` live LSP: didOpen, @extends hover + goto-def, @raw hover, DocumentSymbols
                 tmc_uri = to_uri(tmc_page_path)
                 send_msg(proc, {
                     "jsonrpc": "2.0",
@@ -12343,7 +12343,7 @@ class NativeCliSuite:
                     "params": {"textDocument": {"uri": tmc_uri}, "position": {"line": 1, "character": 12}},
                 })
                 hv_ext = read_msg(proc)
-                assert "**Tarmac Template** `views/layouts/base.tmc.html` (resolved)" in hv_ext["result"]["contents"]["value"], hv_ext
+                assert "**Tarmac Template** `views/layouts/base.trn.html` (resolved)" in hv_ext["result"]["contents"]["value"], hv_ext
 
                 send_msg(proc, {
                     "jsonrpc": "2.0",
@@ -12361,7 +12361,7 @@ class NativeCliSuite:
                     "params": {"textDocument": {"uri": tmc_uri}, "position": {"line": 1, "character": 12}},
                 })
                 def_ext = read_msg(proc)
-                assert def_ext["result"]["uri"].endswith("/views/layouts/base.tmc.html"), def_ext
+                assert def_ext["result"]["uri"].endswith("/views/layouts/base.trn.html"), def_ext
 
                 send_msg(proc, {
                     "jsonrpc": "2.0",
@@ -12370,7 +12370,7 @@ class NativeCliSuite:
                     "params": {"textDocument": {"uri": tmc_uri}},
                 })
                 tmc_syms = [s["name"] for s in read_msg(proc)["result"]]
-                assert "@extends('layouts/base.tmc.html')" in tmc_syms and "@slot('content')" in tmc_syms, tmc_syms
+                assert "@extends('layouts/base.trn.html')" in tmc_syms and "@slot('content')" in tmc_syms, tmc_syms
 
                 # 2h. Clean shutdown & exit
                 send_msg(proc, {"jsonrpc": "2.0", "id": 11, "method": "shutdown", "params": None})
@@ -12384,10 +12384,10 @@ class NativeCliSuite:
                     proc.kill()
                     proc.wait(timeout=5)
 
-            # 3. Compile & execute a `.tmc.html` Tarmac template (`demo/views/tarmac_page`) natively
+            # 3. Compile & execute a `.trn.html` Tarmac template (`demo/views/tarmac_page`) natively
             (p_dir / "render_tmc.trn.v.md").write_text(
                 "# demo/render_tmc\n\n## Permissions\n- Only: `alloc, io`\n\n"
-                "## Behavior\n\n### `main() -> unit`\n- Unchecked: `tarmac .tmc.html e2e`\n",
+                "## Behavior\n\n### `main() -> unit`\n- Unchecked: `tarmac .trn.html e2e`\n",
                 encoding="utf-8",
             )
             (t_dir / "render_tmc.trn").write_text(
@@ -16298,7 +16298,7 @@ class NativeCliSuite:
                 encoding="utf-8",
             )
             # Zero-inline-script strict-CSP view with @wasm('counter')
-            (demo / "views" / "index.html").write_text(
+            (demo / "views" / "index.trn.html").write_text(
                 "<!DOCTYPE html>\n"
                 "<html><body>\n"
                 "<div id=\"out\">loading</div>\n"
@@ -16466,7 +16466,7 @@ class NativeCliSuite:
                 assert jr.stdout.strip() == b"BOOT_ESM_STREAMING_OK", f"boot ESM V8 test failed: {jr.stdout!r} {jr.stderr!r}"
 
             # 5. Compile-time must-reject checks for @wasm(...)
-            idx_view = demo / "views" / "index.html"
+            idx_view = demo / "views" / "index.trn.html"
             for bad_dir, expect_sub in (
                 ("@wasm('missing')", b"client/missing.trn.v.md"),
                 ("@wasm('counter', bridge='alert(1)')", b"invalid @wasm bridge path"),
@@ -24614,19 +24614,19 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
                 "- Fuel: <= 20,000,000\n",
                 encoding="utf-8",
             )
-            (app_dir / "views" / "layout.html").write_text(
+            (app_dir / "views" / "layout.trn.html").write_text(
                 "<!doctype html><html><head><title>@yield('title', 'Default')</title></head>"
-                "<body>@include('nav.html')<main>@yield('body')</main>"
+                "<body>@include('nav.trn.html')<main>@yield('body')</main>"
                 "<footer>@yield('footer', 'Built with Pave')</footer></body></html>",
                 encoding="utf-8",
             )
-            (app_dir / "views" / "nav.html").write_text(
+            (app_dir / "views" / "nav.trn.html").write_text(
                 "<nav><a href=\"/\">Home</a></nav>",
                 encoding="utf-8",
             )
-            (app_dir / "views" / "items.html").write_text(
+            (app_dir / "views" / "items.trn.html").write_text(
                 "<!-- @params title: bytes, items: bytes -->\n"
-                "@extends('layout.html')\n"
+                "@extends('layout.trn.html')\n"
                 "@slot('title'){{ title }}@endslot\n"
                 "@slot('body')\n"
                 "<h1>{{ title }}</h1>\n"
@@ -24906,8 +24906,8 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
                 "# bad_trav\n\n## Permissions\n- Only: `alloc`\n\n## Limits\n- Wasm size: <= 64 KB\n",
                 encoding="utf-8",
             )
-            (bad_trav / "views" / "bad.html").write_text(
-                "@include('../secret.html')",
+            (bad_trav / "views" / "bad.trn.html").write_text(
+                "@include('../secret.trn.html')",
                 encoding="utf-8",
             )
             (bad_trav / "main.trn.v.md").write_text(
@@ -24930,7 +24930,7 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
                 "# bad_each\n\n## Permissions\n- Only: `alloc`\n\n## Limits\n- Wasm size: <= 64 KB\n",
                 encoding="utf-8",
             )
-            (bad_each / "views" / "bad.html").write_text(
+            (bad_each / "views" / "bad.trn.html").write_text(
                 "<!-- @params items: bytes --><ul>@each (x in items)<li><span>{{ x }}</li>@endeach</ul>",
                 encoding="utf-8",
             )
@@ -27519,7 +27519,7 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             # 2. terrane init --pave emits default /favicon.svg head tag
             r_web = run_cmd([self.terrane, "init", "fav-web", "--pave", "--json"], cwd=ws)
             assert json.loads(r_web.stdout.decode("utf-8"))["mode"] == "web"
-            idx_html = (ws / "fav-web" / "views" / "index.html").read_text(encoding="utf-8")
+            idx_html = (ws / "fav-web" / "views" / "index.trn.html").read_text(encoding="utf-8")
             assert 'href="/favicon.svg"' in idx_html, idx_html
 
             # 3. terrane init --desktop scaffolds verifiable pure core + compiled views + ffi/pave_desktop/app controller + tests
@@ -27528,9 +27528,9 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             assert meta_d["mode"] == "desktop", meta_d
             dproj = ws / "desk-demo"
             assert "## App" in (dproj / "_plate.trn.v.md").read_text(encoding="utf-8")
-            d_idx = (dproj / "views" / "index.html").read_text(encoding="utf-8")
+            d_idx = (dproj / "views" / "index.trn.html").read_text(encoding="utf-8")
             assert 'pave-action="inc"' in d_idx and "@raw(counter_html)" in d_idx, d_idx
-            assert (dproj / "views" / "partials" / "counter.html").exists()
+            assert (dproj / "views" / "partials" / "counter.trn.html").exists()
             assert "<!doctype" not in (dproj / ".trn" / "core.trn").read_text(encoding="utf-8").lower()
             r_dv = run_cmd([self.terrane, "verify", "."], cwd=dproj)
             assert b"verify dir ok: 2/2" in r_dv.stdout, r_dv.stderr.decode("utf-8", "replace")
