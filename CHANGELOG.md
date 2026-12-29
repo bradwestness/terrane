@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-29
+
 ### Added
 - **Idiomatic Zero-FOUC Theme Bootstrap & Toggle Across Tarmac, Slipform & Pave (`plates/cli/plate/view_synth`, `plates/ext/browser/{ux,bridge}`, `plates/ext/pave/page`):**
   - Added the compile-time Tarmac **`@theme(...)`** directive (`@theme()`, `@theme('key')`, or `@theme('key', '#light', '#dark')`, `.trn.html`-only with compile-time key & hex validation) emitting `<meta name="color-scheme" content="light dark">`, optional light/dark `<meta name="theme-color">`, and the canonical zero-FOUC pre-paint `<script>` (plus Tree-sitter, VS Code, and `ext/slipform/highlight` syntax support).

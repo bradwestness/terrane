@@ -6,10 +6,9 @@ boundaries.
 
 ## 1.0 Stability Guarantees & SemVer Policy
 
-Terrane is currently finalizing `1.0.0-rc.1` -> `1.0.0` (following Semantic Versioning `MAJOR.MINOR.PATCH`
-once `1.0.0` is tagged). The frozen `1.0` compatibility surface is mechanically guarded on every PR by
-`scripts/check-api-compat.py` against `.terrane/api-compat-1.0-baseline.json` (run inside
-`./scripts/check-file-sizes.sh`):
+Terrane follows Semantic Versioning (`MAJOR.MINOR.PATCH`) starting with `1.0.0`. The frozen `1.0`
+compatibility surface is mechanically guarded on every PR by `scripts/check-api-compat.py` against
+`.terrane/api-compat-1.0-baseline.json` (run inside `./scripts/check-file-sizes.sh`):
 
 | Surface | 1.0 Guarantee | Allowed in `1.x` Minor/Patch |
 | :--- | :--- | :--- |
