@@ -1,7 +1,8 @@
 # cli/plate/view_synth
 
-Compile-time verified multi-format template compiler for Plate `views/*` templates (`.html`,
-`.xml`, `.rss`, `.atom`, `.svg`, `.txt`, `.md`, `.json`).
+Compile-time verified **Tarmac** multi-format template compiler for Plate `views/*` templates
+(`.tmc.html`, `.tmc.xml`, `.tmc.rss`, `.tmc.atom`, `.tmc.svg`, `.tmc.txt`, `.tmc.md`, `.tmc.json`,
+plus backward-compatible bare `.html`/`.xml`/`.rss`/`.atom`/`.svg`/`.txt`/`.md`/`.json`).
 Parses typed `<!-- @params ... -->` or leading `@params ...` headers, expands compile-time
 `@extends('layouts/base.html')` + `@slot('name')...@endslot` / `@yield('name'[, 'fallback'])`
 layouts and `@include('partials/header.html')` partials (rejecting path traversal and cycles),
@@ -33,28 +34,37 @@ unsupported.
 
 | path | returns |
 | --- | --- |
+| "views/page.tmc.html" | 0 |
 | "views/page.html" | 0 |
+| "views/feed.tmc.xml" | 1 |
 | "views/feed.xml" | 1 |
 | "views/feed.rss" | 1 |
 | "views/feed.atom" | 1 |
+| "views/badge.tmc.svg" | 2 |
 | "views/badge.svg" | 2 |
 | "views/email.txt" | 3 |
 | "views/notes.md" | 3 |
+| "views/payload.tmc.json" | 4 |
 | "views/payload.json" | 4 |
 | "views/style.css" | -1 |
 
 ### `view_ns_from_rel(cur_name: bytes, rel_path: bytes) -> bytes`
 
-Converts a Plate namespace and a relative path under `views/` with a supported template extension
-into a valid Terrane module namespace (`<cur_name>/views/<stem>`), or empty bytes if invalid.
+Converts a Plate namespace and a relative path under `views/` with a supported Tarmac (`.tmc.<ext>`)
+or bare format extension into a valid Terrane module namespace (`<cur_name>/views/<stem>`), or empty
+bytes if invalid.
 
 | cur_name | rel_path | returns |
 | --- | --- | --- |
+| "weather" | "views/page.tmc.html" | "weather/views/page" |
 | "weather" | "views/page.html" | "weather/views/page" |
+| "weather" | "views/feed.tmc.xml" | "weather/views/feed" |
 | "weather" | "views/feed.xml" | "weather/views/feed" |
 | "weather" | "views/feed.rss" | "weather/views/feed" |
+| "weather" | "views/partials/card.tmc.html" | "weather/views/partials/card" |
 | "weather" | "views/partials/card.html" | "weather/views/partials/card" |
 | "weather" | "views/email.txt" | "weather/views/email" |
+| "weather" | "views/payload.tmc.json" | "weather/views/payload" |
 | "weather" | "views/payload.json" | "weather/views/payload" |
 | "weather" | "views/Bad.html" | "" |
 | "weather" | "assets/app.css" | "" |

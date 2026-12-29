@@ -148,15 +148,21 @@
   (fn view_ext_len
     (params (ref path bytes))
     (eff)
-    (ens (and (ge result 0) (le result 8)))
+    (ens (and (ge result 0) (le result 12)))
     (ret i64)
     (body
+      (let_mut base_n 0)
       (if (or (call has_ext_ci path ".html") (call has_ext_ci path ".atom") (call has_ext_ci path ".json"))
-        (then (ret 5)))
+        (then (set base_n 5)))
       (if (or (call has_ext_ci path ".xml") (call has_ext_ci path ".rss") (call has_ext_ci path ".svg") (call has_ext_ci path ".txt"))
-        (then (ret 4)))
-      (if (call has_ext_ci path ".md") (then (ret 3)))
-      (ret 0)))
+        (then (set base_n 4)))
+      (if (call has_ext_ci path ".md") (then (set base_n 3)))
+      (if (eq base_n 0) (then (ret 0)))
+      (let pn (len path))
+      (if (and (ge pn (add base_n 4))
+               (call eq_ci_lit path (sub pn (add base_n 4)) 4 ".tmc"))
+        (then (ret (add base_n 4))))
+      (ret base_n)))
 
   (fn view_ns_from_rel
     (params (ref cur_name bytes) (ref rel_path bytes))

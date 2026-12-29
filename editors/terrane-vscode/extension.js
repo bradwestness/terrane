@@ -1,14 +1,21 @@
 "use strict";
-// Thin zero-dependency VS Code / Open VSX extension for Terrane (.trn & .trn.v.md).
+// Thin zero-dependency VS Code / Open VSX extension for Terrane (.trn, .trn.v.md, and Tarmac .tmc.*).
 // Connects directly to `terrane lsp` over stdio JSON-RPC 2.0 and exposes `terrane mcp`.
 
 const vscode = require("vscode");
 const { TerraneLspClient } = require("./lsp-client");
 
+const SUPPORTED_LANGS = new Set(["terrane", "terrane-spec", "tarmac"]);
+
 const SELECTOR = [
   { language: "terrane", scheme: "file" },
   { language: "terrane-spec", scheme: "file" },
+  { language: "tarmac", scheme: "file" },
 ];
+
+function isSupportedDoc(doc) {
+  return Boolean(doc && SUPPORTED_LANGS.has(doc.languageId));
+}
 
 function getConfig() {
   const cfg = vscode.workspace.getConfiguration("terrane");
@@ -86,7 +93,7 @@ async function startLsp() {
     await client.start(rootUri);
     activeClient = client;
     for (const doc of vscode.workspace.textDocuments) {
-      if (doc.languageId === "terrane" || doc.languageId === "terrane-spec") {
+      if (isSupportedDoc(doc)) {
         client.notify("textDocument/didOpen", {
           textDocument: {
             uri: doc.uri.toString(),
@@ -122,7 +129,7 @@ function activate(context) {
   context.subscriptions.push(
     vscode.workspace.onDidOpenTextDocument((doc) => {
       if (!activeClient) return;
-      if (doc.languageId !== "terrane" && doc.languageId !== "terrane-spec") return;
+      if (!isSupportedDoc(doc)) return;
       activeClient.notify("textDocument/didOpen", {
         textDocument: {
           uri: doc.uri.toString(),
@@ -135,7 +142,7 @@ function activate(context) {
     vscode.workspace.onDidChangeTextDocument((ev) => {
       if (!activeClient) return;
       const doc = ev.document;
-      if (doc.languageId !== "terrane" && doc.languageId !== "terrane-spec") return;
+      if (!isSupportedDoc(doc)) return;
       activeClient.notify("textDocument/didChange", {
         textDocument: { uri: doc.uri.toString(), version: doc.version },
         contentChanges: [{ text: doc.getText() }],
@@ -237,6 +244,8 @@ function activate(context) {
       "(",
       ":",
       ".",
+      "@",
+      "{",
     ),
   );
 

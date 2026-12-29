@@ -1,6 +1,6 @@
 # Slipform — Static Site Generator (`ext/slipform`)
 
-**Slipform** (`plates/ext/slipform/`) is Terrane's pure-Terrane, Z3-verified (`Only: alloc`) Static Site Generator library. It pairs directly with **[[Tarmac|Pave-Views-and-Templates]]** (`views/*` compile-time verified `.html`, `.xml`, `.rss`, `.atom`, and `.svg` templates) — the exact same view engine shared by [[Pave|Pave-Web-Framework]] and **Bitumen** (client-side Wasm SPAs on `ext/browser`).
+**Slipform** (`plates/ext/slipform/`) is Terrane's pure-Terrane, Z3-verified (`Only: alloc`) Static Site Generator library. It pairs directly with **[[Tarmac|Pave-Views-and-Templates]]** (`views/*` compile-time verified `.tmc.html`, `.tmc.xml`, `.tmc.rss`, `.tmc.atom`, and `.tmc.svg` templates, with backward compatibility for bare `views/*.html`) — the exact same view engine shared by [[Pave|Pave-Web-Framework]] and **Bitumen** (client-side Wasm SPAs on `ext/browser`).
 
 Terrane dogfoods **Slipform** + **Tarmac** in [`site/builder/`](../site/builder/) to build and publish `terrane.westness.cc` (`46` Docs Portal guides, syntax-highlighted examples, `search-index.json`, `sitemap.xml`, and Interactive Workbench `presets.json`) from a standalone `~115 KB` native binary with zero Node.js and zero Python.
 
@@ -11,12 +11,12 @@ Terrane dogfoods **Slipform** + **Tarmac** in [`site/builder/`](../site/builder/
 | Module | Exports | Purpose |
 | :--- | :--- | :--- |
 | `ext/slipform/markdown` | `md_render_doc`, `md_record_field`, `md_render_inline`, `md_slugify`, `md_strip_inline`, `md_frontmatter_get`, `md_strip_frontmatter` | CommonMark/GFM Markdown -> HTML compiler with YAML (`---`) / TOML (`+++`) frontmatter, deduplicated heading anchor IDs, `[[Label\|Page]]` wikilinks, GFM tables, fenced syntax-highlighted code blocks, safe URL neutralization (`std/html/builder::html_safe_href`), and plain-text stripping. |
-| `ext/slipform/highlight` | `highlight_code`, `highlight_html_blocks` | Zero-JS build-time syntax highlighter matching `editors/tree-sitter-terrane/queries/highlights.scm` (`.trn`, `.trn.v.md`, `smt2`, `bash`, `powershell`, `json`, `sql`, `graphql`, `http`, `toml`/`yaml`) plus in-place `<pre class="... language-*"><code>` static HTML rewriting. |
+| `ext/slipform/highlight` | `highlight_code`, `highlight_html_blocks` | Zero-JS build-time syntax highlighter matching `editors/tree-sitter-terrane/queries/highlights.scm` and `editors/tree-sitter-tarmac/queries/highlights.scm` (`.trn`, `.trn.v.md`, `tarmac`/`html`/`xml`/`svg`, `smt2`, `bash`, `powershell`, `json`, `sql`, `graphql`, `http`, `toml`/`yaml`) plus in-place `<pre class="... language-*"><code>` static HTML rewriting. |
 | `ext/slipform/site_index` | `ssg_render_sidebar_html`, `ssg_sidebar_nav_meta`, `ssg_render_toc_html`, `ssg_search_entry_json`, `ssg_sitemap_append_urls` | Zero-JS collapsible `<details>` sidebar parser (`_Sidebar.md`), Previous/Next pager metadata, on-this-page TOC renderer, compact RFC 8259 search-index JSON entry builder, and deduplicated `sitemap.xml` URL injector. |
 
 ---
 
-## Composing Slipform with Tarmac Templates (`views/*.html`)
+## Composing Slipform with Tarmac Templates (`views/*.tmc.html`)
 
 Because **Tarmac** compiles every `<plate>/views/*` template into a dependency-free `Only: alloc` module, Slipform sites reuse the exact same `@params`, `@extends`, `@slot`, `@yield`, `@include`, `@if`/`@else`/`@endif`, `@each`, `@raw`, `@asset`, `@svg`, and `{{ expr }}` syntax as Pave without depending on `ext/pave`:
 
@@ -34,10 +34,10 @@ Because **Tarmac** compiles every `<plate>/views/*` template into a dependency-f
 - `main`
 ```
 
-```html
-<!-- views/page.html (Tarmac template) -->
+```tarmac
+<!-- views/page.tmc.html (Tarmac template) -->
 <!-- @params title: bytes, section: bytes, body_html: raw, toc_html: raw -->
-@extends('layouts/base.html')
+@extends('layouts/base.tmc.html')
 @slot('title'){{ title }} — My Docs@endslot
 @slot('content')
   <article>

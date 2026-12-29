@@ -1,0 +1,48 @@
+{
+  "$schema": "https://tree-sitter.github.io/tree-sitter/assets/schemas/config.schema.json",
+  "grammars": [
+    {
+      "name": "tarmac",
+      "camelcase": "Tarmac",
+      "title": "Tarmac",
+      "scope": "text.html.tarmac",
+      "file-types": [
+        "tmc.html",
+        "tmc.xml",
+        "tmc.rss",
+        "tmc.atom",
+        "tmc.svg",
+        "tmc.txt",
+        "tmc.md",
+        "tmc.json"
+      ],
+      "highlights": "queries/highlights.scm",
+      "injections": "queries/injections.scm",
+      "indents": "queries/indents.scm",
+      "folds": "queries/folds.scm",
+      "injection-regex": "^(tarmac|tmc)$"
+    }
+  ],
+  "metadata": {
+    "version": "1.0.0",
+    "license": "MIT OR Apache-2.0",
+    "description": "Tree-sitter grammar for Terrane Tarmac compile-time verified view templates (.tmc.html, .tmc.xml, .tmc.svg, ...)",
+    "authors": [
+      {
+        "name": "Brad Westness",
+        "url": "https://terrane.westness.cc"
+      }
+    ],
+    "links": {
+      "repository": "https://github.com/bradwestness/terrane"
+    }
+  },
+  "bindings": {
+    "c": true,
+    "go": false,
+    "node": false,
+    "python": false,
+    "rust": false,
+    "swift": false
+  }
+}

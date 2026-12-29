@@ -1,0 +1,18 @@
+; Tarmac (.tmc.*) auto-indentation queries
+
+[
+  (slot_block)
+  (if_block)
+  (else_clause)
+  (each_block)
+  (params_directive)
+] @indent.begin
+
+[
+  "@endslot"
+  "@endif"
+  "@endeach"
+  ")"
+] @indent.end @indent.branch
+
+"@else" @indent.branch

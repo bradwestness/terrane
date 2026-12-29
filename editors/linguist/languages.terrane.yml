@@ -13,3 +13,22 @@ Terrane:
   codemirror_mode: scheme
   codemirror_mime_type: text/x-scheme
   language_id: 0 # Assigned automatically by github-linguist maintainers during PR review
+
+Tarmac:
+  type: markup
+  group: HTML
+  color: "#d97706"
+  extensions:
+    - ".tmc.html"
+    - ".tmc.xml"
+    - ".tmc.rss"
+    - ".tmc.atom"
+    - ".tmc.svg"
+    - ".tmc.txt"
+    - ".tmc.md"
+    - ".tmc.json"
+  tm_scope: text.html.tarmac
+  ace_mode: html
+  codemirror_mode: htmlmixed
+  codemirror_mime_type: text/html
+  language_id: 0 # Assigned automatically by github-linguist maintainers during PR review

@@ -190,6 +190,10 @@
     (body
       (if (call ends_with path ".trn.v.md") (then (ret 1)))
       (if (call ends_with path ".trn") (then (ret 2)))
+      (if (or (call ends_with path ".tmc.html") (call ends_with path ".tmc.xml") (call ends_with path ".tmc.rss")
+              (call ends_with path ".tmc.atom") (call ends_with path ".tmc.svg") (call ends_with path ".tmc.txt")
+              (call ends_with path ".tmc.md") (call ends_with path ".tmc.json"))
+        (then (ret 3)))
       (if (or (call contains_bytes path "/views/") (call contains_bytes path "\\views\\") (call starts_with_ci path 0 "views/"))
         (then
           (if (or (call ends_with path ".html") (call ends_with path ".xml") (call ends_with path ".rss")

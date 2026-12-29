@@ -12070,13 +12070,29 @@ class NativeCliSuite:
             (a_dir / "app.css").write_text("body { color: #eee; }\n", encoding="utf-8")
             (a_dir / "icon.svg").write_text("<svg viewBox=\"0 0 16 16\"></svg>\n", encoding="utf-8")
             (p_dir / "_plate.trn.v.md").write_text(
-                "# demo\n\n## Permissions\n- Only: `alloc`\n\n## Assets\n"
+                "# demo\n\n## Permissions\n- Only: `alloc, io`\n\n## Entrypoint\n- `render_tmc`\n\n## Assets\n"
                 "- `/static/` <- `assets/` (embed)\n",
                 encoding="utf-8",
             )
             spec_path = p_dir / "calc.trn.v.md"
             trn_path = t_dir / "calc.trn"
             view_path = v_dir / "page.html"
+            (v_dir / "layouts").mkdir(parents=True)
+            tmc_layout_path = v_dir / "layouts" / "base.tmc.html"
+            tmc_page_path = v_dir / "tarmac_page.tmc.html"
+            tmc_layout_path.write_text(
+                "<!doctype html><html><body>@yield('content')</body></html>\n",
+                encoding="utf-8",
+            )
+            tmc_page_src = (
+                "<!-- @params title: bytes, body_html: raw -->\n"
+                "@extends('layouts/base.tmc.html')\n"
+                "@slot('content')\n"
+                "<h1>{{ title }}</h1>\n"
+                "<div>@raw(body_html)</div>\n"
+                "@endslot\n"
+            )
+            tmc_page_path.write_text(tmc_page_src, encoding="utf-8")
             valid_spec = (
                 "# demo/calc\n\n## Permissions\n- Only: `pure`\n\n## Limits\n- Wasm size: <= 8 KB\n\n"
                 "## Behavior\n\n### `add_one(x: int) -> int`\n\nAdds one to `x`.\n\n"
@@ -12250,7 +12266,7 @@ class NativeCliSuite:
                     "params": {"textDocument": {"uri": view_uri}, "position": {"line": 1, "character": 35}},
                 })
                 hv3 = read_msg(proc)
-                assert "**Pave Static Asset**" in hv3["result"]["contents"]["value"] and "(resolved)" in hv3["result"]["contents"]["value"], hv3
+                assert "**Tarmac Static Asset**" in hv3["result"]["contents"]["value"] and "(resolved)" in hv3["result"]["contents"]["value"], hv3
 
                 send_msg(proc, {
                     "jsonrpc": "2.0",
@@ -12259,7 +12275,7 @@ class NativeCliSuite:
                     "params": {"textDocument": {"uri": view_uri}, "position": {"line": 3, "character": 9}},
                 })
                 hv4 = read_msg(proc)
-                assert "**Pave View Parameter** `title: bytes`" in hv4["result"]["contents"]["value"], hv4
+                assert "**Tarmac View Parameter** `title: bytes`" in hv4["result"]["contents"]["value"], hv4
 
                 # 2f. Go-to-Definition: `.trn` local call -> fn def, `.trn` cross-plate `flt::exp` -> std/math, `.trn.v.md` -> `.trn`, view `@asset` -> `assets/app.css`
                 send_msg(proc, {
@@ -12310,6 +12326,52 @@ class NativeCliSuite:
                 sym_names = [s["name"] for s in sym_r["result"]]
                 assert "add_one" in sym_names and "use_it" in sym_names, sym_r
 
+                # 2g2. Tarmac `.tmc.html` live LSP: didOpen, @extends hover + goto-def, @raw hover, DocumentSymbols
+                tmc_uri = to_uri(tmc_page_path)
+                send_msg(proc, {
+                    "jsonrpc": "2.0",
+                    "method": "textDocument/didOpen",
+                    "params": {"textDocument": {"uri": tmc_uri, "languageId": "tarmac", "version": 1, "text": tmc_page_src}},
+                })
+                dtmc = read_msg(proc)
+                assert dtmc["params"]["diagnostics"] == [], dtmc
+
+                send_msg(proc, {
+                    "jsonrpc": "2.0",
+                    "id": 101,
+                    "method": "textDocument/hover",
+                    "params": {"textDocument": {"uri": tmc_uri}, "position": {"line": 1, "character": 12}},
+                })
+                hv_ext = read_msg(proc)
+                assert "**Tarmac Template** `views/layouts/base.tmc.html` (resolved)" in hv_ext["result"]["contents"]["value"], hv_ext
+
+                send_msg(proc, {
+                    "jsonrpc": "2.0",
+                    "id": 102,
+                    "method": "textDocument/hover",
+                    "params": {"textDocument": {"uri": tmc_uri}, "position": {"line": 4, "character": 12}},
+                })
+                hv_raw = read_msg(proc)
+                assert "**Tarmac View Parameter** `body_html: raw`" in hv_raw["result"]["contents"]["value"], hv_raw
+
+                send_msg(proc, {
+                    "jsonrpc": "2.0",
+                    "id": 103,
+                    "method": "textDocument/definition",
+                    "params": {"textDocument": {"uri": tmc_uri}, "position": {"line": 1, "character": 12}},
+                })
+                def_ext = read_msg(proc)
+                assert def_ext["result"]["uri"].endswith("/views/layouts/base.tmc.html"), def_ext
+
+                send_msg(proc, {
+                    "jsonrpc": "2.0",
+                    "id": 104,
+                    "method": "textDocument/documentSymbol",
+                    "params": {"textDocument": {"uri": tmc_uri}},
+                })
+                tmc_syms = [s["name"] for s in read_msg(proc)["result"]]
+                assert "@extends('layouts/base.tmc.html')" in tmc_syms and "@slot('content')" in tmc_syms, tmc_syms
+
                 # 2h. Clean shutdown & exit
                 send_msg(proc, {"jsonrpc": "2.0", "id": 11, "method": "shutdown", "params": None})
                 sh_r = read_msg(proc)
@@ -12321,6 +12383,37 @@ class NativeCliSuite:
                 if proc.poll() is None:
                     proc.kill()
                     proc.wait(timeout=5)
+
+            # 3. Compile & execute a `.tmc.html` Tarmac template (`demo/views/tarmac_page`) natively
+            (p_dir / "render_tmc.trn.v.md").write_text(
+                "# demo/render_tmc\n\n## Permissions\n- Only: `alloc, io`\n\n"
+                "## Behavior\n\n### `main() -> unit`\n- Unchecked: `tarmac .tmc.html e2e`\n",
+                encoding="utf-8",
+            )
+            (t_dir / "render_tmc.trn").write_text(
+                "(module demo/render_tmc\n"
+                "  (use demo/views/tarmac_page as tp)\n"
+                "  (fn main (params) (eff alloc io) (ret unit)\n"
+                "    (body\n"
+                "      (let out (call tp::render \"<Hi>\" \"<p>ok</p>\"))\n"
+                "      (do (host io.write_bytes out))\n"
+                "      (ret unit))))\n",
+                encoding="utf-8",
+            )
+            r_tmc_v = run_cmd(
+                [self.terrane, "verify", str(p_dir / "render_tmc.trn.v.md"), "--plates-dir", str(ws / "plates")],
+                cwd=self.repo_root,
+            )
+            assert b"verify ok" in r_tmc_v.stdout, r_tmc_v.stdout
+            tmc_bin = ws / ("tmc_app.exe" if os.name == "nt" else "tmc_app")
+            run_cmd(
+                [self.terrane, "build", str(p_dir), "--native", "-o", str(tmc_bin), "--plates-dir", str(ws / "plates")],
+                cwd=self.repo_root,
+            )
+            r_tmc_run = run_cmd([str(tmc_bin)], cwd=ws)
+            assert b"<!doctype html><html><body>" in r_tmc_run.stdout, r_tmc_run.stdout
+            assert b"<h1>&lt;Hi&gt;</h1>" in r_tmc_run.stdout, r_tmc_run.stdout
+            assert b"<div><p>ok</p></div>" in r_tmc_run.stdout, r_tmc_run.stdout
 
     def test_phase1_fail_closed_verify(self) -> None:
         """Suite #62: Phase 1 fail-closed verification — multi-form (do ...), trailing args,

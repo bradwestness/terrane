@@ -1,7 +1,7 @@
 {
   "name": "terrane",
   "displayName": "Terrane",
-  "description": "Syntax highlighting for Terrane (.trn), VerifiedMark specs (.trn.v.md), and Pave views, with built-in terrane lsp and terrane mcp integration.",
+  "description": "Syntax highlighting for Terrane (.trn), VerifiedMark specs (.trn.v.md), and Tarmac templates (.tmc.*), with built-in terrane lsp and terrane mcp integration.",
   "version": "1.0.0",
   "publisher": "bradwestness",
   "license": "MIT OR Apache-2.0",
@@ -21,6 +21,8 @@
     "wasm",
     "webassembly",
     "pave",
+    "tarmac",
+    "slipform",
     "weir",
     "lsp",
     "mcp"
@@ -36,8 +38,10 @@
   "activationEvents": [
     "onLanguage:terrane",
     "onLanguage:terrane-spec",
+    "onLanguage:tarmac",
     "workspaceContains:**/_plate.trn.v.md",
-    "workspaceContains:**/*.trn.v.md"
+    "workspaceContains:**/*.trn.v.md",
+    "workspaceContains:**/*.tmc.html"
   ],
   "main": "./extension.js",
   "contributes": {
@@ -64,6 +68,25 @@
           ".trn.v.md"
         ],
         "configuration": "./spec-language-configuration.json"
+      },
+      {
+        "id": "tarmac",
+        "aliases": [
+          "Tarmac",
+          "Tarmac Template",
+          "tarmac"
+        ],
+        "extensions": [
+          ".tmc.html",
+          ".tmc.xml",
+          ".tmc.rss",
+          ".tmc.atom",
+          ".tmc.svg",
+          ".tmc.txt",
+          ".tmc.md",
+          ".tmc.json"
+        ],
+        "configuration": "./tarmac-language-configuration.json"
       }
     ],
     "grammars": [
@@ -78,6 +101,14 @@
         "path": "./syntaxes/terrane-spec.tmLanguage.json",
         "embeddedLanguages": {
           "source.terrane": "terrane"
+        }
+      },
+      {
+        "language": "tarmac",
+        "scopeName": "text.html.tarmac",
+        "path": "./syntaxes/tarmac.tmLanguage.json",
+        "embeddedLanguages": {
+          "text.html.basic": "html"
         }
       },
       {
@@ -133,7 +164,7 @@
         "terrane.lsp.enable": {
           "type": "boolean",
           "default": true,
-          "description": "Enable the built-in terrane lsp stdio language server for .trn and .trn.v.md files."
+          "description": "Enable the built-in terrane lsp stdio language server for .trn, .trn.v.md, and Tarmac (.tmc.*) files."
         },
         "terrane.mcp.enable": {
           "type": "boolean",

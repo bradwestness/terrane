@@ -1,0 +1,130 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Tarmac Template",
+  "scopeName": "text.html.tarmac",
+  "patterns": [
+    { "include": "#params-directive" },
+    { "include": "#path-directive" },
+    { "include": "#slot-directive" },
+    { "include": "#control-directive" },
+    { "include": "#raw-directive" },
+    { "include": "#interpolation" },
+    { "include": "#pave-markup" },
+    { "include": "text.html.basic" }
+  ],
+  "repository": {
+    "params-directive": {
+      "name": "meta.directive.params.tarmac",
+      "begin": "(@params)\\s*\\(",
+      "end": "\\)",
+      "beginCaptures": {
+        "1": { "name": "keyword.control.directive.tarmac" }
+      },
+      "patterns": [
+        {
+          "match": "([A-Za-z_][A-Za-z0-9_]*)\\s*(:)\\s*(bytes|raw|slice|bool|int|i64|str|string)\\b",
+          "captures": {
+            "1": { "name": "variable.parameter.tarmac" },
+            "2": { "name": "punctuation.separator.type.tarmac" },
+            "3": { "name": "storage.type.primitive.tarmac" }
+          }
+        }
+      ]
+    },
+    "path-directive": {
+      "name": "meta.directive.path.tarmac",
+      "match": "(@(?:extends|include|asset|svg|wasm))\\s*\\(\\s*('[^']*'|\"[^\"]*\")\\s*\\)",
+      "captures": {
+        "1": { "name": "keyword.control.directive.tarmac" },
+        "2": { "name": "string.quoted.path.tarmac" }
+      }
+    },
+    "slot-directive": {
+      "patterns": [
+        {
+          "name": "meta.directive.slot.tarmac",
+          "match": "(@(?:slot|yield))\\s*\\(\\s*('[^']*'|\"[^\"]*\")\\s*\\)",
+          "captures": {
+            "1": { "name": "keyword.control.directive.tarmac" },
+            "2": { "name": "entity.name.label.tarmac" }
+          }
+        },
+        {
+          "name": "keyword.control.directive.tarmac",
+          "match": "@endslot\\b"
+        }
+      ]
+    },
+    "control-directive": {
+      "patterns": [
+        {
+          "name": "meta.directive.each.tarmac",
+          "match": "(@each)\\s*\\(\\s*([A-Za-z_][A-Za-z0-9_]*)\\s+(in)\\s+([A-Za-z_][A-Za-z0-9_.]*)\\s*\\)",
+          "captures": {
+            "1": { "name": "keyword.control.loop.tarmac" },
+            "2": { "name": "variable.other.loop.tarmac" },
+            "3": { "name": "keyword.operator.in.tarmac" },
+            "4": { "name": "variable.other.tarmac" }
+          }
+        },
+        {
+          "name": "meta.directive.if.tarmac",
+          "match": "(@if)\\s*\\(([^)]*)\\)",
+          "captures": {
+            "1": { "name": "keyword.control.conditional.tarmac" },
+            "2": { "name": "variable.other.tarmac" }
+          }
+        },
+        {
+          "name": "keyword.control.tarmac",
+          "match": "@(?:else|endif|endeach)\\b"
+        }
+      ]
+    },
+    "raw-directive": {
+      "name": "meta.directive.raw.tarmac",
+      "match": "(@raw)\\s*\\(\\s*([A-Za-z_][A-Za-z0-9_.]*)\\s*\\)",
+      "captures": {
+        "1": { "name": "support.function.builtin.tarmac" },
+        "2": { "name": "variable.other.tarmac" }
+      }
+    },
+    "interpolation": {
+      "name": "meta.embedded.expression.tarmac",
+      "begin": "\\{\\{",
+      "end": "\\}\\}",
+      "beginCaptures": {
+        "0": { "name": "punctuation.definition.template-expression.begin.tarmac" }
+      },
+      "endCaptures": {
+        "0": { "name": "punctuation.definition.template-expression.end.tarmac" }
+      },
+      "patterns": [
+        {
+          "name": "constant.language.boolean.tarmac",
+          "match": "\\b(?:true|false)\\b"
+        },
+        {
+          "name": "constant.numeric.integer.tarmac",
+          "match": "\\b-?[0-9]+\\b"
+        },
+        {
+          "name": "variable.other.tarmac",
+          "match": "[A-Za-z_][A-Za-z0-9_.]*"
+        }
+      ]
+    },
+    "pave-markup": {
+      "patterns": [
+        {
+          "name": "entity.name.tag.custom.pave",
+          "match": "(?<=</?)(pave-(?:copy|dialog|toast|tabs|hotkey))\\b"
+        },
+        {
+          "name": "entity.other.attribute-name.pave",
+          "match": "\\b(pave-(?:action|preserve|target|swap|get|post|put|delete|trigger|sse|ws))\\b"
+        }
+      ]
+    }
+  }
+}
