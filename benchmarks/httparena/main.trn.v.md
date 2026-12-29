@@ -1,9 +1,10 @@
 # httparena/main
 
-Multi-core `SO_REUSEPORT` HTTP/1.1, WebSocket, cleartext HTTP/2 (`h2c`), and gRPC server
-entrypoint for `http-arena/HttpArena` on port `8080` and cleartext HTTP/2 on port `8082`
-(configurable via `--port` / `$PORT`, `--h2c-port` / `$H2C_PORT`, `--workers`, `--uring`,
-`--dataset` / `$DATASET_PATH`, `--static-dir` / `$STATIC_DIR`, and `$DATABASE_URL`).
+Multi-core `SO_REUSEPORT` HTTP/1.1, WebSocket, cleartext HTTP/2 (`h2c`), gRPC, and TLS 1.3
+(`:8081` HTTP/1.1+TLS, `:8443` HTTP/2+TLS) server entrypoint for `http-arena/HttpArena`
+(configurable via `--port` / `$PORT`, `--h2c-port` / `$H2C_PORT`, `--tls-port` / `$TLS_PORT`,
+`--h2-tls-port` / `$H2_TLS_PORT`, `--cert` / `$TLS_CERT`, `--key` / `$TLS_KEY`, `--workers`,
+`--uring`, `--dataset` / `$DATASET_PATH`, `--static-dir` / `$STATIC_DIR`, and `$DATABASE_URL`).
 
 ## Permissions
 - Only: `alloc, io, clock, fs, net, async, rng`
@@ -19,12 +20,14 @@ entrypoint for `http-arena/HttpArena` on port `8080` and cleartext HTTP/2 on por
 - `std/http` (allow: `alloc, net`)
 - `std/compress` (allow: `alloc`)
 - `std/json` (allow: `alloc`)
+- `std/crypto` (allow: `alloc, rng`)
 - `ext/http` (allow: `alloc, io, clock, fs, net, rng`)
 - `ext/brotli` (allow: `alloc`)
 - `ext/postgres` (allow: `alloc, clock, fs, net, rng`)
+- `ext/tls` (allow: `alloc`)
 
 ## Limits
-- Wasm size: <= 768 KB
+- Wasm size: <= 1024 KB
 - Max fn params: <= 12
 - Max fn branches: <= 65
 - Max loop depth: <= 4
