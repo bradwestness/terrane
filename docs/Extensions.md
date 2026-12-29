@@ -1,6 +1,6 @@
 # Extensions (`plates/ext/` & `plates/ffi/`)
 
-**`plates/ext/`** is Terrane's first-party, Z3-verified extensions library (**46** sub-plates) covering HTTP/TLS/gRPC, GraphQL/OData, Auth/CEL/Rules, SQL & NoSQL databases, Hybrid Caching, Durable Job Queues, Decision Models, Messaging & Event Streaming, Browser WebAssembly, Static Site Generation (`ext/ssg`), Host/Config/Observability, XML, Testcontainers, and the Pave & Weir frameworks — complemented by **`plates/ffi/`** (**2** cross-platform app shells — `ffi/pave_desktop`, `ffi/pave_mobile` — plus capability-gated native C-ABI / OS bindings).
+**`plates/ext/`** is Terrane's first-party, Z3-verified extensions library (**46** sub-plates) covering HTTP/TLS/gRPC, GraphQL/OData, Auth/CEL/Rules, SQL & NoSQL databases, Hybrid Caching, Durable Job Queues, Decision Models, Messaging & Event Streaming, Browser WebAssembly, **Blacktop** Static Site Generation (`ext/blacktop`), Host/Config/Observability, XML, Testcontainers, and the Pave & Weir frameworks — complemented by **`plates/ffi/`** (**2** cross-platform app shells — `ffi/pave_desktop`, `ffi/pave_mobile` — plus capability-gated native C-ABI / OS bindings).
 
 Every extension is **100% self-hosted in Terrane** with zero ambient authority: you only grant (and only link) the exact capabilities your Plate declares in `_plate.trn.v.md`. All **48** first-party `ext/*` + `ffi/*` Plates are published out-of-band to GHCR and can be checked, updated, and OSV-audited anytime via `terrane outdated`, `terrane update`, and `terrane audit`.
 
@@ -22,7 +22,7 @@ Every extension is **100% self-hosted in Terrane** with zero ambient authority: 
 - **[[NoSQL, Analytics, Search & Object Storage|Ext-NoSQL-Analytics-Search-and-S3]]** (`ext/redis`, `ext/mongo`, `ext/cassandra`, `ext/clickhouse`, `ext/dynamodb`, `ext/influxdb`, `ext/qdrant`, `ext/search`, `ext/s3`) — RESP3, MongoDB BSON, Cassandra CQL, ClickHouse, DynamoDB, InfluxDB, Qdrant vectors, Elasticsearch/OpenSearch, and S3/R2/MinIO with unified CEL filtering.
 - **[[Messaging & Event Streaming|Ext-Messaging-and-Streaming]]** (`ext/kafka`, `ext/nats`, `ext/amqp`) & **[[Azure Service Bus|Ext-ServiceBus]]** (`ext/servicebus`) — Multi-broker Kafka, NATS/JetStream, AMQP 0-9-1, and OASIS AMQP 1.0 Service Bus (queues, topics, subscriptions, session mode).
 - **[[Browser Wasm & Web Platform APIs|Ext-Browser-Wasm]]** (`ext/browser`) — Zero-CDN browser Wasm microkernel (`bridge`, `js`, `dom`, `net`, `storage`, `graphics`, `media`, `device`, `pwa`, `sec`, `ux`) and `@wasm(...)` embedding.
-- **[[Static Site Generation|Ext-SSG]]** (`ext/ssg`) — Pure-Terrane CommonMark/GFM Markdown compiler, YAML/TOML frontmatter, build-time syntax highlighter, collapsible sidebar/TOC/search-index JSON, and `sitemap.xml` builder pairing with generalized `views/*` templates (dogfooded on `terrane.westness.cc`).
+- **[[Blacktop Static Site Generator|Blacktop]]** (`ext/blacktop`) — Pure-Terrane CommonMark/GFM Markdown compiler, YAML/TOML frontmatter, build-time syntax highlighter, collapsible sidebar/TOC/search-index JSON, and `sitemap.xml` builder pairing with **[[Tarmac|Pave-Views-and-Templates]]** `views/*` templates (dogfooded on `terrane.westness.cc`).
 - **[[Host, Config, CLI, Observability & Resilience|Ext-Host-Config-CLI-and-Observability]]** (`ext/config`, `ext/host`, `ext/cli`, `ext/log`, `ext/otel`, `ext/resilience`) — 12-factor config & `Secret`, monotonic `HostState` & probes, supervised workers & cron, CLI helpers, structured logging, OpenTelemetry & Prometheus, backoff, and circuit breakers.
 - **[[XML, Testcontainers, Benchmarking & Native FFI|Ext-XML-Testcontainers-Bench-and-FFI]]** (`ext/xml`, `ext/testcontainers`, `ext/bench`, `plates/ffi/*`) — XPath/XQuery/XSLT, Docker/Podman integration tests, HTTP/microbenchmarking, and `Only: ffi` native bindings.
 
@@ -52,7 +52,7 @@ In `_plate.trn.v.md`, declare only the sub-plates you use and attenuate their al
 | Sub-Plate | Modules | Guide |
 | :--- | :--- | :--- |
 | `ext/pave` | `app`, `attrs`, `client`, `components`, `dev`, `flash`, `forms`, `guard`, `hyper`, `oidc`, `ops`, `page`, `pubsub`, `pubsub_backplane`, `router`, `static`, `storage`, `testing`, `webview` | [[Pave Framework\|Pave-Web-Framework]] |
-| `ext/ssg` | `highlight`, `markdown`, `site_index` | [[Static Site Generation\|Ext-SSG]] |
+| `ext/blacktop` | `highlight`, `markdown`, `site_index` | [[Blacktop Static Site Generator\|Blacktop]] |
 | `ext/weir` | `cache`, `conn_amqp`, `conn_http`, `conn_jobs`, `conn_kafka`, `conn_nats`, `conn_pg_jobs`, `conn_servicebus`, `envelope`, `graph`, `host`, `http_host`, `otel`, `runtime`, `sim`, `stock`, `ui`, `valve_decision` | [[Weir Event-Processing Framework\|Weir]] |
 | `ext/http` | `app`, `brotli`, `client`, `h2_client`, `h2_server`, `middleware`, `server`, `stream`, `ws` | [[HTTP, TLS 1.3, gRPC & Compression\|Ext-HTTP-TLS-and-gRPC]] |
 | `ext/tls` | `conn`, `https`, `keyschedule`, `verify` | [[HTTP, TLS 1.3, gRPC & Compression\|Ext-HTTP-TLS-and-gRPC]] |

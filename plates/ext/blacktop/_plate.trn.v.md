@@ -1,20 +1,20 @@
-# ext/ssg
+# ext/blacktop
 
-Pure-Terrane, Z3-verified Static Site Generator (SSG) building blocks designed to compose
-directly with Terrane's compile-time verified `views/*` templates (`.html`, `.xml`, `.rss`,
-`.atom`) across docs portals, blogs, and project landing pages — zero Node.js, zero Python,
-zero external template runtime.
+**Blacktop** — Pure-Terrane, Z3-verified Static Site Generator (SSG) building blocks designed to
+compose directly with **Tarmac** (`views/*` compile-time verified `.html`, `.xml`, `.rss`, `.atom`,
+and `.svg` templates) across docs portals, blogs, and project landing pages — zero Node.js, zero
+Python, zero external template runtime.
 
 Modules:
-- `ext/ssg/highlight` — zero-dependency build-time syntax highlighter matching
+- `ext/blacktop/highlight` — zero-dependency build-time syntax highlighter matching
   `editors/tree-sitter-terrane/queries/highlights.scm` (`.trn`, `.trn.v.md`, `smt2`, `bash`,
   `powershell`, `json`, `sql`, `graphql`, `http`, `toml`/`yaml`) plus in-place HTML
   `<pre class="... language-*"><code>` block highlighting.
-- `ext/ssg/markdown` — CommonMark/GFM Markdown compiler with YAML/TOML frontmatter extraction,
+- `ext/blacktop/markdown` — CommonMark/GFM Markdown compiler with YAML/TOML frontmatter extraction,
   deduplicated heading anchor IDs, wikilinks (`[[Label|Page]]`), GFM tables, fenced code blocks
   with syntax highlighting and copy controls, safe URL sanitization (`std/html/builder`), and
   plain-text extraction.
-- `ext/ssg/site_index` — collapsible `<details>` sidebar navigation parser (`_Sidebar.md`),
+- `ext/blacktop/site_index` — collapsible `<details>` sidebar navigation parser (`_Sidebar.md`),
   prev/next pager metadata, on-this-page TOC renderer, RFC 8259 search-index JSON entry builder,
   and deduplicated `sitemap.xml` URL injector.
 
@@ -37,6 +37,6 @@ Modules:
 - Overflow: checked
 
 ## Guidance
-- Combine `ext/ssg/{markdown,highlight,site_index}` with Plate `views/*.html` templates
+- Combine `ext/blacktop/{markdown,highlight,site_index}` with **Tarmac** `views/*.html` templates
   (`@params`, `@extends`, `@slot`, `@yield`, `@raw`, `{{ expr }}`) to generate complete static
   sites from a standalone native Terrane binary (`Only: alloc, io, fs`).

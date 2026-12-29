@@ -1,5 +1,5 @@
-; Pure, Z3-verified SSG sidebar navigation, TOC, search-index JSON, and sitemap builders (`ext/ssg/site_index`).
-(module ext/ssg/site_index
+; Pure, Z3-verified SSG sidebar navigation, TOC, search-index JSON, and sitemap builders (`ext/blacktop/site_index`).
+(module ext/blacktop/site_index
   (use std/core/ascii as asc)
   (use std/alloc/str_buf as sb)
   (use std/html/builder as hb)

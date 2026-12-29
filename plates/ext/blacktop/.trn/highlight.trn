@@ -1,6 +1,6 @@
-; Pure, Z3-verified build-time syntax highlighter (`ext/ssg/highlight`).
+; Pure, Z3-verified build-time syntax highlighter (`ext/blacktop/highlight`).
 ; Matches `editors/tree-sitter-terrane/queries/highlights.scm` semantic classes.
-(module ext/ssg/highlight
+(module ext/blacktop/highlight
   (use std/core/ascii as asc)
   (use std/alloc/str_buf as sb)
   (use std/text/str as tstr)

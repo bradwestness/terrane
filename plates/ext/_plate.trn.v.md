@@ -53,7 +53,7 @@ Wasm ceiling.
 - `ext/query`
 - `ext/graphql`
 - `ext/odata`
-- `ext/ssg`
+- `ext/blacktop`
 
 ## Limits
 - Wasm size: <= 352 KB

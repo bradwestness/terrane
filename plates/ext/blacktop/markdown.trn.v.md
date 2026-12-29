@@ -1,8 +1,8 @@
-# ext/ssg/markdown
+# ext/blacktop/markdown
 
 Pure, Z3-verified CommonMark/GFM Markdown compiler (`md_render_doc`) with YAML/TOML frontmatter
 extraction, deterministic anchor slugification, `[[Label|Page]]` wikilinks, GFM tables, fenced
-syntax-highlighted code blocks via `ext/ssg/highlight`, safe URL validation via
+syntax-highlighted code blocks via `ext/blacktop/highlight`, safe URL validation via
 `std/html/builder::html_safe_href`, and plain-text stripping for search indexing.
 
 ## Permissions
@@ -13,7 +13,7 @@ syntax-highlighted code blocks via `ext/ssg/highlight`, safe URL validation via
 - `std/alloc` (allow: `alloc`)
 - `std/html` (allow: `alloc`)
 - `std/text` (allow: `alloc`)
-- `ext/ssg/highlight` (allow: `alloc`)
+- `ext/blacktop/highlight` (allow: `alloc`)
 
 ## Limits
 - Wasm size: <= 40 KB
@@ -96,7 +96,7 @@ into HTML-escaped markup, resolving page slugs present in newline-delimited `kno
 Compiles a complete Markdown document into a `\x1e`-delimited 4-field record:
 `<title>\x1e<headings_tsv>\x1e<plain_text>\x1e<body_html>`, where `headings_tsv` contains
 `<level>\t<id>\t<text>\n` lines for `h2`/`h3` headings and fenced code blocks are syntax-highlighted
-with `ext/ssg/highlight::highlight_code`.
+with `ext/blacktop/highlight::highlight_code`.
 
 - Returns `len(result) >= 0`
 

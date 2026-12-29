@@ -1,4 +1,4 @@
-# ext/ssg/highlight
+# ext/blacktop/highlight
 
 Pure, Z3-verified build-time syntax highlighter matching
 `editors/tree-sitter-terrane/queries/highlights.scm` (`tok-kw`, `tok-ct`, `tok-ty`, `tok-fn`,

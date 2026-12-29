@@ -1,19 +1,19 @@
-# Terrane Views, Layouts & Templates (`views/*`)
+# Tarmac — Views, Layouts & Templates (`views/*`)
 
-*Unified compile-time template engine shared across [[Pave|Pave-Web-Framework]] (Web · Desktop · Mobile), [[Static Site Generation (`ext/ssg`)|Ext-SSG]], and [[Browser Wasm SPAs (`ext/browser`)|Ext-Browser-Wasm]].*
+**Tarmac** is Terrane's unified, compile-time verified view & template engine shared across **[[Pave|Pave-Web-Framework]]** (Web · Desktop · Mobile), **[[Blacktop|Blacktop]]** (`ext/blacktop` Static Site Generator), and **Bitumen** (client-side Wasm SPAs on [[`ext/browser`|Ext-Browser-Wasm]]).
 
-Any template placed in `<plate>/views/` (`.html`, `.xml`, `.rss`, `.atom`, `.svg`, `.txt`, `.md`, `.json`) is automatically compiled at build time into a **dependency-free, `Only: alloc`, Z3-verified** Terrane module `<plate>/views/<name>` exporting:
+Any Tarmac template placed in `<plate>/views/` (`.html`, `.xml`, `.rss`, `.atom`, `.svg`, `.txt`, `.md`, `.json`) is automatically compiled at build time into a **dependency-free, `Only: alloc`, Z3-verified** Terrane module `<plate>/views/<name>` exporting:
 
 - `render(p0, p1, ...) -> bytes`
 - `render_into(dst: bytes, cursor: buf, p0, p1, ...) -> bytes` (zero-copy append into an existing byte buffer)
 
-Because compiled views require **only `alloc`** and have zero dependency on `ext/pave`, the exact same template syntax works seamlessly across all three Terrane web architectures:
+Because compiled Tarmac views require **only `alloc`** and have zero dependency on `ext/pave`, the exact same template syntax works seamlessly across all three Terrane web architectures:
 
-- **Pave apps (`ext/pave`):** Server-rendered HTML responses, partials, SSE fragments, and desktop/mobile WebViews.
-- **Static sites (`ext/ssg`):** Build-time HTML docs portals, blogs, `sitemap.xml`, and RSS/Atom feeds (dogfooded by Terrane's own [`site/builder/`](../site/builder/)).
-- **Browser Wasm SPAs (`ext/browser`):** Client-side `Only: alloc, dom` modules rendering typed HTML fragments directly into the browser DOM via `ext/browser/dom`.
+- **Pave (`ext/pave`):** Server-rendered HTML responses, HATEOAS partials, SSE fragments, and desktop/mobile WebViews.
+- **Blacktop (`ext/blacktop`):** Build-time static HTML docs portals, blogs, `sitemap.xml`, and RSS/Atom feeds (dogfooded by Terrane's own [`site/builder/`](../site/builder/)).
+- **Bitumen (`ext/browser` Wasm SPAs):** Client-side `Only: alloc, dom` modules rendering typed HTML fragments directly into the browser DOM via `ext/browser/dom`.
 
-Because templates compile down to verified `.trn` code, **HTML tag balance, attribute quoting, URL scheme safety, `@include` path confinement, `@asset` existence, and `@svg` script rejection are all verified at compile time**—before your server, static generator, or browser binary ever runs.
+Because Tarmac templates compile down to verified `.trn` code, **HTML tag balance, attribute quoting, URL scheme safety, `@include` path confinement, `@asset` existence, and `@svg` script rejection are all verified at compile time**—before your server, static site generator, or browser binary ever runs.
 
 > **Spec-first note:** Declare capabilities and `## Dependencies` in `_plate.trn.v.md`; your AI agent reads module signatures and `## Guidance` steering directly via `terrane mcp` (`terrane_std_catalog`) and synthesizes `.trn/`. Expand any **Under the hood** block to inspect the `.trn`.
 

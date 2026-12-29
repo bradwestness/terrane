@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Assemble the static site + live Terrane-compiled .wasm modules into ./site-dist
-# Powered by Terrane's own pure-Terrane Static Site Generator (`ext/ssg` + `site/builder` + `views/*.html`).
+# Powered by Terrane's own Blacktop SSG (`ext/blacktop`) + Tarmac (`views/*.html`) in `site/builder/`.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -68,7 +68,7 @@ fi
 "$BIN" emit "$ROOT/examples/snippets/.trn/billing_calc.trn" -o "$OUT/wasm/billing_calc.wasm"
 "$BIN" doc "$ROOT/plates" -o "$OUT/api" --logo "$ROOT/assets/icon.png"
 
-# Build and run the pure-Terrane Static Site Generator (`site/builder` + `ext/ssg` + `views/*.html`)
+# Build and run the pure-Terrane Blacktop + Tarmac site generator (`site/builder` + `ext/blacktop` + `views/*.html`)
 # Renders all 45 docs/*.md guides, search-index.json, sitemap.xml docs URLs, static syntax highlighting, and presets.json.
 mkdir -p "$ROOT/.terrane/cache"
 SITE_BUILDER="$ROOT/.terrane/cache/site-builder"
