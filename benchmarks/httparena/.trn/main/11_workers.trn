@@ -202,6 +202,26 @@
           (let lst (call xsrv::bind_reuseport (get sh host) (get sh h2c_port)))
           (if (get lst ok) (then (set lfd (get lst fd)) (set own_lfd true)))))
       (if (lt lfd 0) (then (ret 0)))
+      ; Lazily sleep on `[lfd, sig_fd]` with zero pool/scratch allocations until the first
+      ; connection arrives on `:8082` (keeps RSS & startup allocs minimal on HTTP/1.1-only runs).
+      (let pfd (alloc 2))
+      (let_mut wake false)
+      (while (inv true) true
+        (if (ne (call at::atomic_load (get sh stop_flag)) 0) (then (break)))
+        (store pfd 0 (call http::pack_poll_fd lfd POLL_IN))
+        (let nf (select (ge (get sh sig_fd) 0) 2 1))
+        (if (eq nf 2) (then (store pfd 1 (call http::pack_poll_fd (get sh sig_fd) POLL_IN))))
+        (let pr0 (call http::poll_fds pfd nf 1000))
+        (if (gt pr0 0)
+          (then
+            (if (and (eq nf 2) (ne (call http::poll_entry_revents (load pfd 1)) 0))
+              (then (do (call at::atomic_store (get sh stop_flag) 1)) (break)))
+            (if (ne (call http::poll_entry_revents (load pfd 0)) 0)
+              (then (set wake true) (break))))))
+      (if (not wake)
+        (then
+          (if own_lfd (then (do (call http::close lfd))))
+          (ret 0)))
       (let pool (call xsrv::pool_new_sized lfd (get sh sig_fd) H2_MAX_SLOTS 8192 32768))
       (let hp0 (call h2_pool_empty))
       (let sc (call make_worker_scratch))

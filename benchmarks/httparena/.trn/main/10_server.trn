@@ -9,18 +9,20 @@
 
   ; Reads and handles a large (>in_cap) HTTP/1.1 request already seeded with `init_len` bytes in `ls.big[0..init_len)`.
   (fn handle_large_request_on_fd
-    (params (val fd i64) (val init_len i64) (mut leftover_dst bytes)
-            (ref sh ServerShared) (mut pgm WorkerPgMux) (mut wt WorkerTimers) (mut sc WorkerScratch) (mut tx_buf bytes) (mut ls LargeScratch))
+    (params (val fd i64) (val init_len i64)
+            (ref sh ServerShared) (mut pgm WorkerPgMux) (mut wt WorkerTimers) (mut sc WorkerScratch) (mut ls LargeScratch))
     (eff alloc clock fs net)
-    (req (and (ge init_len 0) (le init_len MAX_LARGE_REQ) (ge (len leftover_dst) 16384)))
+    (req (and (ge init_len 0) (le init_len MAX_LARGE_REQ)))
     (ret i64)
     (body
       (do (call ensure_worker_large_buf ls))
       (let big (get ls big))
       (let chunk (get ls chunk))
       (let pf (get ls pf))
+      (let rx_dst (get ls rx_tmp))
+      (let tx_buf (get ls tx_buf))
       (let sp (get sc sp))
-      (if (or (lt (len big) MAX_LARGE_REQ) (lt (len chunk) 65536) (lt (len pf) 1) (lt (len sp) 8)) (then (ret -1)))
+      (if (or (lt (len big) MAX_LARGE_REQ) (lt (len chunk) 65536) (lt (len pf) 1) (lt (len rx_dst) 16384) (lt (len tx_buf) 32768) (lt (len sp) 8)) (then (ret -1)))
       (let_mut out_left -1)
       (let_mut total init_len)
       (let_mut used 0)
@@ -77,7 +79,7 @@
               (let rem (sub total used))
               (if (and (ge rem 0) (le rem 16384))
                 (then
-                  (if (gt rem 0) (then (copy_bytes leftover_dst 0 big used rem)))
+                  (if (gt rem 0) (then (copy_bytes rx_dst 0 big used rem)))
                   (set out_left rem))))))
         (elif (lt used -1)
           (arena_scope
@@ -151,13 +153,13 @@
 
   (fn handle_overflow_read
     (params (mut pool xsrv::ConnPool) (val slot i64) (val cfd i64) (val rd i64)
-            (ref sh ServerShared) (mut pgm WorkerPgMux) (mut wt WorkerTimers) (mut sc WorkerScratch) (mut rx_tmp bytes) (mut tx_buf bytes) (mut ls LargeScratch))
+            (ref sh ServerShared) (mut pgm WorkerPgMux) (mut wt WorkerTimers) (mut sc WorkerScratch) (mut ls LargeScratch))
     (eff alloc clock fs net)
     (req (and (ge slot 0) (le slot 16384) (ge rd 1) (le rd 16384)))
     (ret unit)
     (body
       (let in_cap0 (get pool in_cap))
-      (if (or (lt in_cap0 1) (gt in_cap0 65536) (ge slot (len (get pool in_len))) (lt (len rx_tmp) 16384))
+      (if (or (lt in_cap0 1) (gt in_cap0 65536) (ge slot (len (get pool in_len))) (lt (len (get ls rx_tmp)) 16384))
         (then (do (call xsrv::pool_close_slot pool slot)) (ret unit)))
       (let in_off0 (mul slot in_cap0))
       (let in_len0 (load (get pool in_len) slot))
@@ -166,15 +168,16 @@
         (then (do (call xsrv::pool_close_slot pool slot)) (ret unit)))
       (do (call ensure_worker_large_buf ls))
       (let big0 (get ls big))
-      (if (lt (len big0) (add in_len0 rd)) (then (do (call xsrv::pool_close_slot pool slot)) (ret unit)))
+      (let rx0 (get ls rx_tmp))
+      (if (or (lt (len big0) (add in_len0 rd)) (lt (len rx0) rd)) (then (do (call xsrv::pool_close_slot pool slot)) (ret unit)))
       (if (gt in_len0 0) (then (copy_bytes big0 0 slab0 in_off0 in_len0)))
-      (copy_bytes big0 in_len0 rx_tmp 0 rd)
-      (let rem0 (call handle_large_request_on_fd cfd (add in_len0 rd) rx_tmp sh pgm wt sc tx_buf ls))
+      (copy_bytes big0 in_len0 rx0 0 rd)
+      (let rem0 (call handle_large_request_on_fd cfd (add in_len0 rd) sh pgm wt sc ls))
       (if (lt rem0 0)
         (then (do (call xsrv::pool_close_slot pool slot)))
         (else
           (do (call xsrv::pool_compact_in pool slot in_len0))
-          (if (gt rem0 0) (then (let _ap (call xsrv::pool_append_in pool slot rx_tmp rem0))))))
+          (if (gt rem0 0) (then (let _ap (call xsrv::pool_append_in pool slot (get ls rx_tmp) rem0))))))
       (ret unit)))
 
   (fn dispatch_with_retry
@@ -214,21 +217,20 @@
 
   (fn handle_slot_large_req
     (params (mut pool xsrv::ConnPool) (val slot i64) (val cfd i64) (val src_mode i64) (val cur_len i64)
-            (ref sh ServerShared) (mut pgm WorkerPgMux) (mut wt WorkerTimers) (mut sc WorkerScratch)
-            (mut rx_tmp bytes) (mut tx_buf bytes) (mut ls LargeScratch))
+            (ref sh ServerShared) (mut pgm WorkerPgMux) (mut wt WorkerTimers) (mut sc WorkerScratch) (mut ls LargeScratch))
     (eff alloc clock fs net)
-    (req (and (ge slot 0) (le slot 16384) (ge cur_len 0) (le cur_len MAX_LARGE_REQ) (ge (len rx_tmp) 16384)))
+    (req (and (ge slot 0) (le slot 16384) (ge cur_len 0) (le cur_len MAX_LARGE_REQ)))
     (ret bool)
     (body
       (let icap (call xsrv::pool_slot_in_cap pool))
       (let src_base (select (eq src_mode 2) (call xsrv::pool_slot_pbuf_off pool slot) (select (eq src_mode 1) 0 (call slot_in_base slot icap))))
-      (let src_buf (select (eq src_mode 2) (get pool pbuf_slab) (select (eq src_mode 1) rx_tmp (get pool in_slab))))
+      (let src_buf (select (eq src_mode 2) (get pool pbuf_slab) (select (eq src_mode 1) (get ls rx_tmp) (get pool in_slab))))
       (if (or (lt src_base 0) (gt src_base (len src_buf)) (gt cur_len (sub (len src_buf) src_base))) (then (ret false)))
       (if (not (call seed_large_buf ls src_buf src_base cur_len)) (then (ret false)))
-      (let rem (call handle_large_request_on_fd cfd cur_len rx_tmp sh pgm wt sc tx_buf ls))
+      (let rem (call handle_large_request_on_fd cfd cur_len sh pgm wt sc ls))
       (if (lt rem 0) (then (ret false)))
       (if (eq src_mode 0) (then (do (call xsrv::pool_compact_in pool slot cur_len))))
-      (if (gt rem 0) (then (let _ap2 (call xsrv::pool_append_in pool slot rx_tmp rem))))
+      (if (gt rem 0) (then (let _ap2 (call xsrv::pool_append_in pool slot (get ls rx_tmp) rem))))
       (ret true)))
 
   (fn drain_httparena_slot
@@ -420,9 +422,7 @@
       (if (and (eq pos 0) (ge cur_len icap) (not is_u) (not close_after) (not stop_loop)
                (le cur_len MAX_LARGE_REQ))
         (then
-          (let rx2 (alloc_bytes 16384))
-          (let tx2 (alloc_bytes 32768))
-          (if (not (call handle_slot_large_req pool slot cfd src_mode cur_len sh pgm wt sc rx2 tx2 ls))
+          (if (not (call handle_slot_large_req pool slot cfd src_mode cur_len sh pgm wt sc ls))
             (then (set close_after true)))
           (set pos cur_len)))
       (let_mut out_written 0)
@@ -456,11 +456,7 @@
           (if (or (eq sm_ov MODE_WS) (eq sm_ov MODE_H2C))
             (then (do (call process_alt_overflow pool slot cfd sm_ov cur_len eof sh hp0 sc ls)) (ret unit)))
           (if (le cur_len 16384)
-            (then
-              (let rx_ov (alloc_bytes 16384))
-              (copy_bytes rx_ov 0 (get ls rx_tmp) 0 cur_len)
-              (let tx_ov (alloc_bytes 32768))
-              (do (call handle_overflow_read pool slot cfd cur_len sh pgm wt sc rx_ov tx_ov ls))))
+            (then (do (call handle_overflow_read pool slot cfd cur_len sh pgm wt sc ls))))
           (ret unit)))
       (let icap (call xsrv::pool_slot_in_cap pool))
       (let p_off (select (eq src_mode 2) (call xsrv::pool_slot_pbuf_off pool slot) 0))
