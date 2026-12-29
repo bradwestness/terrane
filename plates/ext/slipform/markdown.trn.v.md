@@ -78,10 +78,10 @@ remaining Markdown body unchanged when no frontmatter is present.
 
 ### `md_render_inline(text: bytes, known_pages_nl: bytes, repo_url: bytes) -> bytes`
 
-Renders inline Markdown (code spans, `<br>` tags, `[[Label|Page]]`/`[[Page]]` wikilinks,
-`[label](url)` links validated via `std/html/builder::html_safe_href`, `**bold**`, and `*italic*`)
-into HTML-escaped markup, resolving page slugs present in newline-delimited `known_pages_nl` to
-`<slug>.html` and `../` repo links against `repo_url`.
+Renders inline Markdown (code spans, `<br>` tags, `![alt](url)` images, `[[Label|Page]]`/`[[Page]]`
+wikilinks, `[label](url)` links validated via `std/html/builder::html_safe_href`, `**bold**`, and
+`*italic*`) into HTML-escaped markup, resolving page slugs present in newline-delimited
+`known_pages_nl` to `<slug>.html` and `../` repo links against `repo_url`.
 
 - Returns `len(result) >= 0`
 
@@ -105,6 +105,25 @@ disclosure blocks render with `.docs-details` (allowlisting only `<code>` and `<
 | md | known_pages_nl | repo_url | returns |
 | --- | --- | --- | --- |
 | "# Hi\n\nHello" | "" | "" | b"Hi\x1e\x1eHello\x1e<p>Hello</p>" |
+
+### `md_render_doc_ex(md: bytes, known_pages_nl: bytes, repo_url: bytes, flags: int) -> bytes`
+
+Compiles a complete Markdown document (`h1`–`h6`, `![alt](src)` images, tables, fenced code blocks,
+details disclosures, blockquotes, lists) into the same `\x1e`-delimited 4-field record as
+`md_render_doc`, controlled by additive bit-flags (`flags >= 0`): `+1` allows safe author-trusted
+HTML block/inline tags (`<figure>`, `<figcaption>`, `<picture>`, `<source>`, `<img>`, `<div>`,
+`<iframe>`, `<audio>`, `<svg>`, `<section>`, `<aside>`, `<a>`, `<small>`, `<sup>`, `<sub>`,
+`<kbd>`, `<mark>`) while rejecting `<script`, `javascript:`, `onerror=`, and `onload=` and
+escaping unknown angle-bracket tokens like `<ArtistDto>`; `+2` emits blog-style markup
+(`.code-block` + `.code-copy`, `.table-wrapper`, plain `<blockquote>`); `+4` emits a Lucide link
+SVG icon inside `<a class="heading-anchor" ...>` instead of text `#`.
+
+- Given `flags >= 0`
+- Returns `len(result) >= 0`
+
+| md | known_pages_nl | repo_url | flags | returns |
+| --- | --- | --- | --- | --- |
+| "# Hi\n\nHello" | "" | "" | 0 | b"Hi\x1e\x1eHello\x1e<p>Hello</p>" |
 
 ### `md_record_field(rec: bytes, field_idx: int) -> bytes`
 

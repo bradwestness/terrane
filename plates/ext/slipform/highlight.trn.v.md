@@ -5,8 +5,8 @@ Pure, Z3-verified build-time syntax highlighter matching
 `editors/tree-sitter-tarmac/queries/highlights.scm` (`tok-kw`, `tok-ct`, `tok-ty`, `tok-fn`,
 `tok-str`, `tok-num`, `tok-op`, `tok-cm`, `tok-err`, `tok-pun`) for `.trn`, `.trn.v.md`,
 Tarmac/HTML (`.trn.html`, `tarmac`, `html`, `xml`, `svg`), SMT-LIB2, shell/PowerShell, JSON,
-SQL, GraphQL, HTTP, and TOML/YAML code blocks, plus in-place HTML
-`<pre class="... language-*"><code>` highlighting.
+SQL, GraphQL, HTTP, TOML/YAML/INI, C#, JavaScript/TypeScript, Rust, and CEL code blocks, plus
+in-place HTML `<pre class="... language-*"><code>` highlighting.
 
 ## Permissions
 - Only: `alloc`
@@ -31,8 +31,9 @@ SQL, GraphQL, HTTP, and TOML/YAML code blocks, plus in-place HTML
 
 Returns HTML-escaped, syntax-highlighted markup using semantic `<span class="tok-*">` spans for
 `code` under language identifier `lang` (case-insensitive: `trn`/`terrane`/`lisp`, `smt2`/`smt`,
-`markdown`/`md`/`verifiedmark`, `tarmac`/`trn`/`html`/`xml`/`svg`, `bash`/`sh`/`shell`/`powershell`,
-`json`, `sql`, `graphql`/`gql`, `http`, `toml`/`yaml`, falling back to plain HTML escaping for
+`markdown`/`md`/`verifiedmark`, `tarmac`/`html`/`xml`/`svg`, `bash`/`sh`/`shell`/`powershell`,
+`json`, `sql`, `graphql`/`gql`, `http`, `toml`/`yaml`/`ini`/`cfg`, `csharp`/`cs`/`c#`,
+`javascript`/`js`/`typescript`/`ts`, `rust`/`rs`, `cel`, falling back to plain HTML escaping for
 unknown languages).
 
 - Returns `len(result) >= 0`
