@@ -1,0 +1,151 @@
+; Pure-Terrane Interactive Workbench `presets.json` emitter (`site_builder/presets`).
+(module site_builder/presets
+  (use std/alloc/str_buf as sb)
+  (use std/fs/file as fs)
+
+  (fn push_kv
+    (params (mut b sb::StrBuf) (ref key bytes) (ref val bytes) (val comma bool))
+    (eff alloc)
+    (ret unit)
+    (body
+      (if comma (then (do (call sb::str_buf_push_bytes b ",\n"))))
+      (do (call sb::str_buf_push_bytes b "    "))
+      (do (call sb::str_buf_push_json_str b key))
+      (do (call sb::str_buf_push_bytes b ": "))
+      (do (call sb::str_buf_push_json_str b val))
+      (ret unit)))
+
+  (fn push_preset_head
+    (params (mut b sb::StrBuf) (val first bool) (ref key bytes) (ref label bytes)
+            (ref spec_path bytes) (ref mod_path bytes))
+    (eff alloc fs)
+    (ret unit)
+    (body
+      (if (not first) (then (do (call sb::str_buf_push_bytes b ",\n"))))
+      (do (call sb::str_buf_push_bytes b "  "))
+      (do (call sb::str_buf_push_json_str b key))
+      (do (call sb::str_buf_push_bytes b ": {\n"))
+      (do (call push_kv b "label" label false))
+      (do (call push_kv b "specPath" spec_path true))
+      (do (call push_kv b "modulePath" mod_path true))
+      (do (call push_kv b "spec" (call fs::read_bytes spec_path) true))
+      (do (call push_kv b "source" (call fs::read_bytes mod_path) true))
+      (ret unit)))
+
+  (fn push_preset_bug
+    (params (mut b sb::StrBuf) (ref bug_kind bytes) (ref bug_title bytes)
+            (ref bug_expl bytes) (ref buggy_src bytes))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call push_kv b "bugKind" bug_kind true))
+      (do (call push_kv b "bugTitle" bug_title true))
+      (do (call push_kv b "bugExplanation" bug_expl true))
+      (do (call push_kv b "buggySource" buggy_src true))
+      (ret unit)))
+
+  (fn finish_preset
+    (params (mut b sb::StrBuf) (ref def_fn bytes) (ref mode bytes) (val show_seed bool)
+            (ref def_text bytes) (ref def_args bytes) (ref hint bytes) (ref pol_path bytes))
+    (eff alloc fs)
+    (ret unit)
+    (body
+      (if (gt (len pol_path) 0)
+        (then
+          (do (call push_kv b "policyPath" pol_path true))
+          (do (call push_kv b "policy" (call fs::read_bytes pol_path) true))))
+      (do (call push_kv b "defaultFn" def_fn true))
+      (do (call push_kv b "mode" mode true))
+      (if show_seed (then (do (call sb::str_buf_push_bytes b ",\n    \"showSeed\": true"))))
+      (do (call push_kv b "defaultText" def_text true))
+      (do (call push_kv b "defaultArgs" def_args true))
+      (do (call push_kv b "argHint" hint true))
+      (do (call sb::str_buf_push_bytes b "\n  }"))
+      (ret unit)))
+
+  (fn build_presets_json
+    (params)
+    (eff alloc fs)
+    (ens (ge (len result) 2))
+    (ret bytes)
+    (body
+      (let b (call sb::str_buf_new 16384))
+      (do (call sb::str_buf_push_bytes b "{\n"))
+
+      ; 1. Transfer Guard — Z3 Counterexample
+      (do (call push_preset_head b true "z3_counterexample" "Transfer Guard — Z3 Counterexample"
+        "examples/snippets/transfer_guard.trn.v.md" "examples/snippets/.trn/transfer_guard.trn"))
+      (do (call push_preset_bug b "z3" "Subtle contract bug: forgot to clamp transfer by account balance"
+        "The agent clamped `amount` against `daily_limit` but forgot `balance`, violating `result <= balance`. Click 'Prove with Z3' to see the exact concrete counterexample assignment, then click 'Apply 1-Click Fix' to restore the verified proof."
+        "(module examples/transfer_guard\n  (fn clamp_transfer\n    (params (val amount i64) (val balance i64) (val daily_limit i64))\n    (eff)\n    (req (and (ge amount 0) (le amount 1000000) (ge balance 0) (le balance 1000000) (ge daily_limit 0) (le daily_limit 1000000)))\n    (ens (and (ge result 0) (le result amount) (le result balance) (le result daily_limit)))\n    (ret i64)\n    (body\n      ; BUG: clamps to daily_limit, forgetting to check balance!\n      (ret (select (lt amount daily_limit) amount daily_limit))))\n)\n"))
+      (do (call finish_preset b "clamp_transfer" "scalar" false "" "15000, 3000, 10000"
+        "clamp_transfer(amount, balance, daily_limit) -> must never exceed balance OR daily_limit (try 15000, 3000, 10000 -> 3000)" ""))
+
+      ; 2. Billing Calc — Capability Confinement
+      (do (call push_preset_head b false "cap_confinement" "Billing Calc — Capability Confinement (Only: pure)"
+        "examples/snippets/billing_calc.trn.v.md" "examples/snippets/.trn/billing_calc.trn"))
+      (do (call push_preset_bug b "checker" "Rogue agent tried to read /etc/passwd inside an `Only: pure` module"
+        "The human spec locks this module to `Only: pure`. Even if a prompt-injected agent attempts `(host fs.read_bytes \"/etc/passwd\")` (or declares `(eff fs)`), Terrane's static capability gate blocks `.wasm` emission before a single instruction runs."
+        "(module examples/billing_calc\n  (fn net_cents\n    (params (val subtotal i64) (val discount_bps i64))\n    (eff fs)\n    (req (and (ge subtotal 0) (le subtotal 100000000) (ge discount_bps 0) (le discount_bps 10000)))\n    (ens (and (ge result 0) (le result subtotal)))\n    (ret i64)\n    (body\n      ; BLOCKED: `Only: pure` spec forbids `fs` capability!\n      (let _leak (host fs.read_bytes \"/etc/passwd\"))\n      (let discount (div (mul subtotal discount_bps) 10000))\n      (ret (sub subtotal discount))))\n)\n"))
+      (do (call finish_preset b "net_cents" "scalar" false "" "10000, 1500"
+        "net_cents(subtotal, discount_bps) applies a 0..10000 bps discount with zero ambient fs/net/io authority" ""))
+
+      ; 3. Order FSM
+      (do (call push_preset_head b false "order_fsm" "Order Lifecycle — FSM + Z3"
+        "examples/snippets/order_fsm.trn.v.md" "examples/snippets/.trn/order_fsm.trn"))
+      (do (call push_preset_bug b "z3" "Agent accidentally allowed cancelling a Shipped order"
+        "The spec guarantees `tag(state) >= 3 => result < 0`: terminal orders (Shipped, Cancelled, Refunded) can never transition. Click 'Prove with Z3' to watch Z3 refute the buggy transition with the exact failing state and event."
+        "(module examples/order_fsm\n  (enum OrderState\n    (variant Pending)\n    (variant Authorized)\n    (variant Captured)\n    (variant Shipped)\n    (variant Cancelled)\n    (variant Refunded))\n\n  (enum OrderEvent\n    (variant Authorize)\n    (variant Capture)\n    (variant Ship)\n    (variant Cancel)\n    (variant Refund))\n\n  (fn apply_event_code\n    (params (val state OrderState) (val event OrderEvent))\n    (eff)\n    (ens (or (lt (tag state) 3) (lt result 0)))\n    (ret i64)\n    (body\n      (match state\n        (case (Pending)\n          (match event\n            (case (Authorize) (ret 1))\n            (case (Cancel) (ret 4))\n            (case _ (ret -2))))\n        (case (Authorized)\n          (match event\n            (case (Capture) (ret 2))\n            (case (Cancel) (ret 4))\n            (case _ (ret -2))))\n        (case (Captured)\n          (match event\n            (case (Ship) (ret 3))\n            (case (Refund) (ret 5))\n            (case _ (ret -2))))\n        (case (Shipped)\n          (match event\n            (case (Cancel) (ret 4))\n            (case _ (ret -1))))\n        (case (Cancelled) (ret -1))\n        (case (Refunded) (ret -1))))))\n"))
+      (do (call finish_preset b "apply_event_code" "scalar" false "" "0, 0"
+        "state: 0=Pending, 1=Authorized, 2=Captured, 3=Shipped, 4=Cancelled, 5=Refunded · event: 0=Authorize, 1=Capture, 2=Ship, 3=Cancel, 4=Refund (try 3, 3 for Shipped+Cancel -> -1)" ""))
+
+      ; 4. Async Hedged Fetch
+      (do (call push_preset_head b false "async_hedged_fetch" "Hedged Multi-Region RPC (deterministic async)"
+        "examples/snippets/async_hedged_fetch.trn.v.md" "examples/snippets/.trn/async_hedged_fetch.trn"))
+      (do (call push_preset_bug b "z3" "Agent violated timeout SLA postcondition & slept negative ms"
+        "The spec requires `fetch_with_timeout` to return either `payload` or `TIMEOUT_CODE (-1)` and forbids negative sleep durations. Click 'Prove with Z3' to watch Z3 catch both violations with concrete counterexamples."
+        "(module examples/async_hedged_fetch\n  (const TIMEOUT_CODE i64 -1)\n\n  (fn fetch_with_timeout\n    (params (val latency_ms i64) (val timeout_ms i64) (val payload i64))\n    (eff async)\n    (req (and (ge latency_ms 0) (le latency_ms 500) (ge timeout_ms 0) (le timeout_ms 500) (ge payload 0)))\n    (ens (or (eq result payload) (eq result TIMEOUT_CODE)))\n    (ret i64)\n    (body\n      (do (host async.sleep_ms (sub latency_ms timeout_ms)))\n      (ret (add payload 1)))))\n"))
+      (do (call finish_preset b "hedged_request" "scalar" true "" "20, 40, 15, 250"
+        "hedged_request(base_ms, jitter_ms, hedge_delay_ms, timeout_ms) -> 101=Primary, 202=Backup, -1=Timeout (change Seed to test deterministic replay!)" ""))
+
+      ; 5. Caesar Cipher
+      (do (call push_preset_head b false "caesar_cipher" "UTF-8 Caesar Cipher (bounds proof)"
+        "examples/snippets/caesar_cipher.trn.v.md" "examples/snippets/.trn/caesar_cipher.trn"))
+      (do (call push_preset_bug b "z3" "Agent introduced an off-by-one buffer read"
+        "An off-by-one loop condition (`le i n` instead of `lt i n`) reads past the end of `src`. Watch Z3 prove the out-of-bounds access with a concrete `buf_bounds` counterexample before a single byte of `.wasm` ships."
+        "(module caesar_cipher\n  (fn shift_ascii\n    (params (ref src bytes) (val shift i64))\n    (eff alloc)\n    (req (and (ge shift 0) (le shift 25)))\n    (ret bytes)\n    (body\n      (let n (len src))\n      (let out (alloc_bytes n))\n      (let_mut i 0)\n      (while\n        (inv (and (ge i 0) (le i n)))\n        (le i n)\n        (let b (load_u8 src i))\n        (store_u8 out i b)\n        (set i (add i 1)))\n      (ret out))))\n"))
+      (do (call finish_preset b "shift_ascii" "bytes_i64" false "Hello, Terrane! Verified in your browser." "13"
+        "shift_ascii(text, shift) rotates ASCII letters by 0..25 with Z3-proved zero out-of-bounds reads" ""))
+
+      ; 6. Geometry
+      (do (call push_preset_head b false "geometry" "Bounding Box Geometry (Only: alloc)"
+        "examples/snippets/geometry.trn.v.md" "examples/snippets/.trn/geometry.trn"))
+      (do (call push_preset_bug b "checker" "Agent omitted `alloc` capability when constructing structs"
+        "Zero ambient authority: allocating structs or linear-memory buffers without declaring `alloc` in `(eff ...)` is statically rejected by `ir_checker.wasm` before `.wasm` emission."
+        "(module geometry\n  (struct Point (field x i64) (field y i64))\n  (fn rect_right_edge\n    (params (val x i64) (val y i64) (val w i64) (val h i64))\n    (eff)\n    (ret i64)\n    (body\n      (let p (new Point x y))\n      (ret (add (get p x) w)))))\n"))
+      (do (call finish_preset b "rect_right_edge" "scalar" false "" "10, 5, 25, 12"
+        "rect_right_edge(x, y, w, h) allocates typed Point/Rect structs in linear memory and computes right edge x + w" ""))
+
+      ; 7. Hello World
+      (do (call push_preset_head b false "hello_world" "Least-Privilege Logger (Only: io)"
+        "examples/snippets/hello_world.trn.v.md" "examples/snippets/.trn/hello_world.trn"))
+      (do (call push_preset_bug b "checker" "Agent tried to sneak an undeclared `alloc` + unresolved `?todo` hole"
+        "The spec restricts permissions to `Only: io`. Watch `ir_checker.wasm` immediately block `.wasm` emission when the agent tries to allocate memory without declaring `alloc` or leaves an unresolved hole."
+        "(module hello_world\n  (fn greet\n    (params (val times i64))\n    (eff io)\n    (req (and (ge times 1) (le times 10)))\n    (ens (eq result times))\n    (ret i64)\n    (body\n      (let secret (alloc 64))\n      (ret (hole ?todo)))))\n"))
+      (do (call finish_preset b "greet" "scalar" false "" "3"
+        "greet(times) writes static UTF-8 data to stdout 1..10 times with zero heap allocation" ""))
+
+      ; 8. Self-Compile Sexpr Lexer
+      (do (call push_preset_head b false "sexpr_lexer" "Self-Compile Terrane's Own Lexer (compiler)"
+        "plates/compiler/sexpr_lexer.trn.v.md" "plates/compiler/.trn/sexpr_lexer.trn"))
+      (do (call push_preset_bug b "z3" "Agent broke `pack_span` bit-packing contract"
+        "Even Terrane's own self-hosted compiler passes are governed by `.trn.v.md` specs. If an agent breaks `pack_span`'s contract, Z3 catches it immediately."
+        "(module compiler/sexpr_lexer\n  (fn pack_span\n    (params (val start i64) (val length i64))\n    (eff)\n    (req (and (ge start 0) (ge length 0)))\n    (ens (ge result 0))\n    (ret i64)\n    (body\n      (ret (sub 0 start)))))\n"))
+      (do (call finish_preset b "pack_span" "scalar" false "" "10, 4"
+        "pack_span(offset, length) packs a token byte span into a single 64-bit word" "plates/compiler/_plate.trn.v.md"))
+
+      (do (call sb::str_buf_push_bytes b "\n}\n"))
+      (let out (call sb::str_buf_finish b))
+      (if (lt (len out) 2) (then (ret "{}")))
+      (ret out)))
+)
