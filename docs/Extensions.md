@@ -52,7 +52,7 @@ In `_plate.trn.v.md`, declare only the sub-plates you use and attenuate their al
 | Sub-Plate | Modules | Guide |
 | :--- | :--- | :--- |
 | `ext/pave` | `app`, `attrs`, `client`, `components`, `dev`, `flash`, `forms`, `guard`, `hyper`, `oidc`, `ops`, `page`, `pubsub`, `pubsub_backplane`, `router`, `static`, `storage`, `testing`, `webview` | [[Pave Framework\|Pave-Web-Framework]] |
-| `ext/slipform` | `highlight`, `markdown`, `site_index` | [[Slipform Static Site Generator\|Slipform]] |
+| `ext/slipform` | `blog`, `highlight`, `markdown`, `site_index` | [[Slipform Static Site Generator\|Slipform]] |
 | `ext/image` | `core`, `png`, `jpeg`, `webp` | [[Slipform Static Site Generator\|Slipform]] |
 | `ext/weir` | `cache`, `conn_amqp`, `conn_http`, `conn_jobs`, `conn_kafka`, `conn_nats`, `conn_pg_jobs`, `conn_servicebus`, `envelope`, `graph`, `host`, `http_host`, `otel`, `runtime`, `sim`, `stock`, `ui`, `valve_decision` | [[Weir Event-Processing Framework\|Weir]] |
 | `ext/http` | `app`, `brotli`, `client`, `h2_client`, `h2_server`, `middleware`, `server`, `stream`, `ws` | [[HTTP, TLS 1.3, gRPC & Compression\|Ext-HTTP-TLS-and-gRPC]] |

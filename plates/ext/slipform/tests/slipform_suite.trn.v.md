@@ -37,3 +37,12 @@ neutralization of `javascript:` URLs.
 
 Verifies `_Sidebar.md` collapsible `<details>` rendering, prev/next pager resolution, TOC
 rendering, RFC 8259 search-index JSON formatting, and deduplicated `sitemap.xml` URL injection.
+
+### `test_blog_and_extra_languages() -> bool`
+
+Verifies `csharp`/`javascript`/`rust`/`cel`/`ini` highlighting (`//` and `/* */` comments,
+PascalCase types), `md_render_doc_ex` (`h1`–`h6`, `![alt](src)`, trusted HTML allowlist with
+`<script>`/`<ArtistDto>` escaping, blog `.code-block`/`.table-wrapper` chrome, Lucide
+`.heading-anchor`), and `ext/slipform/blog` helpers (`toml_array_values`, `blog_reading_time`,
+`blog_truncate_excerpt`, `blog_format_date`, `blog_date_is_after`, `blog_component_attr`,
+`blog_xml_escape`, `blog_json_ld_post`, `blog_json_ld_site`).

@@ -7,16 +7,21 @@ Python, zero external template runtime.
 
 Modules:
 - `ext/slipform/highlight` — zero-dependency build-time syntax highlighter matching
-  `editors/tree-sitter-terrane/queries/highlights.scm` (`.trn`, `.trn.v.md`, `smt2`, `bash`,
-  `powershell`, `json`, `sql`, `graphql`, `http`, `toml`/`yaml`) plus in-place HTML
-  `<pre class="... language-*"><code>` block highlighting.
-- `ext/slipform/markdown` — CommonMark/GFM Markdown compiler with YAML/TOML frontmatter extraction,
-  deduplicated heading anchor IDs, wikilinks (`[[Label|Page]]`), GFM tables, fenced code blocks
-  with syntax highlighting and copy controls, safe URL sanitization (`std/html/builder`), and
-  plain-text extraction.
+  `editors/tree-sitter-terrane/queries/highlights.scm` (`.trn`, `.trn.v.md`, Tarmac/HTML/XML/SVG,
+  `smt2`, `bash`/`powershell`, `json`, `sql`, `graphql`, `http`, `toml`/`yaml`/`ini`, `csharp`,
+  `javascript`/`typescript`, `rust`, `cel`) plus in-place HTML `<pre class="... language-*"><code>`
+  block highlighting.
+- `ext/slipform/markdown` — CommonMark/GFM Markdown compiler (`h1`–`h6`, inline `![alt](src)`
+  images, YAML/TOML frontmatter extraction, deduplicated heading anchor IDs, wikilinks, GFM tables,
+  fenced code blocks with syntax highlighting and copy controls, `md_render_doc_ex` mode flags for
+  docs vs blog chrome and trusted author HTML, safe URL sanitization, and plain-text extraction).
 - `ext/slipform/site_index` — collapsible `<details>` sidebar navigation parser (`_Sidebar.md`),
   prev/next pager metadata, on-this-page TOC renderer, RFC 8259 search-index JSON entry builder,
   and deduplicated `sitemap.xml` URL injector.
+- `ext/slipform/blog` — pure blog-building helpers: TOML frontmatter array extraction, reading-time
+  estimation, UTF-8 safe excerpt truncation, ISO-8601 date formatting & future-post comparison,
+  component/shortcode attribute parsing, XML/JSON escaping, and Schema.org `BlogPosting`/`WebSite`
+  JSON-LD generation.
 
 ## Permissions
 - Only: `alloc`
