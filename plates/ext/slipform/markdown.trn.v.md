@@ -95,8 +95,10 @@ into HTML-escaped markup, resolving page slugs present in newline-delimited `kno
 
 Compiles a complete Markdown document into a `\x1e`-delimited 4-field record:
 `<title>\x1e<headings_tsv>\x1e<plain_text>\x1e<body_html>`, where `headings_tsv` contains
-`<level>\t<id>\t<text>\n` lines for `h2`/`h3` headings and fenced code blocks are syntax-highlighted
-with `ext/slipform/highlight::highlight_code`.
+`<level>\t<id>\t<text>\n` lines for `h2`/`h3` headings, safe `<details>`/`<summary>`/`</details>`
+disclosure blocks render with `.docs-details` (allowlisting only `<code>` and `<strong>` inside
+`<summary>`), and fenced code blocks are syntax-highlighted with `ext/slipform/highlight::highlight_code`
+(displaying `lisp`/`trn` fences as `terrane`).
 
 - Returns `len(result) >= 0`
 
