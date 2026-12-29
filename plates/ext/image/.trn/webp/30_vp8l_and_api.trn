@@ -240,6 +240,25 @@
         (set i (add i 1)))
       (ret unit)))
 
+  (fn frame_vp8l_riff
+    (params (ref payload bytes))
+    (eff alloc)
+    (ens (ge (len result) 20))
+    (ret bytes)
+    (body
+      (let plen0 (len payload))
+      (let plen (select (gt plen0 60000000) 60000000 plen0))
+      (let pad (band plen 1))
+      (let riff_sz (add 12 (add plen pad)))
+      (let out (alloc_bytes (add 20 (add plen pad))))
+      (store_u8 out 0 82) (store_u8 out 1 73) (store_u8 out 2 70) (store_u8 out 3 70)
+      (do (call store_u32_le_at out 4 riff_sz))
+      (store_u8 out 8 87) (store_u8 out 9 69) (store_u8 out 10 66) (store_u8 out 11 80)
+      (store_u8 out 12 86) (store_u8 out 13 80) (store_u8 out 14 56) (store_u8 out 15 76)
+      (do (call store_u32_le_at out 16 plen))
+      (if (gt plen 0) (then (copy_bytes out 20 payload 0 plen)))
+      (ret out)))
+
   (fn webp_encode_vp8l
     (params (ref img ic::Image))
     (eff alloc)
@@ -321,20 +340,7 @@
             (let al (load la a0)) (if (and (gt al 0) (le al 15)) (then (do (call lw_put lw body_sb (load ca a0) al))))
             (set p (add p 1)))))
       (do (call lw_flush lw body_sb))
-      (let payload (call sb::str_buf_finish body_sb))
-      (let plen0 (len payload))
-      (let plen (select (gt plen0 60000000) 60000000 plen0))
-      (let pad (band plen 1))
-      (let riff_sz (add 12 (add plen pad)))
-      (let out_cap0 (add 20 (add plen pad)))
-      (let out (call sb::str_buf_new (select (gt out_cap0 65536) 65536 out_cap0)))
-      (do (call sb::str_buf_push_bytes out "RIFF"))
-      (do (call push_u32_le out riff_sz))
-      (do (call sb::str_buf_push_bytes out "WEBPVP8L"))
-      (do (call push_u32_le out plen))
-      (do (call sb::str_buf_push_slice out payload 0 plen))
-      (if (ne pad 0) (then (do (call sb::str_buf_push_u8 out 0))))
-      (ret (call sb::str_buf_finish out))))
+      (ret (call frame_vp8l_riff (call sb::str_buf_finish body_sb)))))
 
   (fn webp_encode
     (params (ref img ic::Image) (val quality i64))

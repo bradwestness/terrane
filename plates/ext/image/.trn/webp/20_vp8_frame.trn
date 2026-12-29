@@ -50,9 +50,20 @@
       (if (gt qv 2047) (then (ret 2047)))
       (ret qv)))
 
-  ; Converts RGBA8 `img` into padded Y (`yw x yh`) and U/V (`cw x ch`) byte planes.
-  (fn rgba_to_yuv420
-    (params (ref img ic::Image) (val yw i64) (val yh i64) (mut y_p bytes) (mut u_p bytes) (mut v_p bytes))
+  (fn clamp_pixel_off
+    (params (val sw i64) (val sh i64) (val x i64) (val y i64))
+    (eff)
+    (req (and (ge sw 1) (le sw ic::MAX_IMAGE_DIM) (ge sh 1) (le sh ic::MAX_IMAGE_DIM)
+              (ge x 0) (le x 16384) (ge y 0) (le y 16384)))
+    (ens (and (ge result 0) (le result 268435452)))
+    (ret i64)
+    (body
+      (let sx (select (lt x sw) x (sub sw 1)))
+      (let sy (select (lt y sh) y (sub sh 1)))
+      (ret (mul (add (mul sy sw) sx) 4))))
+
+  (fn rgba_to_y_plane
+    (params (ref img ic::Image) (val yw i64) (val yh i64) (mut y_p bytes))
     (eff)
     (req (and (get img ok) (ge yw 16) (le yw 8192) (ge yh 16) (le yh 8192)
               (ge (len y_p) (mul yw yh))))
@@ -63,41 +74,47 @@
       (if (or (lt sw 1) (gt sw ic::MAX_IMAGE_DIM) (lt sh 1) (gt sh ic::MAX_IMAGE_DIM)) (then (ret unit)))
       (let_mut y 0)
       (while (inv (and (ge y 0) (le y yh))) (decreases (sub yh y)) (lt y yh)
-        (let sy (select (lt y sh) y (sub sh 1)))
-        (let srow (mul (mul sy sw) 4))
         (let drow (mul y yw))
         (let_mut x 0)
         (while (inv (and (ge x 0) (le x yw))) (decreases (sub yw x)) (lt x yw)
-          (let sx (select (lt x sw) x (sub sw 1)))
-          (let o (add srow (mul sx 4)))
+          (let o (call clamp_pixel_off sw sh x y))
           (if (le (add o 3) plen)
             (then
               (let r (load_u8 px o)) (let g (load_u8 px (add o 1))) (let b (load_u8 px (add o 2)))
-              (let yv (add (shr_u (add (add (mul 66 r) (mul 129 g)) (add (mul 25 b) 128)) 8) 16))
+              (let yv (add (div (add (add (mul 66 r) (mul 129 g)) (add (mul 25 b) 128)) 256) 16))
               (if (lt (add drow x) (len y_p)) (then (store_u8 y_p (add drow x) (call clamp_u8 yv))))))
           (set x (add x 1)))
         (set y (add y 1)))
+      (ret unit)))
+
+  (fn rgba_to_uv_planes
+    (params (ref img ic::Image) (val yw i64) (val yh i64) (mut u_p bytes) (mut v_p bytes))
+    (eff)
+    (req (and (get img ok) (ge yw 16) (le yw 8192) (ge yh 16) (le yh 8192)))
+    (ret unit)
+    (body
+      (let sw (get img width)) (let sh (get img height))
+      (let px (get img rgba)) (let plen (len px))
+      (if (or (lt sw 1) (gt sw ic::MAX_IMAGE_DIM) (lt sh 1) (gt sh ic::MAX_IMAGE_DIM)) (then (ret unit)))
       (let cw (div yw 2)) (let ch (div yh 2))
       (let_mut cy 0)
       (while (inv (and (ge cy 0) (le cy ch))) (decreases (sub ch cy)) (lt cy ch)
-        (let sy0 (select (lt (mul cy 2) sh) (mul cy 2) (sub sh 1)))
-        (let sy1 (select (lt (add (mul cy 2) 1) sh) (add (mul cy 2) 1) (sub sh 1)))
+        (let py0 (mul cy 2)) (let py1 (add py0 1))
         (let_mut cx 0)
         (while (inv (and (ge cx 0) (le cx cw))) (decreases (sub cw cx)) (lt cx cw)
-          (let sx0 (select (lt (mul cx 2) sw) (mul cx 2) (sub sw 1)))
-          (let sx1 (select (lt (add (mul cx 2) 1) sw) (add (mul cx 2) 1) (sub sw 1)))
-          (let o00 (mul (add (mul sy0 sw) sx0) 4))
-          (let o01 (mul (add (mul sy0 sw) sx1) 4))
-          (let o10 (mul (add (mul sy1 sw) sx0) 4))
-          (let o11 (mul (add (mul sy1 sw) sx1) 4))
+          (let px0 (mul cx 2)) (let px1 (add px0 1))
+          (let o00 (call clamp_pixel_off sw sh px0 py0))
+          (let o01 (call clamp_pixel_off sw sh px1 py0))
+          (let o10 (call clamp_pixel_off sw sh px0 py1))
+          (let o11 (call clamp_pixel_off sw sh px1 py1))
           (let_mut r 0) (let_mut g 0) (let_mut b 0)
           (if (and (le (add o00 3) plen) (le (add o01 3) plen) (le (add o10 3) plen) (le (add o11 3) plen))
             (then
-              (set r (shr_u (add (add (load_u8 px o00) (load_u8 px o01)) (add (load_u8 px o10) (load_u8 px o11))) 2))
-              (set g (shr_u (add (add (load_u8 px (add o00 1)) (load_u8 px (add o01 1))) (add (load_u8 px (add o10 1)) (load_u8 px (add o11 1)))) 2))
-              (set b (shr_u (add (add (load_u8 px (add o00 2)) (load_u8 px (add o01 2))) (add (load_u8 px (add o10 2)) (load_u8 px (add o11 2)))) 2))))
-          (let uv (add (call asr (add (sub (sub (mul 112 b) (mul 38 r)) (mul 74 g)) 128) 8) 128))
-          (let vv (add (call asr (add (sub (sub (mul 112 r) (mul 94 g)) (mul 18 b)) 128) 8) 128))
+              (set r (div (add (add (load_u8 px o00) (load_u8 px o01)) (add (load_u8 px o10) (load_u8 px o11))) 4))
+              (set g (div (add (add (load_u8 px (add o00 1)) (load_u8 px (add o01 1))) (add (load_u8 px (add o10 1)) (load_u8 px (add o11 1)))) 4))
+              (set b (div (add (add (load_u8 px (add o00 2)) (load_u8 px (add o01 2))) (add (load_u8 px (add o10 2)) (load_u8 px (add o11 2)))) 4))))
+          (let uv (add (call asr (add (sub (sub (mul 112 b) (mul 38 r)) (mul 74 g)) 128) 256) 128))
+          (let vv (add (call asr (add (sub (sub (mul 112 r) (mul 94 g)) (mul 18 b)) 128) 256) 128))
           (let doff (add (mul cy cw) cx))
           (if (and (lt doff (len u_p)) (lt doff (len v_p)))
             (then
@@ -105,6 +122,18 @@
               (store_u8 v_p doff (call clamp_u8 vv))))
           (set cx (add cx 1)))
         (set cy (add cy 1)))
+      (ret unit)))
+
+  ; Converts RGBA8 `img` into padded Y (`yw x yh`) and U/V (`cw x ch`) byte planes.
+  (fn rgba_to_yuv420
+    (params (ref img ic::Image) (val yw i64) (val yh i64) (mut y_p bytes) (mut u_p bytes) (mut v_p bytes))
+    (eff)
+    (req (and (get img ok) (ge yw 16) (le yw 8192) (ge yh 16) (le yh 8192)
+              (ge (len y_p) (mul yw yh))))
+    (ret unit)
+    (body
+      (do (call rgba_to_y_plane img yw yh y_p))
+      (do (call rgba_to_uv_planes img yw yh u_p v_p))
       (ret unit)))
 
   ; Builds an `sz x sz` (sz = 16 for Y, 8 for U/V) intra prediction block in `pred[0..sz*sz]`
@@ -411,6 +440,77 @@
         (set bi (add bi 1)))
       (ret unit)))
 
+  (fn write_vp8_header
+    (params (mut st0 buf) (mut out0 sb::StrBuf) (val qi i64))
+    (eff alloc)
+    (req (and (ge (len st0) 4) (ge qi 0) (le qi 127)))
+    (ret unit)
+    (body
+      (do (call bw_init st0))
+      (do (call bw_put_bit st0 out0 0 128))
+      (do (call bw_put_bit st0 out0 0 128))
+      (do (call bw_put_bit st0 out0 0 128))
+      (do (call bw_put_bit st0 out0 0 128))
+      (do (call bw_put_bits st0 out0 0 6))
+      (do (call bw_put_bits st0 out0 0 3))
+      (do (call bw_put_bit st0 out0 0 128))
+      (do (call bw_put_bits st0 out0 0 2))
+      (do (call bw_put_bits st0 out0 qi 7))
+      (do (call bw_put_bits st0 out0 0 5))
+      (do (call bw_put_bit st0 out0 0 128))
+      (let_mut ui 0)
+      (while (inv (and (ge ui 0) (le ui 1056))) (decreases (sub 1056 ui)) (lt ui 1056)
+        (do (call bw_put_bit st0 out0 0 (load_u8 VP8_COEFF_UPD ui)))
+        (set ui (add ui 1)))
+      (do (call bw_put_bit st0 out0 0 128))
+      (ret unit)))
+
+  (fn store_u32_le_at
+    (params (mut b bytes) (val off i64) (val v i64))
+    (eff)
+    (req (and (ge off 0) (le (add off 4) (len b))))
+    (ret unit)
+    (body
+      (store_u8 b off (band v 255))
+      (store_u8 b (add off 1) (band (shr_u v 8) 255))
+      (store_u8 b (add off 2) (band (shr_u v 16) 255))
+      (store_u8 b (add off 3) (band (shr_u v 24) 255))
+      (ret unit)))
+
+  (fn frame_vp8_riff
+    (params (val w i64) (val h i64) (ref part0 bytes) (ref part1 bytes))
+    (eff alloc)
+    (req (and (ge w 1) (le w 4096) (ge h 1) (le h 4096)))
+    (ens (ge (len result) 30))
+    (ret bytes)
+    (body
+      (let p0_len0 (len part0))
+      (let p1_len0 (len part1))
+      (let p0_len (select (gt p0_len0 524287) 524287 p0_len0))
+      (let p1_len (select (gt p1_len0 60000000) 60000000 p1_len0))
+      (let vp8_len (add 10 (add p0_len p1_len)))
+      (let pad (band vp8_len 1))
+      (let riff_sz (add 12 (add vp8_len pad)))
+      (let hdr (alloc_bytes 30))
+      (store_u8 hdr 0 82) (store_u8 hdr 1 73) (store_u8 hdr 2 70) (store_u8 hdr 3 70)
+      (do (call store_u32_le_at hdr 4 riff_sz))
+      (store_u8 hdr 8 87) (store_u8 hdr 9 69) (store_u8 hdr 10 66) (store_u8 hdr 11 80)
+      (store_u8 hdr 12 86) (store_u8 hdr 13 80) (store_u8 hdr 14 56) (store_u8 hdr 15 32)
+      (do (call store_u32_le_at hdr 16 vp8_len))
+      (let tag (bor 16 (shl p0_len 5)))
+      (store_u8 hdr 20 (band tag 255))
+      (store_u8 hdr 21 (band (shr_u tag 8) 255))
+      (store_u8 hdr 22 (band (shr_u tag 16) 255))
+      (store_u8 hdr 23 157) (store_u8 hdr 24 1) (store_u8 hdr 25 42)
+      (store_u8 hdr 26 (band w 255)) (store_u8 hdr 27 (band (shr_u w 8) 63))
+      (store_u8 hdr 28 (band h 255)) (store_u8 hdr 29 (band (shr_u h 8) 63))
+      (let total (add 30 (add p0_len (add p1_len pad))))
+      (let out (alloc_bytes total))
+      (copy_bytes out 0 hdr 0 30)
+      (if (gt p0_len 0) (then (copy_bytes out 30 part0 0 p0_len)))
+      (if (gt p1_len 0) (then (copy_bytes out (add 30 p0_len) part1 0 p1_len)))
+      (ret out)))
+
   (fn webp_encode_vp8
     (params (ref img ic::Image) (val quality i64))
     (eff alloc)
@@ -437,12 +537,8 @@
       (let rec_y (alloc_bytes (mul yw yh)))
       (let rec_u (alloc_bytes (mul cw ch)))
       (let rec_v (alloc_bytes (mul cw ch)))
-      ; Map quality 1..100 -> VP8 y_ac_qi 0..127 (quality 82 -> qi ~23, quality 100 -> qi 0)
       (let qi_raw (div (mul (sub 100 quality) 127) 99))
       (let qi (select (lt qi_raw 0) 0 (select (gt qi_raw 127) 127 qi_raw)))
-      ; Compute exact RFC 6386 dequant multipliers:
-      ; y1_dc = dc_q[qi], y1_ac = ac_q[qi], y2_dc = dc_q[qi]*2, y2_ac = ac_q[qi]*155/100 (min 8),
-      ; uv_dc = min(dc_q[qi], 132), uv_ac = ac_q[qi]
       (let y1_dc (call u16_le_tbl VP8_DC_Q qi))
       (let y1_ac (call u16_le_tbl VP8_AC_Q qi))
       (let y2_dc (mul y1_dc 2))
@@ -453,27 +549,8 @@
       (store qinfo 0 y1_dc) (store qinfo 1 y1_ac)
       (store qinfo 2 y2_dc) (store qinfo 3 y2_ac)
       (store qinfo 4 uv_dc) (store qinfo 5 y1_ac)
-      ; Partition 0: frame header
       (let st0 (alloc 4)) (let out0 (call sb::str_buf_new 4096))
-      (do (call bw_init st0))
-      (do (call bw_put_bit st0 out0 0 128)) ; color_space = 0
-      (do (call bw_put_bit st0 out0 0 128)) ; clamping_type = 0
-      (do (call bw_put_bit st0 out0 0 128)) ; segmentation_enabled = 0
-      (do (call bw_put_bit st0 out0 0 128)) ; filter_type = 0
-      (do (call bw_put_bits st0 out0 0 6))  ; loop_filter_level = 0
-      (do (call bw_put_bits st0 out0 0 3))  ; sharpness_level = 0
-      (do (call bw_put_bit st0 out0 0 128)) ; loop_filter_adj_enable = 0
-      (do (call bw_put_bits st0 out0 0 2))  ; log2_nbr_of_dct_partitions = 0 (1 partition)
-      (do (call bw_put_bits st0 out0 qi 7)) ; y_ac_qi
-      (do (call bw_put_bits st0 out0 0 5))  ; 5 quant delta present flags = 0
-      (do (call bw_put_bit st0 out0 0 128)) ; refresh_entropy_probs = 0
-      ; 1056 token prob update flags = 0 using exact RFC 6386 VP8_COEFF_UPD probabilities
-      (let_mut ui 0)
-      (while (inv (and (ge ui 0) (le ui 1056))) (decreases (sub 1056 ui)) (lt ui 1056)
-        (do (call bw_put_bit st0 out0 0 (load_u8 VP8_COEFF_UPD ui)))
-        (set ui (add ui 1)))
-      (do (call bw_put_bit st0 out0 0 128)) ; mb_no_skip_coeff = 0
-      ; Partition 1: residual tokens
+      (do (call write_vp8_header st0 out0 qi))
       (let st1 (alloc 4)) (let out1 (call sb::str_buf_new 16384))
       (do (call bw_init st1))
       (let nz (alloc 4096))
@@ -481,7 +558,6 @@
       (let pred_u (alloc_bytes 64))
       (let_mut mby 0)
       (while (inv (and (ge mby 0) (le mby mb_h))) (decreases (sub mb_h mby)) (lt mby mb_h)
-        ; Reset left non-zero context at start of each macroblock row
         (let_mut lk 2304)
         (while (inv (and (ge lk 2304) (le lk 2313))) (decreases (sub 2313 lk)) (lt lk 2313)
           (store nz lk 0)
@@ -499,32 +575,5 @@
         (set mby (add mby 1)))
       (let part0 (call bw_finish st0 out0))
       (let part1 (call bw_finish st1 out1))
-      (let p0_len0 (len part0))
-      (let p1_len0 (len part1))
-      (let p0_len (select (gt p0_len0 524287) 524287 p0_len0))
-      (let p1_len (select (gt p1_len0 60000000) 60000000 p1_len0))
-      (let vp8_len (add 10 (add p0_len p1_len)))
-      (let pad (band vp8_len 1))
-      (let riff_sz (add 12 (add vp8_len pad)))
-      (let res_cap0 (add 20 (add vp8_len pad)))
-      (let res (call sb::str_buf_new (select (gt res_cap0 65536) 65536 res_cap0)))
-      (do (call sb::str_buf_push_bytes res "RIFF"))
-      (do (call push_u32_le res riff_sz))
-      (do (call sb::str_buf_push_bytes res "WEBPVP8 "))
-      (do (call push_u32_le res vp8_len))
-      (let tag (bor 16 (shl p0_len 5)))
-      (do (call sb::str_buf_push_u8 res (band tag 255)))
-      (do (call sb::str_buf_push_u8 res (band (shr_u tag 8) 255)))
-      (do (call sb::str_buf_push_u8 res (band (shr_u tag 16) 255)))
-      (do (call sb::str_buf_push_u8 res 157))
-      (do (call sb::str_buf_push_u8 res 1))
-      (do (call sb::str_buf_push_u8 res 42))
-      (do (call sb::str_buf_push_u8 res (band w 255)))
-      (do (call sb::str_buf_push_u8 res (band (shr_u w 8) 63)))
-      (do (call sb::str_buf_push_u8 res (band h 255)))
-      (do (call sb::str_buf_push_u8 res (band (shr_u h 8) 63)))
-      (do (call sb::str_buf_push_slice res part0 0 p0_len))
-      (do (call sb::str_buf_push_slice res part1 0 p1_len))
-      (if (ne pad 0) (then (do (call sb::str_buf_push_u8 res 0))))
-      (ret (call sb::str_buf_finish res))))
+      (ret (call frame_vp8_riff w h part0 part1))))
 )

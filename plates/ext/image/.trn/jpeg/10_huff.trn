@@ -13,8 +13,8 @@
     (body
       (if (gt (add off 17) seg_end) (then (ret -1)))
       (let tc_th (load_u8 src off))
-      (let tc (shr_u tc_th 4))
-      (let th (band tc_th 15))
+      (let tc (div tc_th 16))
+      (let th (rem tc_th 16))
       (if (or (gt tc 1) (gt th 3)) (then (ret -1)))
       (let slot (add (mul tc 4) th))
       (let base (mul slot HTAB_STRIDE))
@@ -95,8 +95,8 @@
       (while (inv (and (ge k 1) (le k 80))) (decreases (sub 80 k)) (lt k 64)
         (let rs (call huff_decode src end bs htab ac_slot))
         (if (lt rs 0) (then (ret false)))
-        (let s (band rs 15))
-        (let r (shr_u rs 4))
+        (let s (rem rs 16))
+        (let r (div rs 16))
         (if (eq s 0)
           (then
             (if (ne r 15) (then (break)))
@@ -157,8 +157,8 @@
       (while (inv (and (ge k ss) (le k 80))) (decreases (sub 80 k)) (le k se)
         (let rs (call huff_decode src end bs htab ac_slot))
         (if (lt rs 0) (then (ret false)))
-        (let s (band rs 15))
-        (let r (shr_u rs 4))
+        (let s (rem rs 16))
+        (let r (div rs 16))
         (if (eq s 0)
           (then
             (if (eq r 15)
@@ -213,8 +213,8 @@
           (while (inv (and (ge k ss) (le k 80))) (decreases (sub 80 k)) (le k se)
             (let rs (call huff_decode src end bs htab ac_slot))
             (if (lt rs 0) (then (ret false)))
-            (let s (band rs 15))
-            (let_mut r (shr_u rs 4))
+            (let s (rem rs 16))
+            (let_mut r (div rs 16))
             (let_mut val 0)
             (if (ne s 0)
               (then

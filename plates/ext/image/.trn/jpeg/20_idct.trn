@@ -176,6 +176,16 @@
         (set by (add by 1)))
       (ret plane)))
 
+  (fn scale_coord
+    (params (val c i64) (val num i64) (val den i64))
+    (eff)
+    (req (and (ge c 0) (le c 16384) (ge num 1) (le num 8192) (ge den 1) (le den 8192)))
+    (ens (and (ge result 0) (lt result num)))
+    (ret i64)
+    (body
+      (let r (div (mul c num) den))
+      (ret (select (lt r num) r (sub num 1)))))
+
   ; Converts Y (or Y, Cb, Cr) planes to RGBA8, automatically decimating by 2x when `w * h * 4 > 64 MiB`.
   ; `dims` (len >= 9): [w, h, ncomp, w0, h0, w1, h1, w2, h2]
   (fn planes_to_rgba
@@ -209,10 +219,8 @@
       (while (inv (and (ge oy 0) (le oy oh) (ge doff 0) (le doff out_len))) (decreases (sub oh oy)) (lt oy oh)
         (let sy (mul oy scale))
         (let y0 (select (lt sy h0) sy (sub h0 1)))
-        (let y1_r (div (mul sy h1) h))
-        (let y1 (select (lt y1_r h1) y1_r (sub h1 1)))
-        (let y2_r (div (mul sy h2) h))
-        (let y2 (select (lt y2_r h2) y2_r (sub h2 1)))
+        (let y1 (call scale_coord sy h1 h))
+        (let y2 (call scale_coord sy h2 h))
         (let r0 (mul y0 w0)) (let r1 (mul y1 w1)) (let r2 (mul y2 w2))
         (let_mut ox 0)
         (while (inv (and (ge ox 0) (le ox ow) (ge doff 0) (le doff out_len))) (decreases (sub ow ox)) (lt ox ow)
@@ -230,10 +238,8 @@
                   (store_u8 out (add doff 2) yv)
                   (store_u8 out (add doff 3) 255))
                 (else
-                  (let x1_r (div (mul sx w1) w))
-                  (let x1 (select (lt x1_r w1) x1_r (sub w1 1)))
-                  (let x2_r (div (mul sx w2) w))
-                  (let x2 (select (lt x2_r w2) x2_r (sub w2 1)))
+                  (let x1 (call scale_coord sx w1 w))
+                  (let x2 (call scale_coord sx w2 w))
                   (let i1 (add r1 x1)) (let i2 (add r2 x2))
                   (let_mut cb_u 128) (let_mut cr_u 128)
                   (if (and (ge i1 0) (lt i1 l1)) (then (set cb_u (load_u8 p1 i1))))
