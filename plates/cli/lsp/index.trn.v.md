@@ -76,8 +76,8 @@ Inspects a Tarmac view template at `(line0, col0)` and returns `"asset:<path>"` 
 | "<link href=\"@asset('app.css')\">" | 0 | 22 | "asset:app.css" |
 | "<span>@svg('icons/ok.svg')</span>" | 0 | 15 | "svg:icons/ok.svg" |
 | "@wasm('app')" | 0 | 8 | "wasm:app" |
-| "@extends('layouts/base.tmc.html')" | 0 | 14 | "view:layouts/base.tmc.html" |
-| "@include('partials/nav.tmc.html')" | 0 | 14 | "view:partials/nav.tmc.html" |
+| "@extends('layouts/base.trn.html')" | 0 | 14 | "view:layouts/base.trn.html" |
+| "@include('partials/nav.trn.html')" | 0 | 14 | "view:partials/nav.trn.html" |
 | "<h1>{{ title }}</h1>" | 0 | 9 | "param:title" |
 | "@raw(body_html)" | 0 | 7 | "param:body_html" |
 

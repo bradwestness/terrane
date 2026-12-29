@@ -54,7 +54,7 @@ Converts a local filesystem path (POSIX `/...` or Windows `C:\...`) to a canonic
 
 ### `lsp_file_kind(path: bytes) -> int`
 
-Classifies a document path: `1` = `.trn.v.md`, `2` = `.trn`, `3` = Tarmac view template (`.tmc.html`/`.tmc.xml`/`.tmc.rss`/`.tmc.atom`/`.tmc.svg`/`.tmc.txt`/`.tmc.md`/`.tmc.json`, or legacy `views/*` `.html`/`.xml`/`.rss`/`.atom`/`.svg`/`.txt`/`.md`/`.json`), `0` = other.
+Classifies a document path: `1` = `.trn.v.md`, `2` = `.trn`, `3` = Tarmac view template (`.trn.html`/`.trn.xml`/`.trn.rss`/`.trn.atom`/`.trn.svg`/`.trn.txt`/`.trn.md`/`.trn.json`), `0` = other.
 
 - Returns `0 <= result <= 3`
 
@@ -62,9 +62,9 @@ Classifies a document path: `1` = `.trn.v.md`, `2` = `.trn`, `3` = Tarmac view t
 | --- | --- |
 | "plates/std/math/float.trn.v.md" | 1 |
 | "plates/std/math/.trn/float.trn" | 2 |
-| "site/builder/views/docs_page.tmc.html" | 3 |
-| "templates/card.tmc.svg" | 3 |
-| "examples/peercall/views/index.html" | 3 |
+| "site/builder/views/docs_page.trn.html" | 3 |
+| "templates/card.trn.svg" | 3 |
+| "examples/peercall/views/index.html" | 0 |
 | "site/index.html" | 0 |
 | "README.md" | 0 |
 

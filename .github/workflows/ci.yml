@@ -61,16 +61,8 @@ jobs:
       - name: Install Z3 solver
         run: sudo apt-get update && sudo apt-get install -y z3
 
-      - name: Fetch pinned Stage-0 toolchain for site assembly
-        run: |
-          set -euo pipefail
-          # shellcheck source=scripts/stage0-toolchain.lock
-          source scripts/stage0-toolchain.lock
-          mkdir -p /tmp/terrane-stage0
-          URL="https://github.com/${STAGE0_REPO}/releases/download/v${STAGE0_VERSION}/terrane-native-x86_64-unknown-linux-gnu.tar.gz"
-          curl -fsSL "$URL" -o /tmp/terrane-stage0.tar.gz
-          echo "${SHA256_x86_64_unknown_linux_gnu}  /tmp/terrane-stage0.tar.gz" | sha256sum -c -
-          tar -xzf /tmp/terrane-stage0.tar.gz -C /tmp/terrane-stage0
+      - name: Bootstrap self-hosted toolchain for site assembly
+        run: ./scripts/bootstrap-stage0.sh --out-dir /tmp/terrane-boot
 
       - name: Setup Deno for site verification
         uses: denoland/setup-deno@v2
@@ -80,7 +72,7 @@ jobs:
       - name: Verify site build, docs portal & Wasm playground tests
         run: |
           set -euo pipefail
-          TERRANE_BIN=/tmp/terrane-stage0/terrane ./scripts/build-site.sh ./site-dist
+          TERRANE_BIN=/tmp/terrane-boot/bin/terrane ./scripts/build-site.sh ./site-dist
           (cd site && deno task fmt:check && deno task lint && deno task test)
           rm -rf ./site-dist
 

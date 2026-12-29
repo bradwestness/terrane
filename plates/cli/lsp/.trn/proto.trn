@@ -190,16 +190,10 @@
     (body
       (if (call ends_with path ".trn.v.md") (then (ret 1)))
       (if (call ends_with path ".trn") (then (ret 2)))
-      (if (or (call ends_with path ".tmc.html") (call ends_with path ".tmc.xml") (call ends_with path ".tmc.rss")
-              (call ends_with path ".tmc.atom") (call ends_with path ".tmc.svg") (call ends_with path ".tmc.txt")
-              (call ends_with path ".tmc.md") (call ends_with path ".tmc.json"))
+      (if (or (call ends_with path ".trn.html") (call ends_with path ".trn.xml") (call ends_with path ".trn.rss")
+              (call ends_with path ".trn.atom") (call ends_with path ".trn.svg") (call ends_with path ".trn.txt")
+              (call ends_with path ".trn.md") (call ends_with path ".trn.json"))
         (then (ret 3)))
-      (if (or (call contains_bytes path "/views/") (call contains_bytes path "\\views\\") (call starts_with_ci path 0 "views/"))
-        (then
-          (if (or (call ends_with path ".html") (call ends_with path ".xml") (call ends_with path ".rss")
-                  (call ends_with path ".atom") (call ends_with path ".svg") (call ends_with path ".txt")
-                  (call ends_with path ".md") (call ends_with path ".json"))
-            (then (ret 3)))))
       (ret 0)))
 
   (fn lsp_initialize_result

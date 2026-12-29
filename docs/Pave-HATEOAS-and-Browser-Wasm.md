@@ -114,7 +114,7 @@ Use `papp::res_pave_headers(res, status, html, retarget, reswap, trigger, push_u
 When a page needs interactive client logic beyond HATEOAS (offline-first state, Canvas/WebGL/WebGPU, WebAudio, WebRTC, or Three.js interop), add a browser module under `<plate>/client/` with `Only: alloc, dom` and embed it with `@wasm('app')`:
 
 ```tarmac
-<!-- views/dashboard.tmc.html -->
+<!-- views/dashboard.trn.html -->
 <div id="radar"></div>
 @wasm('radar')
 ```

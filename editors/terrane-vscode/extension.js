@@ -1,5 +1,5 @@
 "use strict";
-// Thin zero-dependency VS Code / Open VSX extension for Terrane (.trn, .trn.v.md, and Tarmac .tmc.*).
+// Thin zero-dependency VS Code / Open VSX extension for Terrane (.trn, .trn.v.md, and Tarmac .trn.*).
 // Connects directly to `terrane lsp` over stdio JSON-RPC 2.0 and exposes `terrane mcp`.
 
 const vscode = require("vscode");

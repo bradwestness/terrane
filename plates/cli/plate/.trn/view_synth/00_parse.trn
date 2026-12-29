@@ -137,12 +137,12 @@
     (eff)
     (ret i64)
     (body
-      (if (call has_ext_ci path ".html") (then (ret FMT_HTML)))
-      (if (or (call has_ext_ci path ".xml") (call has_ext_ci path ".rss") (call has_ext_ci path ".atom"))
+      (if (call has_ext_ci path ".trn.html") (then (ret FMT_HTML)))
+      (if (or (call has_ext_ci path ".trn.xml") (call has_ext_ci path ".trn.rss") (call has_ext_ci path ".trn.atom"))
         (then (ret FMT_XML)))
-      (if (call has_ext_ci path ".svg") (then (ret FMT_SVG)))
-      (if (or (call has_ext_ci path ".txt") (call has_ext_ci path ".md")) (then (ret FMT_TEXT)))
-      (if (call has_ext_ci path ".json") (then (ret FMT_JSON)))
+      (if (call has_ext_ci path ".trn.svg") (then (ret FMT_SVG)))
+      (if (or (call has_ext_ci path ".trn.txt") (call has_ext_ci path ".trn.md")) (then (ret FMT_TEXT)))
+      (if (call has_ext_ci path ".trn.json") (then (ret FMT_JSON)))
       (ret -1)))
 
   (fn view_ext_len
@@ -151,18 +151,13 @@
     (ens (and (ge result 0) (le result 12)))
     (ret i64)
     (body
-      (let_mut base_n 0)
-      (if (or (call has_ext_ci path ".html") (call has_ext_ci path ".atom") (call has_ext_ci path ".json"))
-        (then (set base_n 5)))
-      (if (or (call has_ext_ci path ".xml") (call has_ext_ci path ".rss") (call has_ext_ci path ".svg") (call has_ext_ci path ".txt"))
-        (then (set base_n 4)))
-      (if (call has_ext_ci path ".md") (then (set base_n 3)))
-      (if (eq base_n 0) (then (ret 0)))
-      (let pn (len path))
-      (if (and (ge pn (add base_n 4))
-               (call eq_ci_lit path (sub pn (add base_n 4)) 4 ".tmc"))
-        (then (ret (add base_n 4))))
-      (ret base_n)))
+      (if (or (call has_ext_ci path ".trn.html") (call has_ext_ci path ".trn.atom") (call has_ext_ci path ".trn.json"))
+        (then (ret 9)))
+      (if (or (call has_ext_ci path ".trn.xml") (call has_ext_ci path ".trn.rss")
+              (call has_ext_ci path ".trn.svg") (call has_ext_ci path ".trn.txt"))
+        (then (ret 8)))
+      (if (call has_ext_ci path ".trn.md") (then (ret 7)))
+      (ret 0)))
 
   (fn view_ns_from_rel
     (params (ref cur_name bytes) (ref rel_path bytes))

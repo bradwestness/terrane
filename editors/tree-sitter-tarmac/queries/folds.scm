@@ -1,4 +1,4 @@
-; Tarmac (.tmc.*) code folding queries
+; Tarmac (.trn.*) code folding queries
 
 [
   (slot_block)

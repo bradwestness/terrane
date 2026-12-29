@@ -133,7 +133,7 @@ Deno.test("tree-sitter-tarmac grammar.js, tree-sitter.json, queries, and corpus 
   );
   assert(
     Array.isArray(tsJson.grammars[0]["file-types"]) &&
-      tsJson.grammars[0]["file-types"].includes("tmc.html"),
+      tsJson.grammars[0]["file-types"].includes("trn.html"),
     "tree-sitter.json must include tmc.html",
   );
 
@@ -218,8 +218,8 @@ Deno.test("tree-sitter-tarmac grammar.js, tree-sitter.json, queries, and corpus 
     "../../editors/tree-sitter-tarmac/test/corpus/tarmac.txt",
   );
   assert(
-    corpus.includes("@extends('layouts/base.tmc.html')"),
-    "corpus must cover @extends with .tmc.html",
+    corpus.includes("@extends('layouts/base.trn.html')"),
+    "corpus must cover @extends with .trn.html",
   );
   assert(
     corpus.includes("@each(item in items)"),
@@ -249,10 +249,10 @@ Deno.test("terrane-vscode manifest, language configs, and TextMate grammars comp
   );
   const tarmacLang = pkg.contributes.languages.find((l) => l.id === "tarmac");
   assert(
-    tarmacLang.extensions.includes(".tmc.html") &&
-      tarmacLang.extensions.includes(".tmc.xml") &&
-      tarmacLang.extensions.includes(".tmc.svg"),
-    "tarmac language must register compound .tmc.* extensions",
+    tarmacLang.extensions.includes(".trn.html") &&
+      tarmacLang.extensions.includes(".trn.xml") &&
+      tarmacLang.extensions.includes(".trn.svg"),
+    "tarmac language must register compound .trn.* extensions",
   );
 
   await readJson("../../editors/terrane-vscode/language-configuration.json");
@@ -330,8 +330,8 @@ Deno.test("terrane-vscode manifest, language configs, and TextMate grammars comp
   );
   const tmcPathRe = new RegExp(tarmacTm.repository["path-directive"].match);
   assert(
-    tmcPathRe.test("@extends('layouts/base.tmc.html')"),
-    "tarmac path-directive must match @extends('layouts/base.tmc.html')",
+    tmcPathRe.test("@extends('layouts/base.trn.html')"),
+    "tarmac path-directive must match @extends('layouts/base.trn.html')",
   );
   const paveTagRe = new RegExp(paveTm.patterns[1].match);
   assert(
@@ -352,8 +352,8 @@ Deno.test("linguist pack, .gitattributes, and Editor-Setup docs are consistent",
     "linguist YAML must register text.html.tarmac",
   );
   assert(
-    ling.includes('".tmc.html"'),
-    "linguist YAML must register .tmc.html",
+    ling.includes('".trn.html"'),
+    "linguist YAML must register .trn.html",
   );
 
   const attrs = await readText("../../.gitattributes");
@@ -368,7 +368,7 @@ Deno.test("linguist pack, .gitattributes, and Editor-Setup docs are consistent",
       "terrane-vscode",
       "tree-sitter-terrane",
       "tree-sitter-tarmac",
-      ".tmc.html",
+      ".trn.html",
       "terrane lsp",
       "terrane mcp",
     ]

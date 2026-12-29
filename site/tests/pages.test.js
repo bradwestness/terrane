@@ -272,10 +272,10 @@ Deno.test("index.html, sitemap.xml, build-site.sh, and docs assets wire pave.htm
     );
   }
   const docsView = await Deno.readTextFile(
-    new URL("../builder/views/docs_page.html", import.meta.url),
+    new URL("../builder/views/docs_page.trn.html", import.meta.url),
   );
   assert(
-    docsView.includes("@extends('layouts/base.html')"),
-    "site/builder/views/docs_page.html should use compile-time @extends layout inheritance",
+    docsView.includes("@extends('layouts/base.trn.html')"),
+    "site/builder/views/docs_page.trn.html should use compile-time @extends layout inheritance",
   );
 });
