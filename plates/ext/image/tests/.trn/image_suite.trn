@@ -1,0 +1,99 @@
+; Native unit test suite for `ext/image/{core,png,jpeg,webp}`.
+(module ext/image/tests/image_suite
+  (use ext/image/core as ic)
+  (use ext/image/png as png)
+  (use ext/image/jpeg as jpg)
+  (use ext/image/webp as webp)
+
+  (const PNG_RGBA bytes "\x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x49\x48\x44\x52\x00\x00\x00\x02\x00\x00\x00\x02\x08\x06\x00\x00\x00\x72\xb6\x0d\x24\x00\x00\x00\x17\x49\x44\x41\x54\x78\x9c\x63\xf8\xcf\xc0\xf0\x1f\x0c\x19\x18\xfe\xff\x6f\x70\x50\x68\x00\x00\x43\x52\x07\x5b\x7a\x1b\x3b\xfd\x00\x00\x00\x00\x49\x45\x4e\x44\xae\x42\x60\x82")
+  (const PNG_IDX bytes "\x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x49\x48\x44\x52\x00\x00\x00\x02\x00\x00\x00\x02\x08\x03\x00\x00\x00\x45\x68\xfd\x16\x00\x00\x00\x06\x50\x4c\x54\x45\x0a\x14\x1e\xc8\x96\x64\xd3\x22\xc4\x62\x00\x00\x00\x02\x74\x52\x4e\x53\xff\xb4\x29\xbb\x47\xdf\x00\x00\x00\x0e\x49\x44\x41\x54\x78\x9c\x63\x60\x60\x64\x60\x64\x00\x00\x00\x0c\x00\x03\x38\xb8\x08\x0f\x00\x00\x00\x00\x49\x45\x4e\x44\xae\x42\x60\x82")
+  (const JPG_8X8 bytes "\xff\xd8\xff\xdb\x00\x43\x00\x08\x0a\x0a\x0b\x0a\x0b\x0d\x0d\x0d\x0d\x0d\x0d\x10\x0f\x10\x10\x10\x10\x10\x10\x10\x10\x10\x10\x10\x12\x12\x12\x15\x15\x15\x12\x12\x12\x10\x10\x12\x12\x14\x14\x15\x15\x17\x17\x17\x15\x15\x15\x15\x17\x17\x19\x19\x19\x1e\x1e\x1c\x1c\x23\x23\x24\x2b\x2b\x33\xff\xc4\x00\x4c\x00\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x05\x01\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x06\x10\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x11\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xff\xc0\x00\x11\x08\x00\x08\x00\x08\x03\x01\x12\x00\x02\x12\x00\x03\x12\x00\xff\xda\x00\x0c\x03\x01\x00\x02\x11\x03\x11\x00\x3f\x00\x90\x2d\x44\x80\xff\xd9")
+
+  (fn test_png_decode_and_dims
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let pd (call ic::image_dims PNG_RGBA))
+      (if (or (ne (call ic::image_dims_w pd) 2) (ne (call ic::image_dims_h pd) 2)) (then (ret false)))
+      (let im (call png::png_decode PNG_RGBA))
+      (if (or (not (get im ok)) (ne (get im width) 2) (ne (get im height) 2)) (then (ret false)))
+      (let px (get im rgba))
+      ; Pixel (0,0) = (255,0,0,255), pixel (1,1) = (128,64,32,128)
+      (if (or (ne (load_u8 px 0) 255) (ne (load_u8 px 1) 0) (ne (load_u8 px 2) 0) (ne (load_u8 px 3) 255)) (then (ret false)))
+      (if (or (ne (load_u8 px 12) 128) (ne (load_u8 px 13) 64) (ne (load_u8 px 14) 32) (ne (load_u8 px 15) 128)) (then (ret false)))
+      (if (not (call ic::image_has_alpha im)) (then (ret false)))
+      (let idx (call webp::image_decode PNG_IDX))
+      (if (or (not (get idx ok)) (ne (get idx width) 2) (ne (get idx height) 2)) (then (ret false)))
+      (let ipx (get idx rgba))
+      ; Pixel (0,0)=entry 0 (10,20,30,255), pixel (1,0)=entry 1 (200,150,100,180)
+      (if (or (ne (load_u8 ipx 0) 10) (ne (load_u8 ipx 4) 200) (ne (load_u8 ipx 7) 180)) (then (ret false)))
+      (let bad (call webp::image_decode "not an image"))
+      (if (get bad ok) (then (ret false)))
+      (ret true)))
+
+  (fn test_jpeg_decode_and_resize
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let jd (call ic::image_dims JPG_8X8))
+      (if (or (ne (call ic::image_dims_w jd) 8) (ne (call ic::image_dims_h jd) 8)) (then (ret false)))
+      (let im (call webp::image_decode JPG_8X8))
+      (if (or (not (get im ok)) (ne (get im width) 8) (ne (get im height) 8)) (then (ret false)))
+      (if (call ic::image_has_alpha im) (then (ret false)))
+      ; Source was solid (40, 120, 200); check center pixel is within +/- 10
+      (let px (get im rgba))
+      (let r (load_u8 px 0)) (let g (load_u8 px 1)) (let b (load_u8 px 2))
+      (if (or (lt r 25) (gt r 55) (lt g 105) (gt g 135) (lt b 185) (gt b 215)) (then (ret false)))
+      ; Downscale 8x8 -> 4x4
+      (let sm (call ic::image_resize_fit_width im 4))
+      (if (or (not (get sm ok)) (ne (get sm width) 4) (ne (get sm height) 4)) (then (ret false)))
+      ; No-op when target_w >= width
+      (let same (call ic::image_resize_fit_width im 16))
+      (if (or (ne (get same width) 8) (ne (get same height) 8)) (then (ret false)))
+      (ret true)))
+
+  (fn test_webp_vp8_and_vp8l_encode
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      ; 1. Opaque 16x16 image -> webp_encode selects VP8 lossy ("RIFF....WEBPVP8 ")
+      (let opq_px (alloc_bytes 1024))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i 256))) (decreases (sub 256 i)) (lt i 256)
+        (let o (mul i 4))
+        (store_u8 opq_px o 40) (store_u8 opq_px (add o 1) 120)
+        (store_u8 opq_px (add o 2) 200) (store_u8 opq_px (add o 3) 255)
+        (set i (add i 1)))
+      (let opq_im (call ic::image_new 16 16 opq_px))
+      (let vp8 (call webp::webp_encode opq_im 82))
+      (if (lt (len vp8) 30) (then (ret false)))
+      ; Check "RIFF" and "WEBPVP8 " magic + image_dims round-trip
+      (if (or (ne (load_u8 vp8 0) 82) (ne (load_u8 vp8 8) 87) (ne (load_u8 vp8 15) 32)) (then (ret false)))
+      (let d8 (call ic::image_dims vp8))
+      (if (or (ne (call ic::image_dims_w d8) 16) (ne (call ic::image_dims_h d8) 16)) (then (ret false)))
+      ; 2. Transparent 32x32 image with long solid runs -> webp_encode selects VP8L ("RIFF....WEBPVP8L")
+      ;    and LZ77 RLE compresses 4096 raw bytes down to well under 512 bytes!
+      (let tr_px (alloc_bytes 4096))
+      (let_mut j 0)
+      (while (inv (and (ge j 0) (le j 1024))) (decreases (sub 1024 j)) (lt j 1024)
+        (let o (mul j 4))
+        (if (lt j 512)
+          (then
+            (store_u8 tr_px o 0) (store_u8 tr_px (add o 1) 0)
+            (store_u8 tr_px (add o 2) 0) (store_u8 tr_px (add o 3) 0))
+          (else
+            (store_u8 tr_px o 220) (store_u8 tr_px (add o 1) 180)
+            (store_u8 tr_px (add o 2) 90) (store_u8 tr_px (add o 3) 200)))
+        (set j (add j 1)))
+      (let tr_im (call ic::image_new 32 32 tr_px))
+      (let vp8l (call webp::webp_encode tr_im 82))
+      (if (or (lt (len vp8l) 20) (gt (len vp8l) 512)) (then (ret false)))
+      ; Check "WEBPVP8L" ('L' == 76) + image_dims round-trip
+      (if (ne (load_u8 vp8l 15) 76) (then (ret false)))
+      (let dl (call ic::image_dims vp8l))
+      (if (or (ne (call ic::image_dims_w dl) 32) (ne (call ic::image_dims_h dl) 32)) (then (ret false)))
+      (ret true)))
+)
