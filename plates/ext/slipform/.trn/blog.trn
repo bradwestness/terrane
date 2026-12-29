@@ -241,7 +241,9 @@
             (let q_end (call find_ch tag (add i 1) tn c))
             (set i (select (lt q_end tn) (add q_end 1) tn)))
           (else (if (and (le (add i (add nn 1)) tn) (call slice_eq tag i nn name)
-                         (or (eq i 0) (call asc::is_ws (load_u8 tag (sub i 1))) (eq (load_u8 tag (sub i 1)) 60)))
+                         (or (eq i 0) (call asc::is_ws (load_u8 tag (sub i 1)))
+                             (eq (load_u8 tag (sub i 1)) 40) (eq (load_u8 tag (sub i 1)) 44)
+                             (eq (load_u8 tag (sub i 1)) 60)))
             (then
               (let_mut p (add i nn))
               (while (inv (and (ge p (add i nn)) (le p tn))) (decreases (sub tn p))

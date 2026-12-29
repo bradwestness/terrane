@@ -91,16 +91,16 @@ Returns `true` when ISO-8601 `YYYY-MM-DD` date `date_a` is strictly later than `
 
 ### `blog_component_attr(tag: bytes, name: bytes) -> bytes`
 
-Extracts the unquoted value of `name="..."` or `name='...'` from a Slipform/Zola shortcode or
-component tag (e.g., `{{ <figure filename="a.png" alt="Demo" /> }}`), or `""` if absent.
+Extracts the unquoted value of `name="..."` or `name='...'` from a Tarmac-style Slipform Markdown
+directive (e.g., `@figure(filename="a.png", alt="Demo")`) or tag, or `""` if absent.
 
 - Returns `len(result) >= 0`
 
 | tag | name | returns |
 | --- | --- | --- |
-| "{{ <figure filename=\"a.png\" alt=\"Demo\" /> }}" | "filename" | "a.png" |
-| "{{ <figure filename=\"a.png\" alt=\"Demo\" /> }}" | "alt" | "Demo" |
-| "{{ <figure filename=\"a.png\" /> }}" | "caption" | "" |
+| "@figure(filename=\"a.png\", alt=\"Demo\")" | "filename" | "a.png" |
+| "@figure(filename=\"a.png\", alt=\"Demo\")" | "alt" | "Demo" |
+| "@figure(filename=\"a.png\")" | "caption" | "" |
 
 ### `blog_xml_escape(s: bytes) -> bytes`
 
