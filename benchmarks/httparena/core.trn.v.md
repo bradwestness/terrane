@@ -14,7 +14,7 @@ capabilities.
 - `std/json` (allow: `alloc`)
 
 ## Limits
-- Wasm size: <= 64 KB
+- Wasm size: <= 96 KB
 - Max fn params: <= 10
 - Max fn branches: <= 60
 - Max loop depth: <= 4
@@ -176,3 +176,47 @@ buffer `[u32 host][u32 port_str][u32 user][u32 pass][u32 db]`, or empty bytes if
 | "postgres://bench:pass@127.0.0.1:5432/arena" | "\u0009\u0000\u0000\u0000127.0.0.1\u0004\u0000\u0000\u00005432\u0005\u0000\u0000\u0000bench\u0004\u0000\u0000\u0000pass\u0005\u0000\u0000\u0000arena" |
 | "http://invalid" | "" |
 | "" | "" |
+
+### `parse_delay_ms_slice(src: bytes, p_off: int, p_len: int) -> int`
+Parses a non-negative decimal millisecond delay from path slice `src[p_off..p_off + p_len)` of the
+form `"/delay/{ms}"`, returning `0..=60000` on success or `-1` if invalid.
+
+- Given `0 <= p_off and 0 <= p_len and p_off <= len(src) and p_len <= len(src) - p_off`
+- Returns `result >= -1 and result <= 60000`
+
+| src | p_off | p_len | returns |
+| --- | --- | --- | --- |
+| "/delay/10" | 0 | 9 | 10 |
+| "/delay/0" | 0 | 8 | 0 |
+| "/delay/500" | 0 | 10 | 500 |
+| "/delay/-5" | 0 | 9 | -1 |
+| "/delay/abc" | 0 | 10 | -1 |
+| "/delay/" | 0 | 7 | -1 |
+
+### `transform_json_doc(raw: bytes, k: int) -> bytes`
+Strictly parses an arbitrary JSON object or array `raw` (nesting up to 64 levels), reverses every
+array at every depth and rotates it right by `k mod len`, and re-serializes valid JSON preserving
+exact number tokens, string contents, booleans, and nulls. Returns empty bytes on invalid JSON or
+non-object/non-array root.
+
+| raw | k | returns |
+| --- | --- | --- |
+| "[1,2,3,4]" | 1 | "[1,4,3,2]" |
+| "{\"a\":[10,20,30],\"b\":{\"c\":[1,2]}}" | 0 | "{\"a\":[30,20,10],\"b\":{\"c\":[2,1]}}" |
+| "{\"x\":true,\"y\":null,\"z\":-3.14}" | 5 | "{\"x\":true,\"y\":null,\"z\":-3.14}" |
+| "[]" | 7 | "[]" |
+| "{}" | 3 | "{}" |
+| "not json" | 1 | "" |
+| "123" | 1 | "" |
+| "[1,2" | 1 | "" |
+
+### `grpc_sum_handle(frame: bytes) -> bytes`
+Decodes a 5-byte length-prefixed gRPC frame carrying Protobuf `benchmark.SumRequest { int32 a = 1; int32 b = 2; }`,
+computes `result = a + b`, and returns the 5-byte length-prefixed gRPC frame carrying Protobuf
+`benchmark.SumReply { int32 result = 1; }`, or empty bytes if `frame` is invalid.
+
+| frame | returns |
+| --- | --- |
+| "\u0000\u0000\u0000\u0000\u0004\u0008\u0001\u0010\u0002" | "\u0000\u0000\u0000\u0000\u0002\u0008\u0003" |
+| "\u0000\u0000\u0000\u0000\u0000" | "\u0000\u0000\u0000\u0000\u0000" |
+| "\u0000\u0000\u0000" | "" |

@@ -1,8 +1,9 @@
 # httparena/main
 
-Multi-core `SO_REUSEPORT` HTTP/1.1 server entrypoint for `http-arena/HttpArena` on port `8080`
-(configurable via `--port` / `$PORT`, `--workers`, `--uring`, `--dataset` / `$DATASET_PATH`,
-`--static-dir` / `$STATIC_DIR`, and `$DATABASE_URL`).
+Multi-core `SO_REUSEPORT` HTTP/1.1, WebSocket, cleartext HTTP/2 (`h2c`), and gRPC server
+entrypoint for `http-arena/HttpArena` on port `8080` and cleartext HTTP/2 on port `8082`
+(configurable via `--port` / `$PORT`, `--h2c-port` / `$H2C_PORT`, `--workers`, `--uring`,
+`--dataset` / `$DATASET_PATH`, `--static-dir` / `$STATIC_DIR`, and `$DATABASE_URL`).
 
 ## Permissions
 - Only: `alloc, io, clock, fs, net, async, rng`
@@ -18,12 +19,12 @@ Multi-core `SO_REUSEPORT` HTTP/1.1 server entrypoint for `http-arena/HttpArena` 
 - `std/http` (allow: `alloc, net`)
 - `std/compress` (allow: `alloc`)
 - `std/json` (allow: `alloc`)
-- `ext/http` (allow: `alloc, io, clock, fs, net`)
+- `ext/http` (allow: `alloc, io, clock, fs, net, rng`)
 - `ext/brotli` (allow: `alloc`)
 - `ext/postgres` (allow: `alloc, clock, fs, net, rng`)
 
 ## Limits
-- Wasm size: <= 512 KB
+- Wasm size: <= 768 KB
 - Max fn params: <= 12
 - Max fn branches: <= 65
 - Max loop depth: <= 4
@@ -34,5 +35,6 @@ Multi-core `SO_REUSEPORT` HTTP/1.1 server entrypoint for `http-arena/HttpArena` 
 ## Behavior
 
 ### `main(argv: bytes) -> int`
-Starts the multi-core HttpArena HTTP/1.1 benchmark server on `0.0.0.0:8080` until signaled.
-- Unchecked: `long-running multi-core HttpArena HTTP/1.1 benchmark server entrypoint`
+Starts the multi-core HttpArena HTTP/1.1, WebSocket, `h2c`, and gRPC benchmark server on
+`0.0.0.0:8080` and `0.0.0.0:8082` until signaled.
+- Unchecked: `long-running multi-core HttpArena benchmark server entrypoint`

@@ -3,7 +3,7 @@
   "language": "Terrane",
   "type": "engine",
   "engine": "terrane-native",
-  "description": "Self-hosted, Z3-verified Terrane native AOT HTTP/1.1 engine (std/http + ext/http/server epoll/SO_REUSEPORT worker pool with container-aware cpuset/cgroup worker sizing and zero C runtime dependencies). Parses /data/dataset.json into typed values at startup and dynamically serializes every item via std/json/builder with on-the-fly pure-Terrane gzip and Brotli compression, traversal-safe fresh static file serving with pre-compressed .br/.gz negotiation, scoped 4 MiB streaming /spec compliance, and per-worker prepared PostgreSQL queries (ext/postgres, respecting DATABASE_MAX_CONN) for async-db and fortunes.",
+  "description": "Self-hosted, Z3-verified Terrane 1.0 native AOT multi-protocol engine (std/http + ext/http/server epoll/SO_REUSEPORT worker pool with container-aware cpuset/cgroup worker sizing and zero C runtime dependencies). Serves HTTP/1.1, RFC 6455 WebSocket echo (/ws), and prior-knowledge h2c unary gRPC on :8080, plus prior-knowledge HTTP/2 (h2c) on :8082. Includes non-blocking per-worker epoll timer heaps (/delay/{ms}), 1M-connection lazy-mmap pools, dynamic JSON AST reverse/rotate (POST /json?k=), typed dataset serialization with on-the-fly pure-Terrane gzip/Brotli compression, traversal-safe static file serving, scoped 4 MiB streaming /spec compliance, and per-worker pipelined PostgreSQL queries (ext/postgres, respecting DATABASE_MAX_CONN) for async-db and fortunes.",
   "repo": "https://github.com/bradwestness/terrane",
   "website": "https://terrane.westness.cc",
   "enabled": true,
@@ -13,11 +13,20 @@
     "baseline",
     "limited-conn",
     "uneven-con",
+    "async",
     "latency-1m",
     "latency-10k",
+    "connections-1m",
+    "json",
     "json-comp",
     "async-db",
-    "fortunes"
+    "fortunes",
+    "baseline-h2c",
+    "json-h2c",
+    "unary-grpc",
+    "echo-ws",
+    "echo-ws-pipeline",
+    "echo-ws-limited"
   ],
   "maintainers": ["bradwestness"]
 }

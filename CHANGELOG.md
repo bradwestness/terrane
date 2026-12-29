@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **HttpArena Tier 1 Multi-Protocol Benchmark Engine (`benchmarks/httparena/`, `ROADMAP.md`):**
+  - Expanded `benchmarks/httparena` (`2,948/2,948` Z3 proofs: `986/986` in `core`, `1,962/1,962` in `main`; `625 KB` native AOT binary built on published `ghcr.io/bradwestness/terrane:1.0.0`) from 9 to **17 HttpArena profiles**:
+    - `async` (`GET /delay/{ms}`): non-blocking per-worker epoll binary min-heap timer with ABA-safe slot writes and idle timeout fallback.
+    - `connections-1m`: `16,384` lazy-mmap slots/worker × 64 workers (`1,048,576` max connections, `2.7 MiB` starting RSS).
+    - `json` (`POST /json?k={k}`): strict iterative-stack RFC 8259 JSON AST parser + recursive array reverse & rotate-right emitter preserving exact raw tokens.
+    - `echo-ws`, `echo-ws-pipeline`, `echo-ws-limited` (`GET /ws`): RFC 6455 handshake + zero-alloc pipelined text/binary/ping/close frame echo with multi-read burst handling.
+    - `baseline-h2c`, `json-h2c` (`:8082`) and `unary-grpc` (`:8080` auto-detected prior-knowledge `h2c` for `POST /benchmark.BenchmarkService/GetSum`): epoll-native HTTP/2 + HPACK + proto3 unary gRPC engine with flat RSS under 40,000-stream multiplexed stress.
+  - Recorded `v1.1.0` TLS 1.3 bulk-throughput acceleration (Linux kTLS / AES-NI+CLMUL), server-side UDP/QUIC/HTTP/3, and out-of-band `ext/tls` RSA-2048/ECDSA P-256 server signing in `ROADMAP.md`.
 - **Pure-Terrane `workbench_core.wasm` & Slipform/Tarmac Site Pages (`site/workbench/`, `site/builder/views/`):**
   - Added pure-Terrane, Z3-verified (`Only: alloc`, `932/932` proofs, `53.6 KB`) **`site/workbench/`** (`workbench_core.wasm`) replacing `site/markdown-render.js`, `site/wasm-syntax.js`, and `site/playground-permalink.js` (`-1,123` lines of JS): RFC 1951 raw DEFLATE + base64url `#code=...` permalink codec (`std/compress/deflate`, `std/crypto/encoding`), live `.trn`/`.trn.v.md`/SMT-LIB2/`.wit` syntax highlighters (`ext/slipform/highlight`) + spec boundary line locator, and XSS-safe VerifiedMark spec Markdown + inline Mermaid `stateDiagram-v2` / `sequenceDiagram` SVG renderer.
   - Converted `index.html`, `pave.html`, `weir.html`, `videos.html`, and `sitemap.xml` into compile-time verified Tarmac views under `site/builder/views/` sharing `layouts/site.trn.html` (`@theme(...)`) and `partials/footer.trn.html`.
