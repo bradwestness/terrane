@@ -223,7 +223,7 @@
     (params (mut hp0 H2Pool) (val slot i64) (val tok i64)
             (ref src_buf bytes) (val src_base i64) (val cur_len i64) (val eof bool)
             (ref sh ServerShared) (mut sc WorkerScratch) (mut dst_buf bytes))
-    (eff alloc)
+    (eff alloc fs)
     (req (and (ge src_base 0) (ge cur_len 0) (le src_base (len src_buf)) (le cur_len (sub (len src_buf) src_base))))
     (ret unit)
     (body
@@ -386,7 +386,7 @@
   (fn process_alt_overflow
     (params (mut pool xsrv::ConnPool) (val slot i64) (val cfd i64) (val smode i64) (val nr i64) (val eof bool)
             (ref sh ServerShared) (mut hp0 H2Pool) (mut sc WorkerScratch) (mut ls LargeScratch))
-    (eff alloc net)
+    (eff alloc fs net)
     (ret unit)
     (body
       (if (or (lt slot 0) (ge slot 16384) (lt nr 0) (gt nr 16384) (gt nr (len (get ls rx_tmp)))

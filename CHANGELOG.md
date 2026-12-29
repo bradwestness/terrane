@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **HttpArena Tier 2 Pure-Terrane TLS 1.3 & Canonical JSON Engine (`benchmarks/httparena/`):**
+  - Expanded `benchmarks/httparena` (`5,597/5,597` Z3 proofs across `core`, `rsa_sign`, `aead`, and `main`; `738 KB` standalone native AOT binary built on published `ghcr.io/bradwestness/terrane:1.0.0`) from 17 to **23 HttpArena profiles** (100% of non-H3/non-gateway profiles):
+    - **Pure-Terrane RSA-2048/4096 CRT RSASSA-PSS-SHA256 signer (`httparena/rsa_sign`, `595/595` proofs):** PKCS#8/PKCS#1 ASN.1 DER private-key parser, X.509 PEM `Certificate` message builder, and 24-bit CIOS Montgomery CRT exponentiation under `Overflow: checked`.
+    - **Zero-Allocation ChaCha20-Poly1305 TLS 1.3 AEAD & Low-Alloc X25519 (`httparena/aead`, `819/819` proofs):** Pure in-place RFC 8439/8446 record seal/open and scratch-reusing RFC 7748 X25519 cross-checked byte-for-byte against `std/crypto`, delivering flat RSS across 60+ MB of encrypted traffic and 15x lower handshake memory.
+    - **Epoll-Native RFC 8446 TLS 1.3 Workers (`:8081` ALPN `http/1.1`, `:8443` ALPN `h2`):** Supports X25519, P-256, and `HelloRetryRequest`, rejects TLS 1.0–1.2, and serves all 6 TLS profiles (`json-tls`, `8gbit` Content-Length & chunked `POST /echo`, `static-tls` fresh-from-disk inside `arena_scope`, `baseline-h2`, `static-h2` with chunked `<= 16 KiB` `DATA` frames, and `unary-grpc-tls`).
+    - **Canonical JSON String Escape Decoding (`httparena/core`, `1,098/1,098` proofs):** Decodes `\uXXXX` and UTF-16 surrogate pairs in `POST /json?k=` (passing 24/24 of HttpArena's official `validate-json.py` including `[json strings are decoded]`).
 - **HttpArena Tier 1 Multi-Protocol Benchmark Engine (`benchmarks/httparena/`, `ROADMAP.md`):**
   - Expanded `benchmarks/httparena` (`2,948/2,948` Z3 proofs: `986/986` in `core`, `1,962/1,962` in `main`; `625 KB` native AOT binary built on published `ghcr.io/bradwestness/terrane:1.0.0`) from 9 to **17 HttpArena profiles**:
     - `async` (`GET /delay/{ms}`): non-blocking per-worker epoll binary min-heap timer with ABA-safe slot writes and idle timeout fallback.

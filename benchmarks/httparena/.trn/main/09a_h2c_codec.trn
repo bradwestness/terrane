@@ -4,6 +4,7 @@
   (use std/core/fmt as cfmt)
   (use std/core/parse as cp)
   (use std/alloc/str_buf as sb)
+  (use std/fs/file as fsf)
   (use std/async/atomic as at)
   (use std/http/serve as http)
   (use std/http/h2 as h2)
@@ -201,10 +202,102 @@
         (set g (add g 1)))
       (ret (alloc_bytes 0))))
 
+  ; Writes `pay[poff..poff+plen)` as one or more <= 16384-byte HTTP/2 DATA frames,
+  ; setting END_STREAM (flag 1) on the final frame.
+  (fn h2_write_data_chunked
+    (params (mut dst bytes) (val out_pos i64) (val out_lim i64) (val sid i64)
+            (ref pay bytes) (val poff i64) (val plen i64))
+    (eff)
+    (req (and (ge out_pos 0) (le out_pos out_lim) (le out_lim (len dst))
+              (ge poff 0) (ge plen 0) (le poff (len pay)) (le plen (sub (len pay) poff))))
+    (ens (or (eq result -1) (and (ge result out_pos) (le result out_lim))))
+    (ret i64)
+    (body
+      (if (eq plen 0)
+        (then (ret (call h2_write_raw_frame dst out_pos out_lim 0 1 sid pay poff 0))))
+      (let_mut cur out_pos)
+      (let_mut done 0)
+      (let_mut g 0)
+      (while (inv (and (ge cur out_pos) (le cur out_lim) (ge done 0) (le done plen) (ge g 0) (le g 64)))
+             (decreases (sub 64 g))
+             (and (lt done plen) (lt g 64))
+        (let rem (sub plen done))
+        (let chunk (select (gt rem 16384) 16384 rem))
+        (let is_last (eq (add done chunk) plen))
+        (let fl (select is_last 1 0))
+        (let nxt (call h2_write_raw_frame dst cur out_lim 0 fl sid pay (add poff done) chunk))
+        (if (lt nxt 0) (then (ret -1)))
+        (set cur nxt)
+        (set done (add done chunk))
+        (set g (add g 1)))
+      (if (lt done plen) (then (ret -1)))
+      (ret cur)))
+
+  (fn join_static_path
+    (params (ref dir bytes) (ref rel bytes) (ref suf bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let b (call sb::str_buf_new 128))
+      (do (call sb::str_buf_push_bytes b dir))
+      (do (call sb::str_buf_push_u8 b 47))
+      (do (call sb::str_buf_push_bytes b rel))
+      (if (gt (len suf) 0) (then (do (call sb::str_buf_push_bytes b suf))))
+      (ret (call sb::str_buf_finish b))))
+
+  ; Fresh disk static file dispatch over HTTP/2 inside an isolated `arena_scope` (passes staleness probe with zero heap retention).
+  (fn h2_dispatch_static
+    (params (ref hp0 H2Pool) (val sid i64) (ref target bytes) (val plen i64) (ref ae bytes) (ref sh ServerShared)
+            (mut dst bytes) (val out_pos i64) (val out_lim i64))
+    (eff alloc fs)
+    (req (and (ge out_pos 0) (le out_pos out_lim) (le out_lim (len dst)) (ge plen 8) (le plen (len target))))
+    (ens (or (eq result -1) (and (ge result out_pos) (le result out_lim))))
+    (ret i64)
+    (body
+      (let_mut res -1)
+      (arena_scope
+        (let rel (call core::sanitize_static_path (subslice_bytes target 8 (sub plen 8))))
+        (if (eq (len rel) 0)
+          (then
+            (let p4 (call h2_write_raw_frame dst out_pos out_lim 1 4 sid (get hp0 hpack_404) 0 (len (get hp0 hpack_404))))
+            (if (ge p4 0) (then (set res (call h2_write_raw_frame dst p4 out_lim 0 1 sid "not found" 0 9)))))
+          (else
+            (let base_path (call join_static_path (get sh static_dir) rel ""))
+            (let_mut chosen base_path)
+            (let_mut enc_hdr "")
+            (if (call core::accepts_encoding ae "br")
+              (then
+                (let pbr (call join_static_path (get sh static_dir) rel ".br"))
+                (if (call fsf::exists pbr) (then (set chosen pbr) (set enc_hdr "br")))))
+            (if (and (eq (len enc_hdr) 0) (call core::accepts_encoding ae "gzip"))
+              (then
+                (let pgz (call join_static_path (get sh static_dir) rel ".gz"))
+                (if (call fsf::exists pgz) (then (set chosen pgz) (set enc_hdr "gzip")))))
+            (if (not (call fsf::exists chosen))
+              (then
+                (let p4b (call h2_write_raw_frame dst out_pos out_lim 1 4 sid (get hp0 hpack_404) 0 (len (get hp0 hpack_404))))
+                (if (ge p4b 0) (then (set res (call h2_write_raw_frame dst p4b out_lim 0 1 sid "not found" 0 9)))))
+              (else
+                (let fdata (call fsf::read_bytes chosen))
+                (let mime (call core::mime_for_path rel))
+                (let hb (call sb::str_buf_new 128))
+                (do (call sb::str_buf_push_bytes hb ":status: 200\ncontent-type: "))
+                (do (call sb::str_buf_push_bytes hb mime))
+                (do (call sb::str_buf_push_bytes hb "\n"))
+                (if (gt (len enc_hdr) 0)
+                  (then
+                    (do (call sb::str_buf_push_bytes hb "content-encoding: "))
+                    (do (call sb::str_buf_push_bytes hb enc_hdr))
+                    (do (call sb::str_buf_push_bytes hb "\nvary: Accept-Encoding\n"))))
+                (let hblk (call hp::hpack_encode (call hp::hpack_table_new 0) (call sb::str_buf_finish hb) false))
+                (let ph (call h2_write_raw_frame dst out_pos out_lim 1 4 sid hblk 0 (len hblk)))
+                (if (ge ph 0) (then (set res (call h2_write_data_chunked dst ph out_lim sid fdata 0 (len fdata))))))))))
+      (ret res)))
+
   (fn h2_dispatch_get
     (params (ref hp0 H2Pool) (val sid i64) (ref target bytes) (ref ae bytes) (ref sh ServerShared) (mut sc WorkerScratch)
             (mut dst bytes) (val out_pos i64) (val out_lim i64))
-    (eff alloc)
+    (eff alloc fs)
     (req (and (ge out_pos 0) (le out_pos out_lim) (le out_lim (len dst))))
     (ens (or (eq result -1) (and (ge result out_pos) (le result out_lim))))
     (ret i64)
@@ -232,6 +325,8 @@
           (let p1 (call h2_write_raw_frame dst out_pos out_lim 1 4 sid (get hp0 hpack_plain200) 0 (len (get hp0 hpack_plain200))))
           (if (lt p1 0) (then (ret -1)))
           (ret (call h2_write_raw_frame dst p1 out_lim 0 1 sid nb 0 nl))))
+      (if (and (gt plen 8) (call cur::slices_eq target 0 8 "/static/" 0 8))
+        (then (ret (call h2_dispatch_static hp0 sid target plen ae sh dst out_pos out_lim))))
       (if (and (gt plen 6) (call cur::slices_eq target 0 6 "/json/" 0 6))
         (then
           (let cnt0 (call cp::parse_i64_at target 6 0))
@@ -248,24 +343,22 @@
               (if want_gz
                 (then
                   (let gn (call gz::gzip_compress_slice_into jbuf 0 jn (get sc def_sc)))
-                  (if (and (gt gn 0) (le gn 16384) (le gn (len (get (get sc def_sc) out))))
+                  (if (and (gt gn 0) (le gn (len (get (get sc def_sc) out))))
                     (then
                       (let p2g (call h2_write_raw_frame dst out_pos out_lim 1 4 sid (get hp0 hpack_json_gz200) 0 (len (get hp0 hpack_json_gz200))))
                       (if (lt p2g 0) (then (ret -1)))
-                      (ret (call h2_write_raw_frame dst p2g out_lim 0 1 sid (get (get sc def_sc) out) 0 gn))))))
+                      (ret (call h2_write_data_chunked dst p2g out_lim sid (get (get sc def_sc) out) 0 gn))))))
               (if want_br
                 (then
                   (let bn (call br::brotli_compress_slice_into jbuf 0 jn (get sc br_sc)))
-                  (if (and (gt bn 0) (le bn 16384) (le bn (len (get (get sc br_sc) out))))
+                  (if (and (gt bn 0) (le bn (len (get (get sc br_sc) out))))
                     (then
                       (let p2b (call h2_write_raw_frame dst out_pos out_lim 1 4 sid (get hp0 hpack_json_br200) 0 (len (get hp0 hpack_json_br200))))
                       (if (lt p2b 0) (then (ret -1)))
-                      (ret (call h2_write_raw_frame dst p2b out_lim 0 1 sid (get (get sc br_sc) out) 0 bn))))))
-              (if (le jn 16384)
-                (then
-                  (let p2 (call h2_write_raw_frame dst out_pos out_lim 1 4 sid (get hp0 hpack_json200) 0 (len (get hp0 hpack_json200))))
-                  (if (lt p2 0) (then (ret -1)))
-                  (ret (call h2_write_raw_frame dst p2 out_lim 0 1 sid jbuf 0 jn))))))))
+                      (ret (call h2_write_data_chunked dst p2b out_lim sid (get (get sc br_sc) out) 0 bn))))))
+              (let p2 (call h2_write_raw_frame dst out_pos out_lim 1 4 sid (get hp0 hpack_json200) 0 (len (get hp0 hpack_json200))))
+              (if (lt p2 0) (then (ret -1)))
+              (ret (call h2_write_data_chunked dst p2 out_lim sid jbuf 0 jn))))))
       (if (and (eq plen 5) (call cur::slices_eq target 0 5 "/spec" 0 5))
         (then
           (let p3 (call h2_write_raw_frame dst out_pos out_lim 1 4 sid (get hp0 hpack_plain200) 0 (len (get hp0 hpack_plain200))))
