@@ -27269,7 +27269,9 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
 
                 # 5. Break topology.md (remove DLQ edge) -> dev must fail closed & keep previous monitor alive!
                 bad_topo = "# bad\n```mermaid\nflowchart LR\n  events_in([\"Events In\"]) --> router_valve{\"Router\"}\n  router_valve --> completed_sink[\"Done\"]\n  events_dlq[[\"DLQ\"]]\n```\n"
-                topo_path.write_text(bad_topo, encoding="utf-8")
+                topo_tmp = topo_path.with_suffix(".md.tmp")
+                topo_tmp.write_text(bad_topo, encoding="utf-8")
+                os.replace(topo_tmp, topo_path)
                 deadline = time.monotonic() + 10.0
                 failed_seen = False
                 while time.monotonic() < deadline:
@@ -27284,12 +27286,17 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
                     snap_still = json.loads(resp.read().decode("utf-8"))
                     assert snap_still["conserved"] is True
 
-                # 6. Restore a valid edited topology.md -> dev must validate, rebuild (build #2), reload, and stop at --max-reloads 1
-                topo_path.write_text(orig_topo + "\n<!-- live reload check -->\n", encoding="utf-8")
+                # 6. Restore a valid edited topology.md atomically -> dev must validate, rebuild, reload, and stop at --max-reloads 1
+                topo_tmp.write_text(orig_topo + "\n<!-- live reload check -->\n", encoding="utf-8")
+                os.replace(topo_tmp, topo_path)
                 rc = dev_proc.wait(timeout=25.0)
                 full_log = log_path.read_text("utf-8", "replace")
                 assert rc == 0, f"terrane dev exited {rc}; log:\n{full_log}"
-                assert "validating Weir topology" in full_log and "build #3" in full_log and "reached --max-reloads limit" in full_log, full_log
+                assert (
+                    "validating Weir topology" in full_log
+                    and "stopping previous process" in full_log
+                    and "reached --max-reloads limit" in full_log
+                ), full_log
             finally:
                 if dev_proc.poll() is None:
                     dev_proc.kill()
