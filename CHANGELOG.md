@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Converted `index.html`, `pave.html`, `weir.html`, `videos.html`, and `sitemap.xml` into compile-time verified Tarmac views under `site/builder/views/` sharing `layouts/site.trn.html` (`@theme(...)`) and `partials/footer.trn.html`.
 
 ### Fixed
+- **HttpArena HTTP/2 `json-h2c` & `static-h2` Scoped Dispatch (`benchmarks/httparena/.trn/main/{09a_h2c_codec,09b_h2c_drain}.trn`):** Routed `/json/{count}?m=` and `/static/{file}` inside `h2_handle_headers_static_scoped`'s `arena_scope` (and recognized HPACK dynamic-table-size-0 updates `0x20`), eliminating ~1–2 KiB/req arena retention on sustained `json-h2c` and `static-h2` load (`+0.00 MiB` RSS delta across 24,576 streams).
 - **Browser Wasm Stateless Arena Zero-on-Reset (`plates/ext/browser/.trn/bridge.trn`):** Zero-fill `[base, __terrane_heap_ptr)` when `TerraneWasm.load` resets the linear-memory arena between calls on stateless `Only: alloc` Wasm modules, matching native `arena_scope` zeroing semantics and preventing stale bytes across consecutive calls (caught while dogfooding `std/compress/deflate` in `workbench_core.wasm`).
 
 ## [1.0.0] - 2026-12-29
