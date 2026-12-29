@@ -25,7 +25,7 @@ Because Tarmac templates compile down to verified `.trn` code, **HTML tag balanc
 
 Declare template inputs on the first line using `<!-- @params ... -->`:
 
-```html
+```tarmac
 <!-- @params title: bytes, count: int, pinned: bool, body_html: raw -->
 <article class="card">
   <h2>{{ title }} ({{ count }})</h2>

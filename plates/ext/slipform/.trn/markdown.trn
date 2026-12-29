@@ -545,7 +545,7 @@
       (do (call push_esc out disp 0 (len disp) false))
       (do (call sb::str_buf_push_bytes out "</span><button class=\"docs-copy-btn\" type=\"button\" aria-label=\"Copy code\">"))
       (do (call sb::str_buf_push_bytes out ICON_COPY))
-      (do (call sb::str_buf_push_bytes out "<span>Copy</span></button></div><pre><code class=\"language-"))
+      (do (call sb::str_buf_push_bytes out "<span>Copy</span></button></div><pre class=\"code-plate\"><code class=\"language-"))
       (do (call push_esc out disp 0 (len disp) true))
       (do (call sb::str_buf_push_bytes out "\">"))
       (do (call sb::str_buf_push_bytes out hl_html))

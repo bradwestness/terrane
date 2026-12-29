@@ -2,12 +2,12 @@
 Tarmac layout inheritance, slots, and typed params
 ==================
 
-@params(title: bytes, body_html: raw, logged_in: bool)
+<!-- @params title: bytes, body_html: raw, logged_in: bool -->
 @extends('layouts/base.tmc.html')
 @slot('content')
   <main>
     <h1>{{ title }}</h1>
-    @if(logged_in)
+    @if (logged_in)
       <p>Welcome back</p>
     @else
       <a href="/login">Sign in</a>

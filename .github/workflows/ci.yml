@@ -58,6 +58,9 @@ jobs:
       - name: Self-hosted hygiene gate
         run: ./scripts/check-file-sizes.sh
 
+      - name: Install Z3 solver
+        run: sudo apt-get update && sudo apt-get install -y z3
+
       - name: Fetch pinned Stage-0 toolchain for site assembly
         run: |
           set -euo pipefail
