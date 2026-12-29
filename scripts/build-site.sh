@@ -16,8 +16,6 @@ cp "$ROOT/site/index.html" "$OUT/"
 cp "$ROOT/site/pave.html" "$OUT/"
 cp "$ROOT/site/weir.html" "$OUT/"
 cp "$ROOT/site/videos.html" "$OUT/"
-cp "$ROOT/site/site-theme.js" "$OUT/"
-cp "$ROOT/site/docs-search.js" "$OUT/"
 cp "$ROOT/site/styles.css" "$OUT/"
 cp "$ROOT/site/docs.css" "$OUT/"
 cp "$ROOT/site/wasm-host.js" "$OUT/"
@@ -66,6 +64,7 @@ fi
 "$BIN" emit "$ROOT/examples/snippets/.trn/effect_logger.trn" -o "$OUT/wasm/effect_logger.wasm"
 "$BIN" emit "$ROOT/examples/snippets/.trn/transfer_guard.trn" -o "$OUT/wasm/transfer_guard.wasm"
 "$BIN" emit "$ROOT/examples/snippets/.trn/billing_calc.trn" -o "$OUT/wasm/billing_calc.wasm"
+(cd "$ROOT" && "$BIN" build site/client -o "$OUT/wasm/site_ui.wasm")
 "$BIN" doc "$ROOT/plates" -o "$OUT/api" --logo "$ROOT/assets/icon.png"
 
 # Build and run the pure-Terrane Slipform + Tarmac site generator (`site/builder` + `ext/slipform` + `views/*.html`)
@@ -85,7 +84,7 @@ else
   (cd "$ROOT" && "$SITE_BUILDER" "$STAGE_REL")
   cp -r "$ROOT/$STAGE_REL/docs" "$OUT/"
   cp "$ROOT/$STAGE_REL/index.html" "$ROOT/$STAGE_REL/pave.html" "$ROOT/$STAGE_REL/weir.html" \
-     "$ROOT/$STAGE_REL/sitemap.xml" "$ROOT/$STAGE_REL/presets.json" "$OUT/"
+     "$ROOT/$STAGE_REL/sitemap.xml" "$ROOT/$STAGE_REL/presets.json" "$ROOT/$STAGE_REL/terrane.boot.mjs" "$OUT/"
   rm -rf "$ROOT/$STAGE_REL"
 fi
 

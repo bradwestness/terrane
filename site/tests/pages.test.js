@@ -45,8 +45,10 @@ Deno.test("videos.html embeds the Terrane YouTube playlist and featured episodes
     "videos.html missing docs/ nav link",
   );
   assert(
-    html.includes('<script src="site-theme.js"></script>'),
-    "videos.html missing site-theme.js",
+    html.includes(
+      '<script type="module" src="terrane.boot.mjs" data-wasm="wasm/site_ui.wasm"></script>',
+    ),
+    "videos.html missing pure-Terrane site_ui.wasm boot tag",
   );
 });
 
@@ -72,7 +74,7 @@ Deno.test("pave.html covers the three-pronged Pave family cleanly with unique SV
       'href="docs/"',
       "https://www.youtube-nocookie.com/embed/yeB1y1o6AcQ?rel=0",
       'href="pave.html" aria-current="page"',
-      '<script src="site-theme.js"></script>',
+      '<script type="module" src="terrane.boot.mjs" data-wasm="wasm/site_ui.wasm"></script>',
     ]
   ) {
     assert(
@@ -120,7 +122,7 @@ Deno.test("weir.html defines what a weir is, covers multi-source fault isolation
       'href="docs/Weir-Topologies-Simulation-and-Ops.html"',
       'href="docs/Ext-Decision.html"',
       'href="weir.html" aria-current="page"',
-      '<script src="site-theme.js"></script>',
+      '<script type="module" src="terrane.boot.mjs" data-wasm="wasm/site_ui.wasm"></script>',
     ]
   ) {
     assert(
@@ -152,8 +154,8 @@ Deno.test("index.html, sitemap.xml, build-site.sh, and docs assets wire pave.htm
   const docsCss = await Deno.readTextFile(
     new URL("../docs.css", import.meta.url),
   );
-  const docsSearch = await Deno.readTextFile(
-    new URL("../docs-search.js", import.meta.url),
+  const siteClientSrc = await Deno.readTextFile(
+    new URL("../client/.trn/main.trn", import.meta.url),
   );
 
   assert(
@@ -205,16 +207,12 @@ Deno.test("index.html, sitemap.xml, build-site.sh, and docs assets wire pave.htm
     "build-site.sh missing videos.html copy",
   );
   assert(
-    buildScript.includes("site/site-theme.js"),
-    "build-site.sh missing site-theme.js copy",
+    buildScript.includes("build site/client"),
+    "build-site.sh missing pure-Terrane site/client Wasm build",
   );
   assert(
     buildScript.includes("site/docs.css"),
     "build-site.sh missing docs.css copy",
-  );
-  assert(
-    buildScript.includes("site/docs-search.js"),
-    "build-site.sh missing docs-search.js copy",
   );
   assert(
     buildScript.includes("site/builder"),
@@ -229,8 +227,8 @@ Deno.test("index.html, sitemap.xml, build-site.sh, and docs assets wire pave.htm
     "docs.css missing collapsible .docs-nav-summary styles",
   );
   assert(
-    docsSearch.includes("search-index.json"),
-    "docs-search.js missing search-index.json fetch",
+    siteClientSrc.includes("search-index.json"),
+    "site/client/.trn/main.trn missing search-index.json fetch",
   );
   for (
     const needle of [

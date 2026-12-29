@@ -56,7 +56,8 @@ Then compile and run natively with `terrane build my_site --native -o my-site-ge
 
 ## Real-World Reference: Terrane's Own Project Site
 
-Inspect [`site/builder/`](../site/builder/) to see **Slipform** + **Tarmac** dogfooded end-to-end:
+Inspect [`site/builder/`](../site/builder/) and [`site/client/`](../site/client/) to see **Slipform** + **Tarmac** + pure-Terrane browser WebAssembly dogfooded end-to-end:
 - [`site/builder/views/layouts/base.trn.html`](../site/builder/views/layouts/base.trn.html) + [`site/builder/views/docs_page.trn.html`](../site/builder/views/docs_page.trn.html) — compile-time verified Tarmac layout inheritance
-- [`site/builder/main.trn.v.md`](../site/builder/main.trn.v.md) — compiles `docs/*.md`, writes `docs/*.html`, `docs/index.html`, `docs/search-index.json`, updates `sitemap.xml`, highlights static code blocks on `index.html`/`pave.html`/`weir.html`, and generates `presets.json`
-- [`scripts/build-site.sh`](../scripts/build-site.sh) — compiles `site/builder` with `terrane build --native` and runs it to assemble `terrane.westness.cc`
+- [`site/builder/main.trn.v.md`](../site/builder/main.trn.v.md) — compiles `docs/*.md`, writes `docs/*.html`, `docs/index.html`, `docs/search-index.json`, `terrane.boot.mjs`, updates `sitemap.xml`, highlights static code blocks on `index.html`/`pave.html`/`weir.html`, and generates `presets.json`
+- [`site/client/main.trn.v.md`](../site/client/main.trn.v.md) — `Only: alloc, dom` browser Wasm module (`~16 KB` linked `wasm/site_ui.wasm`) driving the theme toggle, Docs Portal mobile menu drawer, clipboard copy buttons, and keyboard-navigable docs search via `terrane.boot.mjs`
+- [`scripts/build-site.sh`](../scripts/build-site.sh) — compiles `site/builder` (native) and `site/client` (`wasm/site_ui.wasm`) and assembles `terrane.westness.cc`

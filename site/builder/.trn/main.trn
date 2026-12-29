@@ -6,6 +6,7 @@
   (use ext/slipform/highlight as hl)
   (use ext/slipform/markdown as md)
   (use ext/slipform/site_index as idx)
+  (use ext/browser/bridge as br)
   (use site_builder/presets as presets)
   (use site_builder/views/docs_page as docs_view)
 
@@ -241,6 +242,7 @@
       (let h3 (call highlight_static_page out_dir "weir.html"))
       (let pj (call presets::build_presets_json))
       (do (call fs::write_bytes (call join_path out_dir "presets.json") pj))
+      (do (call fs::write_bytes (call join_path out_dir "terrane.boot.mjs") (call br::boot_module_js)))
       (let msg (call sb::str_buf_new 128))
       (do (call sb::str_buf_push_bytes msg "ext/slipform site-builder ok: "))
       (do (call sb::str_buf_push_i64 msg docs_cnt))
