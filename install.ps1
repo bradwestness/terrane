@@ -28,7 +28,32 @@ function Resolve-TerraneVersion {
     if ($RequestedVer) {
         return $RequestedVer
     }
-    $apiUrl = if ($BaseUrl) { "$BaseUrl/latest.json" } else { "https://api.github.com/repos/$Repo/releases/latest" }
+    if ($BaseUrl) {
+        $apiUrl = "$BaseUrl/latest.json"
+        $resp = Invoke-RestMethod -Uri $apiUrl -Headers @{ 'User-Agent' = 'terrane-installer' }
+        if (-not $resp.tag_name) {
+            throw "Failed to resolve latest Terrane release version from $apiUrl"
+        }
+        return ([string]$resp.tag_name).TrimStart('v')
+    }
+    # Resolve via GitHub's /releases/latest HTTP redirect first so shared CI runners
+    # never hit api.github.com's unauthenticated IP rate limit.
+    try {
+        $head = Invoke-WebRequest -Method Head -Uri "https://github.com/$Repo/releases/latest" -Headers @{ 'User-Agent' = 'terrane-installer' } -UseBasicParsing
+        $finalUri = if ($head.BaseResponse.RequestMessage -and $head.BaseResponse.RequestMessage.RequestUri) {
+            $head.BaseResponse.RequestMessage.RequestUri.AbsoluteUri
+        } elseif ($head.BaseResponse.ResponseUri) {
+            $head.BaseResponse.ResponseUri.AbsoluteUri
+        } else {
+            ''
+        }
+        if ($finalUri -match '/releases/tag/v?([^/?#]+)') {
+            return $Matches[1]
+        }
+    } catch {
+        # Fall back to the GitHub Releases API below.
+    }
+    $apiUrl = "https://api.github.com/repos/$Repo/releases/latest"
     $resp = Invoke-RestMethod -Uri $apiUrl -Headers @{ 'User-Agent' = 'terrane-installer' }
     if (-not $resp.tag_name) {
         throw "Failed to resolve latest Terrane release version from $apiUrl"
