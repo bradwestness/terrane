@@ -22,6 +22,5 @@ Terrane `1.0` is live with frozen core IR, VerifiedMark binding, `std/` API, CLI
 - **Bitumen — Pure-Terrane Client-Side Wasm SPA Framework (`ext/bitumen` on `ext/browser` + Tarmac `views/*`):**
   - Build **Bitumen**, a zero-Node, Z3-verified client-side SPA plate (`Only: alloc, dom`) layered cleanly on `ext/browser/{bridge,dom,ux,net,storage}` and **Tarmac** compile-time `views/*` templates: Elm/TEA-style Z3-provable `update(state, msg) -> state` transitions, keyed DOM patching, History API client-side routing, and deterministic `std/sim` session replay for offline-first and rich client apps alongside **Pave** and **Slipform**.
 
-- **1.0 Launch Media & Stage-0 Promotion:**
-  - Verify the published `v1.0.0` artifacts with the 4-platform Clean-Room Release Gate (`.github/workflows/clean-room-gate.yml`) and promote `scripts/stage0-toolchain.lock` to `1.0.0`.
+- **1.0 Launch Media:**
   - Publish a concise technical launch post + 90-second launch trailer video (live Z3 proof & counterexample, 17 KB `FROM scratch` OCI image, and Pave/Weir highlights) for Show HN, Lobste.rs, and `r/ProgrammingLanguages`.
