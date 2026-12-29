@@ -26,6 +26,7 @@
             (if (or (eq idx 0) (gt idx 61)) (then (ret false)))
             (set i (add i 1)))
           (elif (ne (band b0 64) 0) (ret false))
+          (elif (eq b0 32) (set i (add i 1)))
           (elif (ne (band b0 32) 0) (ret false))
           (else
             (let nidx (band b0 15))
@@ -50,11 +51,12 @@
       (ret (eq i end_p))))
 
   ; Scoped static-only HPACK dispatch over `src[poff..poff+plen)` (ZERO permanent arena retention!).
+  ; Handles `/baseline2`, `/baseline11`, `/json/{count}?m=`, `/static/{file}`, `/spec`, and `POST /benchmark.BenchmarkService/GetSum`.
   ; Returns `>= out_pos` on handled GET, `-3` if POST gRPC stream registered, `-4` if fallback needed, `-1` if `dst` full, `-2` on error.
   (fn h2_handle_headers_static_scoped
     (params (ref hp0 H2Pool) (val sid i64) (val end_s bool) (ref src bytes) (val poff i64) (val plen i64)
-            (mut dst bytes) (val out_pos i64) (val out_lim i64))
-    (eff alloc)
+            (ref sh ServerShared) (mut dst bytes) (val out_pos i64) (val out_lim i64))
+    (eff alloc fs)
     (req (and (ge poff 0) (ge plen 0) (le poff (len src)) (le plen (sub (len src) poff))
               (ge out_pos 0) (le out_pos out_lim) (le out_lim (len dst))))
     (ens (or (lt result 0) (and (ge result out_pos) (le result out_lim))))
@@ -93,6 +95,12 @@
                         (if (ge p1 out_pos)
                           (then (set res (call h2_write_raw_frame dst p1 out_lim 0 1 sid nb 0 nl)))
                           (else (set res -1))))))
+                  (elif (and (gt plen2 6) (call cur::slices_eq pth 0 6 "/json/" 0 6))
+                    (let ae (call h2_hdr_val hdrs "accept-encoding"))
+                    (set res (call h2_dispatch_json_scoped hp0 sid pth plen2 qoff qlen ae sh dst out_pos out_lim)))
+                  (elif (and (gt plen2 8) (call cur::slices_eq pth 0 8 "/static/" 0 8))
+                    (let ae2 (call h2_hdr_val hdrs "accept-encoding"))
+                    (set res (call h2_dispatch_static hp0 sid pth plen2 ae2 sh dst out_pos out_lim)))
                   (elif (and (eq plen2 5) (call cur::slices_eq pth 0 5 "/spec" 0 5))
                     (let p3 (call h2_write_raw_frame dst out_pos out_lim 1 4 sid (get hp0 hpack_plain200) 0 (len (get hp0 hpack_plain200))))
                     (if (ge p3 out_pos)
@@ -304,7 +312,7 @@
             (let_mut handled_fast false)
             (if (call h2_hpack_is_static_slice src_buf poff plen)
               (then
-                (let sr (call h2_handle_headers_static_scoped hp0 sid end_s src_buf poff plen dst_buf out_pos out_lim))
+                (let sr (call h2_handle_headers_static_scoped hp0 sid end_s src_buf poff plen sh dst_buf out_pos out_lim))
                 (if (eq sr -3)
                   (then (do (call h2_stream_put hp0 ctx sid H2_ROUTE_GRPC_SUM)) (set handled_fast true))
                   (elif (eq sr -4) (set handled_fast false))

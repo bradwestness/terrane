@@ -294,6 +294,45 @@
                 (if (ge ph 0) (then (set res (call h2_write_data_chunked dst ph out_lim sid fdata 0 (len fdata))))))))))
       (ret res)))
 
+  ; Scoped `/json/{count}?m={mult}` HTTP/2 response builder (runs inside caller's `arena_scope` with ZERO permanent heap retention).
+  (fn h2_dispatch_json_scoped
+    (params (ref hp0 H2Pool) (val sid i64) (ref target bytes) (val plen i64) (val qoff i64) (val qlen i64) (ref ae bytes) (ref sh ServerShared)
+            (mut dst bytes) (val out_pos i64) (val out_lim i64))
+    (eff alloc)
+    (req (and (ge out_pos 0) (le out_pos out_lim) (le out_lim (len dst)) (gt plen 6) (le plen (len target))
+              (ge qoff 0) (ge qlen 0) (le qoff (len target)) (le qlen (sub (len target) qoff))))
+    (ens (or (eq result -1) (and (ge result out_pos) (le result out_lim))))
+    (ret i64)
+    (body
+      (let cnt0 (call cp::parse_i64_at target 6 0))
+      (let mult0 (select (gt qlen 0) (call core::parse_query_i64_slice target qoff qlen "m" 1) 1))
+      (let cc (select (lt cnt0 0) 0 (select (gt cnt0 10000) 10000 cnt0)))
+      (let cm (select (lt mult0 -1000000) -1000000 (select (gt mult0 1000000) 1000000 mult0)))
+      (let jbody (call core::render_indexed_dataset (get sh ds_idx) cc cm))
+      (let want_gz (and (gt (len ae) 0) (call core::accepts_encoding ae "gzip")))
+      (let want_br (and (not want_gz) (gt (len ae) 0) (call core::accepts_encoding ae "br")))
+      (if want_gz
+        (then
+          (let gr (call gz::gzip_compress jbody))
+          (if (get gr ok)
+            (then
+              (let gzb (get gr data))
+              (let p2g (call h2_write_raw_frame dst out_pos out_lim 1 4 sid (get hp0 hpack_json_gz200) 0 (len (get hp0 hpack_json_gz200))))
+              (if (lt p2g 0) (then (ret -1)))
+              (ret (call h2_write_data_chunked dst p2g out_lim sid gzb 0 (len gzb)))))))
+      (if want_br
+        (then
+          (let brr (call br::brotli_compress jbody))
+          (if (get brr ok)
+            (then
+              (let brb (get brr data))
+              (let p2b (call h2_write_raw_frame dst out_pos out_lim 1 4 sid (get hp0 hpack_json_br200) 0 (len (get hp0 hpack_json_br200))))
+              (if (lt p2b 0) (then (ret -1)))
+              (ret (call h2_write_data_chunked dst p2b out_lim sid brb 0 (len brb)))))))
+      (let p2 (call h2_write_raw_frame dst out_pos out_lim 1 4 sid (get hp0 hpack_json200) 0 (len (get hp0 hpack_json200))))
+      (if (lt p2 0) (then (ret -1)))
+      (ret (call h2_write_data_chunked dst p2 out_lim sid jbody 0 (len jbody)))))
+
   (fn h2_dispatch_get
     (params (ref hp0 H2Pool) (val sid i64) (ref target bytes) (ref ae bytes) (ref sh ServerShared) (mut sc WorkerScratch)
             (mut dst bytes) (val out_pos i64) (val out_lim i64))
