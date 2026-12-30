@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **`ext/tls/conn` Production TLS 1.3 Server Upgrade (`plates/ext/tls/conn`, `plates/ext/tls/tests/tls_suite`):**
+  - Added RSA-1024..4096 PKCS#8/PKCS#1 server identity support with RFC 8446 `rsa_pss_rsae_sha256` (`0x0804`) `CertificateVerify` signing via `std/crypto/rsa_sign` (auto-detected alongside Ed25519 keys).
+  - Added server-side P-256 (`secp256r1`) ECDHE key exchange alongside X25519, RFC 8446 `HelloRetryRequest` (`message_hash` transcript replacement) for PQ-first clients offering X25519 in `supported_groups`, and `TLS_CHACHA20_POLY1305_SHA256` (`0x1303`) cipher-suite preference.
+  - Added `test_rsa_pss_server_certificate_verify` to `ext/tls/tests/tls_suite` (`5/5` native tests, `684/684` proofs on `ext/tls/conn`), verified live against `openssl s_client` with RSA-2048 X25519, P-256, and `X25519MLKEM768:X25519` HRR.
 - **Pure-Terrane `std/crypto` TLS 1.3 Server & Zero-Alloc AEAD Primitives (`plates/std/crypto/{chacha20,x25519,rsa_sign}`):**
   - Added **`std/crypto/rsa_sign`** (`471/471` Z3 proofs, `20.7 KB` Wasm, zero `Unchecked:` clauses): PKCS#8/PKCS#1 RSA private key PEM parsing (`parse_rsa_private_key_pem`), RFC 8446 Section 4.4.2 PEM certificate chain message encoding (`parse_cert_chain_msg`), and RFC 8017 24-bit CIOS Montgomery CRT RSASSA-PSS-SHA256 signing (`rsa_pss_sha256_sign_crt`, TLS 1.3 `0x0804`), cross-verified in `std/crypto/tests/crypto_suite` against `std/crypto/rsa::rsa_pss_sha256_verify`.
   - Upgraded **`std/crypto/chacha20`** (`343/343` proofs, `15.7 KB` Wasm) with reusable scratch buffers internally (eliminating per-64B-block and `mac_in` heap churn in `chacha20_xor`, `poly1305_mac`, `chacha20_poly1305_seal`, and `chacha20_poly1305_open`) plus exported zero-allocation TLS 1.3 record APIs (`AeadScratch`, `aead_scratch_empty`, `aead_scratch_new`, `chacha_tls_seal_buf`, `chacha_tls_open_buf`).

@@ -890,6 +890,23 @@ class NativeCliSuite:
             ).stdout
         )
         assert leaf["scope"] == "plate-leaf" and leaf["run_ci"] is True and leaf["run_site"] is False and leaf["run_cross_platform"] is False
+        tls_leaf = json.loads(
+            run_cmd(
+                [
+                    py,
+                    "scripts/affected-plates.py",
+                    "--event",
+                    "pull_request",
+                    "--changed-file",
+                    "plates/ext/tls/conn.trn.v.md",
+                    "--json",
+                ],
+                cwd=self.repo_root,
+            ).stdout
+        )
+        assert tls_leaf["scope"] == "plate-leaf"
+        assert "ext/tls" in tls_leaf["affected_plates"]
+        assert not any(p.endswith("/tests") for p in tls_leaf["affected_plates"]), tls_leaf["affected_plates"]
 
     def test_batched_z3_and_witness(self) -> None:
         with tempfile.TemporaryDirectory(prefix="terrane_batch_z3_") as td:

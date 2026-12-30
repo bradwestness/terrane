@@ -3,11 +3,12 @@
 RFC 8446 TLS 1.3 client & server transport over native dual-stack IPv4/IPv6 TCP sockets
 (`tls_connect`, `tls_connect_with_config`, `tls_handshake_client`, `tls_accept`,
 `tls_handshake_server`, `tls_read`, `tls_write_all`, `tls_close`, `tls_alpn`, `tls_is_open`,
-`tls_error`). Supports X25519 and P-256 (`secp256r1`) key exchange, `TLS_AES_128_GCM_SHA256` (`0x1301`),
-`TLS_AES_256_GCM_SHA384` (`0x1302`), and `TLS_CHACHA20_POLY1305_SHA256` (`0x1303`), SNI, ALPN,
-mutual TLS (mTLS) with Ed25519 identities, OS root CA and custom CA verification, explicit
-handshake/transport error reasons (`err_msg` / `tls_error`), and full RFC 6125 hostname/IP SAN
-checks.
+`tls_error`). Supports X25519 and P-256 (`secp256r1`) key exchange (with server `HelloRetryRequest`
+for PQ-first clients), `TLS_CHACHA20_POLY1305_SHA256` (`0x1303`), `TLS_AES_128_GCM_SHA256`
+(`0x1301`), and `TLS_AES_256_GCM_SHA384` (`0x1302`), SNI, ALPN, Ed25519 and RSA-2048/4096
+(`rsa_pss_rsae_sha256` `0x0804`) server identities, mutual TLS (mTLS), OS root CA and custom CA
+verification, explicit handshake/transport error reasons (`err_msg` / `tls_error`), and full
+RFC 6125 hostname/IP SAN checks.
 
 ## Permissions
 - Only: `alloc, clock, fs, net, rng`
@@ -48,8 +49,8 @@ on clients and client-certificate verification on mTLS servers).
 
 ### `tls_config_with_identity(cfg: TlsConfig, cert_pem: bytes, key_pem: bytes) -> TlsConfig`
 
-Returns a copy of `cfg` presenting PEM certificate chain `cert_pem` and PKCS#8 Ed25519 private
-key `key_pem` (used by TLS servers and mTLS clients).
+Returns a copy of `cfg` presenting PEM certificate chain `cert_pem` and PKCS#8 Ed25519 or
+PKCS#8/PKCS#1 RSA (`1024..=4096` bit) private key `key_pem` (used by TLS servers and mTLS clients).
 
 ### `tls_config_with_require_client_cert(cfg: TlsConfig, require_client: bool) -> TlsConfig`
 
@@ -78,8 +79,9 @@ Convenience TLS 1.3 client connection using `tls_config_default()`.
 ### `tls_handshake_server(fd: int, cfg: TlsConfig) -> TlsConn`
 
 Performs an RFC 8446 TLS 1.3 server handshake over an accepted TCP descriptor `fd` using the
-server identity (`cert_pem` + Ed25519 `key_pem`), negotiating ALPN and optionally enforcing
-mutual TLS client certificates against `ca_pem`.
+server identity (`cert_pem` + Ed25519 or RSA `key_pem`), supporting X25519, P-256, and
+`HelloRetryRequest`, negotiating ALPN, and optionally enforcing mutual TLS client certificates
+against `ca_pem`.
 
 ### `tls_accept(listen_fd: int, cfg: TlsConfig) -> TlsConn`
 

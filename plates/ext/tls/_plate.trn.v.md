@@ -17,8 +17,9 @@ dependencies:
   RFC 6125 hostname/IP SAN matching, validity window checks, TLS 1.3 `CertificateVerify`
   signing/verification, detailed chain error reporting, and OS root CA bundle loading
 - `ext/tls/conn` (`Only: alloc, clock, fs, net, rng`) — RFC 8446 TLS 1.3 Client & Server
-  handshake (X25519 & P-256 ECDHE) and encrypted stream I/O with SNI, ALPN, mTLS, `tls_error`,
-  and IPv4/IPv6 dual-stack sockets
+  handshake (X25519 & P-256 ECDHE, server `HelloRetryRequest`, Ed25519 & RSA-PSS-SHA256
+  server identities) and encrypted stream I/O with SNI, ALPN, mTLS, `tls_error`, and
+  IPv4/IPv6 dual-stack sockets
 - `ext/tls/https` (`Only: alloc, clock, fs, net, rng`) — Persistent HTTPS/1.1 keep-alive
   client and redirect-following fetch with `https_error` built directly over `ext/tls/conn`
 

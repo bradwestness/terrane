@@ -68,6 +68,8 @@ def discover_plates(plates_root: Path) -> set[str]:
     if not plates_root.is_dir():
         return plates
     for manifest in plates_root.rglob("_plate.trn.v.md"):
+        if manifest.parent.name == "tests":
+            continue
         rel_dir = manifest.parent.relative_to(plates_root).as_posix()
         if rel_dir and rel_dir != ".":
             plates.add(rel_dir)
