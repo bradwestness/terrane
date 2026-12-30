@@ -1,0 +1,205 @@
+; Pure-Terrane local static site preview server with clean URLs & live reload (`ext/slipform/serve`).
+(module ext/slipform/serve
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/crypto/mac as mac)
+  (use std/crypto/encoding as enc)
+  (use std/fs/file as fsf)
+  (use std/io/console as con)
+  (use std/http/serve as http)
+  (use std/text/str as tstr)
+  (use ext/http/server as xsrv)
+  (use ext/http/app as app)
+
+  (const RELOAD_SCRIPT bytes "<script>(function(){var s=null;setInterval(function(){fetch('/__slipform/stamp').then(function(r){return r.text()}).then(function(t){if(s===null){s=t}else if(t&&t!==s){location.reload()}}).catch(function(){})},900);})();</script>")
+
+  (struct ServeCtx
+    (field dist_dir bytes)
+    (field live_reload bool))
+
+  (fn has_ext_ci
+    (params (ref path bytes) (ref ext bytes))
+    (eff alloc)
+    (ret bool)
+    (body
+      (let pn (len path))
+      (let en (len ext))
+      (if (lt pn en) (then (ret false)))
+      (let tail (call tstr::to_lower (subslice_bytes path (sub pn en) en)))
+      (ret (call cur::bytes_eq tail ext))))
+
+  (fn slipform_mime_type
+    (params (ref path bytes))
+    (eff alloc)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (if (or (call has_ext_ci path ".html") (call has_ext_ci path ".htm")) (then (ret "text/html; charset=utf-8")))
+      (if (call has_ext_ci path ".css") (then (ret "text/css; charset=utf-8")))
+      (if (or (call has_ext_ci path ".js") (call has_ext_ci path ".mjs")) (then (ret "application/javascript; charset=utf-8")))
+      (if (call has_ext_ci path ".wasm") (then (ret "application/wasm")))
+      (if (call has_ext_ci path ".svg") (then (ret "image/svg+xml")))
+      (if (call has_ext_ci path ".webp") (then (ret "image/webp")))
+      (if (call has_ext_ci path ".png") (then (ret "image/png")))
+      (if (or (call has_ext_ci path ".jpg") (call has_ext_ci path ".jpeg")) (then (ret "image/jpeg")))
+      (if (call has_ext_ci path ".gif") (then (ret "image/gif")))
+      (if (call has_ext_ci path ".ico") (then (ret "image/x-icon")))
+      (if (or (call has_ext_ci path ".xml") (call has_ext_ci path ".rss") (call has_ext_ci path ".atom")) (then (ret "application/xml; charset=utf-8")))
+      (if (call has_ext_ci path ".json") (then (ret "application/json; charset=utf-8")))
+      (if (call has_ext_ci path ".txt") (then (ret "text/plain; charset=utf-8")))
+      (if (call has_ext_ci path ".woff2") (then (ret "font/woff2")))
+      (ret "application/octet-stream")))
+
+  (fn is_safe_url_path
+    (params (ref p bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len p))
+      (if (or (eq n 0) (gt n 512) (ne (load_u8 p 0) 47)) (then (ret false)))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 p i))
+        (if (or (eq c 0) (eq c 92)) (then (ret false)))
+        (if (and (eq c 46) (lt (add i 1) n) (eq (load_u8 p (add i 1)) 46)) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  (fn join_path
+    (params (ref a bytes) (ref b bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let sb0 (call sb::str_buf_new 256))
+      (do (call sb::str_buf_push_bytes sb0 a))
+      (let an (len a))
+      (let bn (len b))
+      (if (and (gt an 0) (eq (load_u8 a (sub an 1)) 47))
+        (then
+          (if (and (gt bn 0) (eq (load_u8 b 0) 47))
+            (then (do (call sb::str_buf_push_slice sb0 b 1 (sub bn 1))))
+            (else (do (call sb::str_buf_push_bytes sb0 b)))))
+        (else
+          (if (and (gt bn 0) (ne (load_u8 b 0) 47))
+            (then (do (call sb::str_buf_push_u8 sb0 47))))
+          (do (call sb::str_buf_push_bytes sb0 b))))
+      (ret (call sb::str_buf_finish sb0))))
+
+  (fn slipform_resolve_path
+    (params (ref dist_dir bytes) (ref url_path bytes))
+    (eff alloc fs)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body
+      (let qpos (call cur::index_of_byte url_path 0 (len url_path) 63))
+      (let_mut clean0 url_path)
+      (if (and (ge qpos 0) (le qpos (len url_path)))
+        (then (set clean0 (subslice_bytes url_path 0 qpos))))
+      (if (not (call is_safe_url_path clean0)) (then (ret "")))
+      (let cn (len clean0))
+      (if (le cn 0) (then (ret "")))
+      (if (eq (load_u8 clean0 (sub cn 1)) 47)
+        (then
+          (let p_idx (call join_path (call join_path dist_dir clean0) "index.html"))
+          (if (call fsf::exists p_idx) (then (ret p_idx)))
+          (ret "")))
+      (let exact (call join_path dist_dir clean0))
+      (let p_sub_idx (call join_path exact "index.html"))
+      (if (call fsf::exists p_sub_idx) (then (ret p_sub_idx)))
+      (let p_html_b (call sb::str_buf_new 256))
+      (do (call sb::str_buf_push_bytes p_html_b exact))
+      (do (call sb::str_buf_push_bytes p_html_b ".html"))
+      (let p_html (call sb::str_buf_finish p_html_b))
+      (if (call fsf::exists p_html) (then (ret p_html)))
+      (if (call fsf::exists exact) (then (ret exact)))
+      (ret "")))
+
+  (fn compute_stamp
+    (params (ref dist_dir bytes))
+    (eff alloc fs)
+    (ret bytes)
+    (body
+      (let idx_p (call join_path dist_dir "index.html"))
+      (let idx_b (call fsf::read_or_default idx_p ""))
+      (let sm_p (call join_path dist_dir "sitemap.xml"))
+      (let sm_b (call fsf::read_or_default sm_p ""))
+      (let b (call sb::str_buf_new 64))
+      (do (call sb::str_buf_push_bytes b idx_b))
+      (do (call sb::str_buf_push_u8 b 0))
+      (do (call sb::str_buf_push_bytes b sm_b))
+      (let hex (call enc::hex_encode (call mac::hmac_sha256 "slipform-stamp" (call sb::str_buf_finish b))))
+      (ret (select (ge (len hex) 16) (subslice_bytes hex 0 16) hex))))
+
+  (fn inject_live_reload
+    (params (ref html bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let pos (call tstr::index_of html "</body>"))
+      (let b (call sb::str_buf_new 4096))
+      (if (and (ge pos 0) (le pos (len html)))
+        (then
+          (do (call sb::str_buf_push_slice b html 0 pos))
+          (do (call sb::str_buf_push_bytes b RELOAD_SCRIPT))
+          (do (call sb::str_buf_push_slice b html pos (sub (len html) pos))))
+        (else
+          (do (call sb::str_buf_push_bytes b html))
+          (do (call sb::str_buf_push_bytes b RELOAD_SCRIPT))))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn serve_handler
+    (params (ref ctx ServeCtx) (ref req app::Request) (mut res app::Response))
+    (eff alloc async clock fs io net rng)
+    (ret unit)
+    (body
+      (if (and (not (call app::req_method_is req "GET")) (not (call app::req_method_is req "HEAD")))
+        (then
+          (do (call app::res_header res "Allow" "GET, HEAD"))
+          (do (call app::res_empty res 405))
+          (ret unit)))
+      (let path (call app::req_path_bytes req))
+      (if (and (get ctx live_reload) (call cur::bytes_eq path "/__slipform/stamp"))
+        (then
+          (do (call app::res_header res "Cache-Control" "no-store"))
+          (do (call app::res_text res 200 (call compute_stamp (get ctx dist_dir))))
+          (ret unit)))
+      (let resolved (call slipform_resolve_path (get ctx dist_dir) path))
+      (if (eq (len resolved) 0)
+        (then
+          (let p404 (call join_path (get ctx dist_dir) "404.html"))
+          (if (call fsf::exists p404)
+            (then (do (call app::res_html res 404 (call fsf::read_bytes p404))) (ret unit)))
+          (do (call app::res_text res 404 "404 Not Found"))
+          (ret unit)))
+      (let data (call fsf::read_bytes resolved))
+      (let mime (call slipform_mime_type resolved))
+      (if (and (get ctx live_reload) (call cur::bytes_eq mime "text/html; charset=utf-8"))
+        (then
+          (let inj (call inject_live_reload data))
+          (do (call app::res_header res "Cache-Control" "no-cache"))
+          (do (call app::res_html res 200 inj))
+          (ret unit)))
+      (do (call app::res_bytes_slice res 200 mime data 0 (len data)))
+      (ret unit)))
+
+  (fn slipform_serve_listener
+    (params (ref dist_dir bytes) (ref host bytes) (val lfd0 i64) (val port i64) (val live_reload bool))
+    (eff alloc async clock fs io net rng)
+    (ret i64)
+    (body
+      (let ctx (new ServeCtx dist_dir live_reload))
+      (let h (closure app::AppHandler serve_handler ctx))
+      (ret (call app::serve_app_listener host lfd0 port 1 false h))))
+
+  (fn slipform_serve
+    (params (ref dist_dir bytes) (ref host bytes) (val port i64) (val live_reload bool))
+    (eff alloc async clock fs io net rng)
+    (ret i64)
+    (body
+      (let lis (call xsrv::bind_reuseport host port))
+      (if (not (get lis ok))
+        (then (do (call con::eprintln "slipform: failed to bind preview listener")) (ret 1)))
+      (let rc (call slipform_serve_listener dist_dir host (get lis fd) (get lis port) live_reload))
+      (do (call http::close (get lis fd)))
+      (ret rc)))
+)
