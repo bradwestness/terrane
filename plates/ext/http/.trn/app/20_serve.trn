@@ -6,7 +6,6 @@
   (use std/http/server as hs)
   (use std/http/serve as http)
   (use ext/http/server as xsrv)
-  (use ext/http/timer as tm)
 
   (fn handle_overflow_read
     (params (mut pool xsrv::ConnPool) (val slot i64) (val cfd i64) (val rd i64)
@@ -291,10 +290,9 @@
         (do (call_fn on_tick)))
       (ret 0)))
 
-  (fn app_worker_run_timed
+  (fn app_worker_run
     (params (ref host bytes) (val port i64) (val lfd0 i64) (val sig_fd i64)
-            (val worker_id i64) (val use_uring bool) (val idle_timeout_ms i64)
-            (ref stop_flag at::AtomicI64) (val handler AppHandler))
+            (val worker_id i64) (val use_uring bool) (ref stop_flag at::AtomicI64) (val handler AppHandler))
     (eff alloc async clock fs io net rng)
     (ret i64)
     (body
@@ -311,47 +309,22 @@
       (let tx_buf (alloc_bytes 32768))
       (let ls (new LargeScratch (alloc_bytes 0) (alloc_bytes 0) (alloc 0)))
       (let wb (call make_worker_buffers))
-      (let idle_ms (select (le idle_timeout_ms 0) 0 (select (gt idle_timeout_ms 600000) 600000 idle_timeout_ms)))
-      (let timers (call tm::timer_heap_empty))
-      (let last_act (select (gt idle_ms 0) (alloc IDLE_CAP) (alloc 0)))
-      (let tmp5 (alloc 5))
       (do (call refresh_dated_templates (get wb date_hdr) (get wb tpl_slab) (get wb tpl_offs) (host clock.now)))
       (while (inv true) true
         (if (ne (call at::atomic_load stop_flag) 0) (then (break)))
-        (let_mut wait_ms 100)
-        (if (gt idle_ms 0)
-          (then
-            (let now0 (host clock.now))
-            (do (call idle_evict_expired pool timers last_act tmp5 now0 idle_ms))
-            (set wait_ms (call tm::timer_heap_next_wait_ms timers now0 100))))
-        (let pr (call xsrv::pool_wait pool wait_ms))
+        (let pr (call xsrv::pool_wait pool 100))
         (if (le pr 0) (then (continue)))
-        (let now1 (host clock.now))
-        (do (call refresh_dated_templates (get wb date_hdr) (get wb tpl_slab) (get wb tpl_offs) now1))
+        (do (call refresh_dated_templates (get wb date_hdr) (get wb tpl_slab) (get wb tpl_offs) (host clock.now)))
         (let n_ev (select (gt pr 128) 128 pr))
         (let_mut pi 0)
         (while (inv (and (ge pi 0) (le pi n_ev) (le n_ev 128))) (decreases (sub n_ev pi)) (lt pi n_ev)
           (let slot (call xsrv::pool_ready_slot pool pi))
           (let rev (call xsrv::pool_ready_events pool pi))
           (if (not (call dispatch_ready_event pool slot rev own_lfd stop_flag handler wb rx_tmp tx_buf ls)) (then (break)))
-          (if (gt idle_ms 0)
-            (then
-              (if (eq slot -1)
-                (then (do (call idle_arm_new_slots pool timers last_act now1 idle_ms)))
-                (elif (ge slot 0)
-                  (do (call idle_touch_slot pool timers last_act slot now1 idle_ms))))))
           (set pi (add pi 1))))
       (do (call xsrv::pool_close_all pool))
       (if own_lfd (then (do (call http::close lfd))))
       (ret 0)))
-
-  (fn app_worker_run
-    (params (ref host bytes) (val port i64) (val lfd0 i64) (val sig_fd i64)
-            (val worker_id i64) (val use_uring bool) (ref stop_flag at::AtomicI64) (val handler AppHandler))
-    (eff alloc async clock fs io net rng)
-    (ret i64)
-    (body
-      (ret (call app_worker_run_timed host port lfd0 sig_fd worker_id use_uring 0 stop_flag handler))))
 
   (fn app_worker_entry
     (params (ref arg WorkerArg))
@@ -359,19 +332,18 @@
     (ret i64)
     (body
       (let sh (get arg shared))
-      (ret (call app_worker_run_timed (get sh host) (get sh port) (get sh lfd0) (get sh sig_fd)
-                 (get arg worker_id) (get sh use_uring) (get sh idle_timeout_ms) (get sh stop_flag) (get sh handler)))))
+      (ret (call app_worker_run (get sh host) (get sh port) (get sh lfd0) (get sh sig_fd)
+                 (get arg worker_id) (get sh use_uring) (get sh stop_flag) (get sh handler)))))
 
-  (fn serve_app_listener_with_timeouts
-    (params (ref host bytes) (val lfd0 i64) (val port i64) (val workers i64) (val use_uring bool)
-            (val idle_timeout_ms i64) (val handler AppHandler))
+  (fn serve_app_listener
+    (params (ref host bytes) (val lfd0 i64) (val port i64) (val workers i64) (val use_uring bool) (val handler AppHandler))
     (eff alloc async clock fs io net rng)
     (ret i64)
     (body
       (let w0 (select (le workers 0) (call xsrv::default_worker_count) workers))
       (let nw (select (lt w0 1) 1 (select (gt w0 64) 64 w0)))
       (let sig_fd (call http::signal_fd))
-      (let sh (new AppShared host port lfd0 sig_fd nw use_uring idle_timeout_ms (call at::atomic_new 0) handler))
+      (let sh (new AppShared host port lfd0 sig_fd nw use_uring 0 (call at::atomic_new 0) handler))
       (let ths (alloc 64))
       (let_mut wi 1)
       (while (inv (and (ge wi 1) (le wi nw) (le nw 64))) (decreases (sub nw wi)) (lt wi nw)
@@ -387,28 +359,15 @@
       (if (ge sig_fd 0) (then (do (call http::close sig_fd))))
       (ret 0)))
 
-  (fn serve_app_listener
-    (params (ref host bytes) (val lfd0 i64) (val port i64) (val workers i64) (val use_uring bool) (val handler AppHandler))
-    (eff alloc async clock fs io net rng)
-    (ret i64)
-    (body (ret (call serve_app_listener_with_timeouts host lfd0 port workers use_uring 0 handler))))
-
-  (fn serve_app_with_timeouts
-    (params (ref host bytes) (val port i64) (val workers i64) (val use_uring bool)
-            (val idle_timeout_ms i64) (val handler AppHandler))
+  (fn serve_app
+    (params (ref host bytes) (val port i64) (val workers i64) (val use_uring bool) (val handler AppHandler))
     (eff alloc async clock fs io net rng)
     (ret i64)
     (body
       (let lst0 (call xsrv::bind_reuseport host port))
       (if (not (get lst0 ok))
         (then (do (call con::eprintln "error: failed to bind listener")) (ret 1)))
-      (let rc (call serve_app_listener_with_timeouts host (get lst0 fd) (get lst0 port) workers use_uring idle_timeout_ms handler))
+      (let rc (call serve_app_listener host (get lst0 fd) (get lst0 port) workers use_uring handler))
       (do (call http::close (get lst0 fd)))
       (ret rc)))
-
-  (fn serve_app
-    (params (ref host bytes) (val port i64) (val workers i64) (val use_uring bool) (val handler AppHandler))
-    (eff alloc async clock fs io net rng)
-    (ret i64)
-    (body (ret (call serve_app_with_timeouts host port workers use_uring 0 handler))))
 )
