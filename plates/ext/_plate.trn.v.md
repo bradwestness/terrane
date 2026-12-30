@@ -54,6 +54,7 @@ Wasm ceiling.
 - `ext/graphql`
 - `ext/odata`
 - `ext/slipform`
+- `ext/quic`
 
 ## Limits
 - Wasm size: <= 352 KB

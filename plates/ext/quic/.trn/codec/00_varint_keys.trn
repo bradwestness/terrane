@@ -1,0 +1,300 @@
+; RFC 9000 varint codec, packet number reconstruction, transport parameters, and RFC 9001 key derivation (`ext/quic/codec`).
+(module ext/quic/codec
+  (use std/alloc/str_buf as sb)
+  (use std/crypto/mac as mac)
+  (use std/crypto/aes_gcm as aes)
+  (use std/crypto/chacha20 as chacha)
+  (use ext/tls/keyschedule as ks)
+
+  (const QUIC_V1_SALT bytes "\x38\x76\x2c\xf7\xf5\x59\x34\xb3\x4d\x17\x9a\xe6\xa4\xc8\x0c\xad\xcc\xbb\x7f\x0a")
+  (const CS_AES_128_GCM i64 4865)
+  (const CS_AES_256_GCM i64 4866)
+  (const CS_CHACHA20 i64 4867)
+  (const VARINT_MAX i64 4611686018427387903)
+
+  (struct VarInt
+    (field ok bool)
+    (field val i64)
+    (field next_off i64))
+
+  (struct PacketKeys
+    (field ok bool)
+    (field cipher_suite i64)
+    (field key bytes)
+    (field iv bytes)
+    (field hp bytes))
+
+  (struct InitialSecrets
+    (field client PacketKeys)
+    (field server PacketKeys))
+
+  (struct OpenedPkt
+    (field ok bool)
+    (field pkt_type i64)
+    (field pn i64)
+    (field dcid bytes)
+    (field scid bytes)
+    (field token bytes)
+    (field payload bytes)
+    (field next_off i64))
+
+  (fn varint_len
+    (params (val v i64))
+    (eff)
+    (ens (and (or (eq result 0) (eq result 1) (eq result 2) (eq result 4) (eq result 8))
+              (implies (and (ge v 0) (le v 63)) (eq result 1))
+              (implies (lt v 0) (eq result 0))))
+    (ret i64)
+    (body
+      (if (or (lt v 0) (gt v VARINT_MAX)) (then (ret 0)))
+      (if (le v 63) (then (ret 1)))
+      (if (le v 16383) (then (ret 2)))
+      (if (le v 1073741823) (then (ret 4)))
+      (ret 8)))
+
+  (fn varint_encode
+    (params (val v i64))
+    (eff alloc)
+    (ens (and (le (len result) 8)
+              (implies (and (ge v 0) (le v 63)) (eq (len result) 1))
+              (implies (lt v 0) (eq (len result) 0))))
+    (ret bytes)
+    (body
+      (let n (call varint_len v))
+      (if (eq n 0) (then (ret (alloc_bytes 0))))
+      (let out (alloc_bytes n))
+      (if (eq n 1)
+        (then (store_u8 out 0 (band v 63)) (ret out)))
+      (if (eq n 2)
+        (then
+          (store_u8 out 0 (bor 64 (band (shr_u v 8) 63)))
+          (store_u8 out 1 (band v 255))
+          (ret out)))
+      (if (eq n 4)
+        (then
+          (store_u8 out 0 (bor 128 (band (shr_u v 24) 63)))
+          (store_u8 out 1 (band (shr_u v 16) 255))
+          (store_u8 out 2 (band (shr_u v 8) 255))
+          (store_u8 out 3 (band v 255))
+          (ret out)))
+      (store_u8 out 0 (bor 192 (band (shr_u v 56) 63)))
+      (store_u8 out 1 (band (shr_u v 48) 255))
+      (store_u8 out 2 (band (shr_u v 40) 255))
+      (store_u8 out 3 (band (shr_u v 32) 255))
+      (store_u8 out 4 (band (shr_u v 24) 255))
+      (store_u8 out 5 (band (shr_u v 16) 255))
+      (store_u8 out 6 (band (shr_u v 8) 255))
+      (store_u8 out 7 (band v 255))
+      (ret out)))
+
+  (fn varint_push
+    (params (mut out sb::StrBuf) (val v i64))
+    (eff alloc)
+    (ens (and (or (eq result 0) (eq result 1) (eq result 2) (eq result 4) (eq result 8))
+              (implies (and (ge v 0) (le v 63)) (eq result 1))
+              (implies (lt v 0) (eq result 0))))
+    (ret i64)
+    (body
+      (let n (call varint_len v))
+      (if (eq n 0) (then (ret 0)))
+      (let enc (call varint_encode v))
+      (do (call sb::str_buf_push_bytes out enc))
+      (ret n)))
+
+  (fn varint_decode
+    (params (ref data bytes) (val off i64))
+    (eff alloc)
+    (ens (and (implies (or (lt off 0) (ge off (len data))) (not (get result ok)))
+              (implies (get result ok) (and (ge (get result val) 0) (gt (get result next_off) off) (le (get result next_off) (len data))))))
+    (ret VarInt)
+    (body
+      (let n (len data))
+      (if (or (lt off 0) (ge off n)) (then (ret (new VarInt false 0 0))))
+      (let b0 (load_u8 data off))
+      (let tag (shr_u b0 6))
+      (let v0 (band b0 63))
+      (if (eq tag 0) (then (ret (new VarInt true v0 (add off 1)))))
+      (if (eq tag 1)
+        (then
+          (if (gt 2 (sub n off)) (then (ret (new VarInt false 0 0))))
+          (let v (bor (shl v0 8) (load_u8 data (add off 1))))
+          (ret (new VarInt true v (add off 2)))))
+      (if (eq tag 2)
+        (then
+          (if (gt 4 (sub n off)) (then (ret (new VarInt false 0 0))))
+          (let v (bor (shl v0 24)
+                  (bor (shl (load_u8 data (add off 1)) 16)
+                   (bor (shl (load_u8 data (add off 2)) 8)
+                        (load_u8 data (add off 3))))))
+          (ret (new VarInt true v (add off 4)))))
+      (if (gt 8 (sub n off)) (then (ret (new VarInt false 0 0))))
+      (let hi (bor (shl v0 24)
+               (bor (shl (load_u8 data (add off 1)) 16)
+                (bor (shl (load_u8 data (add off 2)) 8)
+                     (load_u8 data (add off 3))))))
+      (let lo (bor (shl (load_u8 data (add off 4)) 24)
+               (bor (shl (load_u8 data (add off 5)) 16)
+                (bor (shl (load_u8 data (add off 6)) 8)
+                     (load_u8 data (add off 7))))))
+      (ret (new VarInt true (bor (shl hi 32) lo) (add off 8)))))
+
+  (fn decode_pn_win
+    (params (val largest_pn i64) (val trunc_pn i64) (val bits i64) (val win i64) (val hwin i64))
+    (eff)
+    (req (and (ge win 256) (le win 4294967296) (ge hwin 128) (le hwin 2147483648)))
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let mask (sub win 1))
+      (let tp (band trunc_pn mask))
+      (if (or (lt largest_pn 0) (lt tp 0) (ge tp win)) (then (ret (select (ge tp 0) tp 0))))
+      (let_mut exp VARINT_MAX)
+      (if (lt largest_pn VARINT_MAX) (then (set exp (add largest_pn 1))))
+      (let cand (bor (shl (shr_u exp bits) bits) tp))
+      (if (or (lt cand 0) (gt cand VARINT_MAX)) (then (ret tp)))
+      (let_mut out cand)
+      (if (and (le cand (sub exp hwin)) (lt cand (sub VARINT_MAX win)))
+        (then (set out (add cand win))))
+      (if (and (gt cand (add exp hwin)) (ge cand win))
+        (then (set out (sub cand win))))
+      (if (lt out 0) (then (ret 0)))
+      (ret out)))
+
+  (fn decode_pn
+    (params (val largest_pn i64) (val trunc_pn i64) (val pn_nbits i64))
+    (eff)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (if (eq pn_nbits 8) (then (ret (call decode_pn_win largest_pn trunc_pn 8 256 128))))
+      (if (eq pn_nbits 16) (then (ret (call decode_pn_win largest_pn trunc_pn 16 65536 32768))))
+      (if (eq pn_nbits 24) (then (ret (call decode_pn_win largest_pn trunc_pn 24 16777216 8388608))))
+      (ret (call decode_pn_win largest_pn trunc_pn 32 4294967296 2147483648))))
+
+  (fn bad_keys
+    (params)
+    (eff alloc)
+    (ens (not (get result ok)))
+    (ret PacketKeys)
+    (body (ret (new PacketKeys false 0 "" "" ""))))
+
+  (fn derive_packet_keys
+    (params (val cipher_suite i64) (ref secret bytes))
+    (eff alloc)
+    (ens (and (implies (and (ne (len secret) 32) (ne (len secret) 48)) (not (get result ok)))
+              (implies (and (eq cipher_suite 4865) (eq (len secret) 32)) (get result ok))))
+    (ret PacketKeys)
+    (body
+      (let sl (len secret))
+      (if (and (ne sl 32) (ne sl 48)) (then (ret (call bad_keys))))
+      (let klen (select (eq cipher_suite CS_AES_128_GCM) 16
+                  (select (or (eq cipher_suite CS_AES_256_GCM) (eq cipher_suite CS_CHACHA20)) 32 0)))
+      (if (eq klen 0) (then (ret (call bad_keys))))
+      (let key (call ks::hkdf_expand_label_for cipher_suite secret "quic key" "" klen))
+      (let iv (call ks::hkdf_expand_label_for cipher_suite secret "quic iv" "" 12))
+      (let hp (call ks::hkdf_expand_label_for cipher_suite secret "quic hp" "" klen))
+      (ret (new PacketKeys true cipher_suite key iv hp))))
+
+  (fn derive_initial_secrets
+    (params (ref dcid bytes))
+    (eff alloc)
+    (ens (and (get (get result client) ok) (get (get result server) ok)))
+    (ret InitialSecrets)
+    (body
+      (let init_sec (call mac::hkdf_extract QUIC_V1_SALT dcid))
+      (let c_sec (call ks::hkdf_expand_label init_sec "client in" "" 32))
+      (let s_sec (call ks::hkdf_expand_label init_sec "server in" "" 32))
+      (let ck (call derive_packet_keys CS_AES_128_GCM c_sec))
+      (let sk (call derive_packet_keys CS_AES_128_GCM s_sec))
+      (ret (new InitialSecrets ck sk))))
+
+  (fn hp_mask
+    (params (val cipher_suite i64) (ref hp_key bytes) (ref sample16 bytes))
+    (eff alloc)
+    (ens (and (implies (ne (len sample16) 16) (eq (len result) 0))
+              (implies (and (eq cipher_suite 4865) (eq (len hp_key) 16) (eq (len sample16) 16)) (eq (len result) 5))
+              (or (eq (len result) 0) (eq (len result) 5))))
+    (ret bytes)
+    (body
+      (if (ne (len sample16) 16) (then (ret (alloc_bytes 0))))
+      (if (eq cipher_suite CS_AES_128_GCM)
+        (then
+          (if (ne (len hp_key) 16) (then (ret (alloc_bytes 0))))
+          (let blk (call aes::aes128_encrypt_block hp_key sample16))
+          (let out (alloc_bytes 5))
+          (copy_bytes out 0 blk 0 5)
+          (ret out)))
+      (if (eq cipher_suite CS_AES_256_GCM)
+        (then
+          (if (ne (len hp_key) 32) (then (ret (alloc_bytes 0))))
+          (let blk (call aes::aes256_encrypt_block hp_key sample16))
+          (let out (alloc_bytes 5))
+          (copy_bytes out 0 blk 0 5)
+          (ret out)))
+      (if (eq cipher_suite CS_CHACHA20)
+        (then
+          (if (ne (len hp_key) 32) (then (ret (alloc_bytes 0))))
+          (let ctr (bor (load_u8 sample16 0)
+                    (bor (shl (load_u8 sample16 1) 8)
+                     (bor (shl (load_u8 sample16 2) 16)
+                          (shl (load_u8 sample16 3) 24)))))
+          (let nonce (alloc_bytes 12))
+          (copy_bytes nonce 0 sample16 4 12)
+          (let blk (call chacha::chacha20_block hp_key ctr nonce))
+          (let out (alloc_bytes 5))
+          (copy_bytes out 0 blk 0 5)
+          (ret out)))
+      (ret (alloc_bytes 0))))
+
+  (fn push_tp_bytes
+    (params (mut out sb::StrBuf) (val id i64) (ref v bytes))
+    (eff alloc)
+    (ret unit)
+    (body
+      (let _a (call varint_push out id))
+      (let _b (call varint_push out (len v)))
+      (if (gt (len v) 0) (then (do (call sb::str_buf_push_bytes out v))))
+      (ret unit)))
+
+  (fn push_tp_int
+    (params (mut out sb::StrBuf) (val id i64) (val v i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (let enc (call varint_encode v))
+      (let _a (call varint_push out id))
+      (let _b (call varint_push out (len enc)))
+      (do (call sb::str_buf_push_bytes out enc))
+      (ret unit)))
+
+  (fn encode_server_transport_params
+    (params (ref orig_dcid bytes) (ref init_scid bytes) (val max_idle_ms i64) (val max_data i64) (val max_stream_data i64) (val max_streams_bidi i64) (val max_streams_uni i64))
+    (eff alloc)
+    (ens (gt (len result) 0))
+    (ret bytes)
+    (body
+      (let out (call sb::str_buf_new 128))
+      ; 0x00 original_destination_connection_id
+      (do (call push_tp_bytes out 0 orig_dcid))
+      ; 0x01 max_idle_timeout
+      (do (call push_tp_int out 1 (select (gt max_idle_ms 0) max_idle_ms 30000)))
+      ; 0x03 max_udp_payload_size (1472)
+      (do (call push_tp_int out 3 1472))
+      ; 0x04 initial_max_data
+      (do (call push_tp_int out 4 (select (gt max_data 0) max_data 1048576)))
+      ; 0x05 initial_max_stream_data_bidi_local
+      (do (call push_tp_int out 5 (select (gt max_stream_data 0) max_stream_data 524288)))
+      ; 0x06 initial_max_stream_data_bidi_remote
+      (do (call push_tp_int out 6 (select (gt max_stream_data 0) max_stream_data 524288)))
+      ; 0x07 initial_max_stream_data_uni
+      (do (call push_tp_int out 7 65536))
+      ; 0x08 initial_max_streams_bidi
+      (do (call push_tp_int out 8 (select (gt max_streams_bidi 0) max_streams_bidi 128)))
+      ; 0x09 initial_max_streams_uni
+      (do (call push_tp_int out 9 (select (gt max_streams_uni 0) max_streams_uni 16)))
+      ; 0x0f initial_source_connection_id
+      (do (call push_tp_bytes out 15 init_scid))
+      (let res (call sb::str_buf_finish out))
+      (if (eq (len res) 0) (then (ret "\x00\x00")))
+      (ret res)))
+)
