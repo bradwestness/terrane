@@ -47,7 +47,7 @@
              (params)
              (ret (call sqlite_jobs_poll_step ingest db_dir db_file queue worker_id lease_ms signal_id))))))
 
-  (fn sqlite_outbox_sink_once
+  (fn sqlite_outbox_sink_attempt
     (params (ref db_dir bytes) (ref db_file bytes) (ref topic bytes) (ref r env::RouteResult))
     (eff alloc clock fs io)
     (ret i64)
@@ -60,6 +60,20 @@
       (let oid (call sjs::sqlite_outbox_insert db topic (get r out_key) (get r out_payload) "{}" 5 (call clk::now_ms)))
       (let _c1 (call sq::close db))
       (ret (select (gt oid 0) 0 -1))))
+
+  (fn sqlite_outbox_sink_once
+    (params (ref db_dir bytes) (ref db_file bytes) (ref topic bytes) (ref r env::RouteResult))
+    (eff alloc clock fs io)
+    (ret i64)
+    (body
+      (let_mut attempt 0)
+      (while (inv (and (ge attempt 0) (le attempt 6)))
+             (decreases (sub 6 attempt)) (lt attempt 6)
+        (let rc (call sqlite_outbox_sink_attempt db_dir db_file topic r))
+        (if (eq rc 0) (then (ret 0)))
+        (set attempt (add attempt 1))
+        (if (lt attempt 6) (then (do (call clk::sleep_ms 15)))))
+      (ret -1)))
 
   (fn sqlite_outbox_sink_write
     (params (ref db_dir bytes) (ref db_file bytes) (ref topic bytes))

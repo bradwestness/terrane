@@ -41,6 +41,7 @@ processed, or `STEP_TRANSIENT` (`-1`) on SQLite I/O error.
 ### `sqlite_outbox_sink_write(db_dir: bytes, db_file: bytes, topic: bytes) -> ext/weir/envelope::SinkWriteFn`
 Creates a durable transactional-outbox `SinkWriteFn` closure backed by `ext/jobs/sqlite_store`.
 Persists `(topic, RouteResult.out_key, RouteResult.out_payload)` into `_terrane_outbox` in
-`(db_dir, db_file)` (ideal for guaranteed downstream relay or durable DLQ capture). Returns `0` on
-durable commit or `-1` on SQLite failure.
+`(db_dir, db_file)` (ideal for guaranteed downstream relay or durable DLQ capture), retrying
+boundedly on transient SQLite lock/sharing contention before failing. Returns `0` on durable
+commit or `-1` on SQLite failure.
 - Unchecked: `constructs SQLite durable outbox SinkWriteFn closure; covered by E2E multi-source tests`
