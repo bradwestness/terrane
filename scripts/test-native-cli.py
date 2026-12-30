@@ -32991,7 +32991,7 @@ Exercises lazy HWM zeroing and returns `0` on success.
         run_cmd([self.terrane, "test", "examples/notes"], cwd=self.repo_root)
 
         openssl_bin = shutil.which("openssl")
-        with tempfile.TemporaryDirectory(prefix="trn_tls_app_") as td:
+        with tempfile.TemporaryDirectory(prefix="trn_tls_app_", ignore_cleanup_errors=True) as td:
             ws = Path(td)
             plates = ws / "plates"
             (plates / "std").mkdir(parents=True)
@@ -33017,6 +33017,7 @@ Exercises lazy HWM zeroing and returns `0` on success.
                 "- `std/http` (allow: `alloc, net`)\n"
                 "- `ext/http` (allow: `alloc, async, clock, fs, io, net, rng`)\n"
                 "- `ext/tls` (allow: `alloc, clock, fs, net, rng`)\n\n"
+                "## Entrypoint\n- `main`\n\n"
                 "## Limits\n- Wasm size: <= 512 KB\n- Memory: <= 4 MB\n- Fuel: <= 10,000,000\n- Overflow: checked\n",
                 encoding="utf-8",
             )
@@ -33135,7 +33136,7 @@ Exercises lazy HWM zeroing and returns `0` on success.
             )
 
             demo_bin = ws / exe("kestrel_demo")
-            run_cmd([self.terrane, "build", str(app_dir), "--native", "-o", str(demo_bin)], cwd=ws)
+            run_cmd([self.terrane, "build", "kestrel_demo", "--native", "-o", str(demo_bin)], cwd=ws)
 
             # A. Test serve_app_listener_with_timeouts idle eviction + res_html_auto_gzip
             p_idle = subprocess.Popen([str(demo_bin), "idle"], cwd=ws, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
