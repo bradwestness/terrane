@@ -19,7 +19,7 @@
   (const MAX_VARS i64 512)
   (const MAX_IAT_RELOCS i64 2048)
 
-  ; Flat table offsets inside `ctx.tables` (286720 i64 words total):
+  ; Flat table offsets inside `ctx.tables` (286784 i64 words total):
   (const OFF_FN i64 0)
   (const OFF_CONST i64 28672)
   (const OFF_LOC i64 36864)
@@ -47,8 +47,9 @@
   (const OFF_LINE_META i64 278520)
   (const OFF_LINE_MAP i64 278528)
   (const MAX_LINE_ENTRIES i64 8192)
+  (const OFF_RT_USED2 i64 286720)
 
-  ; Packed codegen state (`st` buf, 160 slots):
+  ; Packed codegen state (`st` buf, 192 slots):
   ;  0: code_pos       1: ok (1=ok, 0=err)   2: fn_cnt         3: const_cnt
   ;  4: loc_cnt        5: call_reloc_cnt     6: ro_reloc_cnt   7: loop_depth
   ;  8: brk_cnt        9: cont_cnt          10: rt_i64_off    11: main_fn_idx
@@ -69,13 +70,13 @@
     (req (ge node_cnt 0))
     (ret EmitState)
     (body
-      (let st (alloc 160))
+      (let st (alloc 192))
       (store st 1 1)
       (store st 11 -1)
       (store st 12 node_cnt)
       (store st 143 -1)
       (store st 159 -1)
-      (let tbl (alloc 286720))
+      (let tbl (alloc 286784))
       (store tbl (add OFF_LINE_META 2) 1)
       (ret (new EmitState
         st

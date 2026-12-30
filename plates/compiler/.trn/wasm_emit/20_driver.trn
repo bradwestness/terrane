@@ -403,9 +403,9 @@
       (let_mut simd_mask 0)
       (let_mut ninit 0)
       (while
-        (inv (and (ge ninit 0) (le ninit 125)))
-        (decreases (sub 125 ninit))
-        (lt ninit 125)
+        (inv (and (ge ninit 0) (le ninit 129)))
+        (decreases (sub 129 ninit))
+        (lt ninit 129)
         (store mod_info (add NATIVE_HOST_BASE ninit) 0)
         (set ninit (add ninit 1)))
       (let_mut i 0)
@@ -523,7 +523,7 @@
                 (set use_arena_scope 1)
                 (set use_mem 1)))
             (let nslot (call native_host_slot h length))
-            (if (and (ge nslot 0) (lt nslot 125))
+            (if (and (ge nslot 0) (lt nslot 129))
               (then
                 (store mod_info (add NATIVE_HOST_BASE nslot) 1)
                 (if (ne nslot 20) (then (set use_mem 1)))))
@@ -592,9 +592,9 @@
       (set imp (call assign_import_slot mod_info 2079 use_http_req imp))
       (let_mut ni 0)
       (while
-        (inv (and (ge ni 0) (le ni 125) (ge imp 0)))
-        (decreases (sub 125 ni))
-        (lt ni 125)
+        (inv (and (ge ni 0) (le ni 129) (ge imp 0)))
+        (decreases (sub 129 ni))
+        (lt ni 129)
         (if (eq (load mod_info (add NATIVE_HOST_BASE ni)) 1)
           (then
             (store mod_info (add NATIVE_HOST_BASE ni) imp)
@@ -1200,6 +1200,10 @@
       (if (ge (load mod_info 6330) 0) (then (do (call emit_host_import_entry type_sec imp_sec pos_buf "fs.sendfile" 4 126 126 1 126))))
       (if (ge (load mod_info 6331) 0) (then (do (call emit_host_import_entry type_sec imp_sec pos_buf "ffi.trampoline" 2 126 126 1 126))))
       (if (ge (load mod_info 6332) 0) (then (do (call emit_host_import_entry type_sec imp_sec pos_buf "ffi.poll_event" 1 126 0 1 126))))
+      (if (ge (load mod_info 6333) 0) (then (do (call emit_host_import_entry type_sec imp_sec pos_buf "net.tcp_set_ktls" 4 126 126 1 126))))
+      (if (ge (load mod_info 6334) 0) (then (do (call emit_host_import_entry type_sec imp_sec pos_buf "net.udp_bind" 3 126 126 1 126))))
+      (if (ge (load mod_info 6335) 0) (then (do (call emit_host_import_entry type_sec imp_sec pos_buf "net.udp_recvfrom" 3 126 126 1 126))))
+      (if (ge (load mod_info 6336) 0) (then (do (call emit_host_import_entry type_sec imp_sec pos_buf "net.udp_sendto" 4 126 126 1 126))))
       (ret unit)))
 
   ; Maps a dynamic C FFI `ffi.*` host op hash/len to slot `109..120, 123..124` (or `-1`).
@@ -1279,11 +1283,11 @@
       (if (and (eq length 14) (eq h 6581453961638363)) (then (ret 91)))
       (ret (call js_host_slot h length))))
 
-  ; Maps a native-only or browser `dom.*`/`js.*` host op hash/len to slot `0..124` (or `-1`).
+  ; Maps a native-only or browser `dom.*`/`js.*` host op hash/len to slot `0..128` (or `-1`).
   (fn native_host_slot
     (params (val h i64) (val length i64))
     (eff)
-    (ens (and (ge result -1) (le result 124)))
+    (ens (and (ge result -1) (le result 128)))
     (ret i64)
     (body
       (if (and (eq length 7) (eq h 5250219796104072)) (then (ret 0)))
@@ -1361,6 +1365,10 @@
       (if (and (eq length 18) (eq h 1652410153572441)) (then (ret 72)))
       (if (and (eq length 10) (eq h 8343324959525801)) (then (ret 121)))
       (if (and (eq length 11) (eq h 5296992201583836)) (then (ret 122)))
+      (if (and (eq length 16) (eq h 845390141565529)) (then (ret 125)))
+      (if (and (eq length 12) (eq h 8972860151357925)) (then (ret 126)))
+      (if (and (eq length 16) (eq h 7323701604477824)) (then (ret 127)))
+      (if (and (eq length 14) (eq h 5182452329432375)) (then (ret 128)))
       (let dom_s (call dom_host_slot h length))
       (if (ge dom_s 0) (then (ret dom_s)))
       (ret (call ffi_host_slot h length))))
@@ -1372,8 +1380,8 @@
     (ret i64)
     (body
       (if (or (eq slot 0) (eq slot 2) (eq slot 8) (eq slot 17) (eq slot 46) (eq slot 56) (eq slot 57) (eq slot 66) (eq slot 95) (eq slot 96)) (then (ret 0)))
-      (if (or (eq slot 38) (eq slot 58) (eq slot 59) (eq slot 61) (eq slot 63) (eq slot 64) (eq slot 84) (eq slot 121) (eq slot 122)) (then (ret 4)))
-      (if (or (eq slot 28) (eq slot 32) (eq slot 33) (eq slot 36) (eq slot 37) (eq slot 44) (eq slot 52) (eq slot 68) (eq slot 69) (eq slot 72) (eq slot 75) (eq slot 76) (eq slot 82) (eq slot 83) (eq slot 90) (eq slot 91) (eq slot 102) (eq slot 105) (eq slot 112) (eq slot 113) (eq slot 120)) (then (ret 3)))
+      (if (or (eq slot 38) (eq slot 58) (eq slot 59) (eq slot 61) (eq slot 63) (eq slot 64) (eq slot 84) (eq slot 121) (eq slot 122) (eq slot 125) (eq slot 128)) (then (ret 4)))
+      (if (or (eq slot 28) (eq slot 32) (eq slot 33) (eq slot 36) (eq slot 37) (eq slot 44) (eq slot 52) (eq slot 68) (eq slot 69) (eq slot 72) (eq slot 75) (eq slot 76) (eq slot 82) (eq slot 83) (eq slot 90) (eq slot 91) (eq slot 102) (eq slot 105) (eq slot 112) (eq slot 113) (eq slot 120) (eq slot 126) (eq slot 127)) (then (ret 3)))
       (if (or (eq slot 6) (eq slot 10) (eq slot 12) (eq slot 13) (eq slot 15) (eq slot 21) (eq slot 22) (eq slot 23) (eq slot 24) (eq slot 25) (eq slot 27) (eq slot 29) (eq slot 35) (eq slot 39) (eq slot 42) (eq slot 43) (eq slot 45) (eq slot 47) (eq slot 48) (eq slot 53) (eq slot 54) (eq slot 67) (eq slot 71) (eq slot 73) (eq slot 74)) (then (ret 2)))
       (if (or (eq slot 77) (eq slot 79) (eq slot 80) (eq slot 81) (eq slot 86) (eq slot 89) (eq slot 101) (eq slot 103) (eq slot 104) (eq slot 106) (eq slot 110) (eq slot 116) (eq slot 117) (eq slot 118) (eq slot 119) (eq slot 123)) (then (ret 2)))
       (ret 1)))
@@ -1417,7 +1425,7 @@
       (if (and (eq hlen 9) (eq hh 7353409677200226)) (then (ret 22077)))
       (if (and (eq hlen 12) (eq hh 4170996395583738)) (then (ret 12079)))
       (let nslot (call native_host_slot hh hlen))
-      (if (and (ge nslot 0) (lt nslot 125))
+      (if (and (ge nslot 0) (lt nslot 129))
         (then (ret (add (mul (call native_host_arity nslot) 10000) (add NATIVE_HOST_BASE nslot)))))
       (ret -1)))
 

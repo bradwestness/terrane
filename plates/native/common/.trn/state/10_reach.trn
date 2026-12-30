@@ -72,6 +72,10 @@
       (if (call span_eq_lit src off ln "net.tcp_connect_v6") (then (ret 118)))
       (if (call span_eq_lit src off ln "net.writev") (then (ret 119)))
       (if (call span_eq_lit src off ln "fs.sendfile") (then (ret 120)))
+      (if (call span_eq_lit src off ln "net.tcp_set_ktls") (then (ret 160)))
+      (if (call span_eq_lit src off ln "net.udp_bind") (then (ret 161)))
+      (if (call span_eq_lit src off ln "net.udp_recvfrom") (then (ret 162)))
+      (if (call span_eq_lit src off ln "net.udp_sendto") (then (ret 163)))
       (if (call span_eq_lit src off ln "http.tls_fetch") (then (ret 59)))
       (if (call span_eq_lit src off ln "db.has") (then (ret 40)))
       (if (call span_eq_lit src off ln "db.get") (then (ret 41)))
@@ -145,20 +149,26 @@
     (eff)
     (ret unit)
     (body
-      (if (or (lt slot 0) (ge slot 128)) (then (ret unit)))
+      (if (or (lt slot 0) (ge slot 192)) (then (ret unit)))
       (let t (get ctx tables))
-      (store t (add OFF_RT_USED slot) 1)
-      ; fs.{write_bytes,read_bytes,exists,delete} (21..24) share rt_cstr (25) on x86_64/darwin
-      (if (and (ge slot 21) (le slot 24))
-        (then (store t (add OFF_RT_USED 25) 1)))))
+      (if (lt slot 128)
+        (then
+          (store t (add OFF_RT_USED slot) 1)
+          ; fs.{write_bytes,read_bytes,exists,delete} (21..24) share rt_cstr (25) on x86_64/darwin
+          (if (and (ge slot 21) (le slot 24))
+            (then (store t (add OFF_RT_USED 25) 1))))
+        (else
+          (store t (add OFF_RT_USED2 (sub slot 128)) 1)))))
 
   (fn is_rt_used
     (params (ref ctx EmitState) (val slot i64))
     (eff)
     (ret bool)
     (body
-      (if (or (lt slot 0) (ge slot 128)) (then (ret false)))
-      (ret (eq (load (get ctx tables) (add OFF_RT_USED slot)) 1))))
+      (if (or (lt slot 0) (ge slot 192)) (then (ret false)))
+      (if (lt slot 128)
+        (then (ret (eq (load (get ctx tables) (add OFF_RT_USED slot)) 1)))
+        (else (ret (eq (load (get ctx tables) (add OFF_RT_USED2 (sub slot 128))) 1))))))
 
   (fn is_fn_reachable
     (params (ref ctx EmitState) (val fidx i64))
@@ -188,7 +198,14 @@
         (decreases (sub 128 si))
         (lt si 128)
         (store t (add OFF_RT_USED si) 1)
-        (set si (add si 1)))))
+        (set si (add si 1)))
+      (let_mut si2 0)
+      (while
+        (inv (and (ge si2 0) (le si2 64)))
+        (decreases (sub 64 si2))
+        (lt si2 64)
+        (store t (add OFF_RT_USED2 si2) 1)
+        (set si2 (add si2 1)))))
 
   ; Iterative DFS scan of a function body AST node; records calls into worklist `q` and host ops into `OFF_RT_USED`.
   ; Returns updated `q_tail`, or `-1` if the traversal stack overflowed (caller falls back to marking everything live).

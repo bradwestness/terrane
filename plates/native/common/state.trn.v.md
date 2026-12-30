@@ -61,7 +61,7 @@ target-isolated native backends.
 - Overflow: checked
 
 ## Invariants
-- `EmitState`: `len(st) == 160 and len(code) == 6291456 and len(ro) == 1048576 and len(tables) == 286720`
+- `EmitState`: `len(st) == 192 and len(code) == 6291456 and len(ro) == 1048576 and len(tables) == 286784`
 
 ## Behavior
 

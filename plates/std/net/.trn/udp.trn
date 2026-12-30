@@ -1,0 +1,102 @@
+; Native dual-stack IPv4/IPv6 UDP datagram sockets (`std/net/udp`).
+(module std/net/udp
+
+  (fn make_peer_v4
+    (params (val ip_u32 i64) (val port i64))
+    (eff alloc)
+    (ens (and (implies (and (ge ip_u32 0) (le ip_u32 4294967295) (ge port 0) (le port 65535)) (eq (len result) 18))
+              (implies (lt port 0) (eq (len result) 0))))
+    (ret bytes)
+    (body
+      (if (or (lt ip_u32 0) (gt ip_u32 4294967295) (lt port 0) (gt port 65535))
+        (then (ret (alloc_bytes 0))))
+      (let out (alloc_bytes 18))
+      (store_u8 out 10 255)
+      (store_u8 out 11 255)
+      (store_u8 out 12 (band (shr_u ip_u32 24) 255))
+      (store_u8 out 13 (band (shr_u ip_u32 16) 255))
+      (store_u8 out 14 (band (shr_u ip_u32 8) 255))
+      (store_u8 out 15 (band ip_u32 255))
+      (store_u8 out 16 (band (shr_u port 8) 255))
+      (store_u8 out 17 (band port 255))
+      (ret out)))
+
+  (fn make_peer_v6
+    (params (ref ip16 bytes) (val port i64))
+    (eff alloc)
+    (ens (and (implies (and (eq (len ip16) 16) (ge port 0) (le port 65535)) (eq (len result) 18))
+              (implies (ne (len ip16) 16) (eq (len result) 0))))
+    (ret bytes)
+    (body
+      (if (or (ne (len ip16) 16) (lt port 0) (gt port 65535))
+        (then (ret (alloc_bytes 0))))
+      (let out (alloc_bytes 18))
+      (copy_bytes out 0 ip16 0 16)
+      (store_u8 out 16 (band (shr_u port 8) 255))
+      (store_u8 out 17 (band port 255))
+      (ret out)))
+
+  (fn peer_port
+    (params (ref peer18 bytes))
+    (eff)
+    (ens (and (ge result -1) (le result 65535) (implies (lt (len peer18) 18) (eq result -1))))
+    (ret i64)
+    (body
+      (if (lt (len peer18) 18) (then (ret -1)))
+      (ret (bor (shl (load_u8 peer18 16) 8) (load_u8 peer18 17)))))
+
+  (fn bind_v6
+    (params (ref ip16 bytes) (val port i64) (val reuse_port bool) (val nonblock bool))
+    (eff net)
+    (ens (and (ge result -1) (implies (ne (len ip16) 16) (eq result -1))))
+    (ret i64)
+    (body
+      (if (or (ne (len ip16) 16) (lt port 0) (gt port 65535)) (then (ret -1)))
+      (let fl (bor (select reuse_port 1 0) (select nonblock 2 0)))
+      (let fd (host net.udp_bind ip16 port fl))
+      (if (lt fd 0) (then (ret -1)))
+      (ret fd)))
+
+  (fn bind_dual_stack
+    (params (val port i64) (val reuse_port bool) (val nonblock bool))
+    (eff alloc net)
+    (ens (and (ge result -1) (implies (or (lt port 0) (gt port 65535)) (eq result -1))))
+    (ret i64)
+    (body
+      (if (or (lt port 0) (gt port 65535)) (then (ret -1)))
+      (let any6 (alloc_bytes 16))
+      (ret (call bind_v6 any6 port reuse_port nonblock))))
+
+  (fn recvfrom
+    (params (val fd i64) (mut dst bytes) (mut peer_out bytes))
+    (eff net)
+    (ens (and (ge result -2) (implies (lt fd 0) (eq result -2))))
+    (ret i64)
+    (body
+      (if (or (lt fd 0) (eq (len dst) 0) (lt (len peer_out) 18)) (then (ret -2)))
+      (let r (host net.udp_recvfrom fd dst peer_out))
+      (if (lt r -2) (then (ret -2)))
+      (ret r)))
+
+  (fn sendto
+    (params (val fd i64) (ref data bytes) (val length i64) (ref peer18 bytes))
+    (eff net)
+    (ens (and (ge result -2) (implies (lt fd 0) (eq result -1))))
+    (ret i64)
+    (body
+      (if (or (lt fd 0) (lt length 0) (gt length (len data)) (lt (len peer18) 18)) (then (ret -1)))
+      (let r (host net.udp_sendto fd data length peer18))
+      (if (lt r -2) (then (ret -1)))
+      (ret r)))
+
+  (fn close
+    (params (val fd i64))
+    (eff net)
+    (ens (and (implies (lt fd 0) (eq result false))
+              (implies (ge fd 0) (eq result true))))
+    (ret bool)
+    (body
+      (if (lt fd 0) (then (ret false)))
+      (let _c (host net.tcp_close fd))
+      (ret true)))
+)

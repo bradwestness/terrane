@@ -32211,6 +32211,158 @@ Exercises lazy HWM zeroing and returns `0` on success.
             req_txt = req_http.read_text(encoding="utf-8")
             assert "GET {{baseUrl}}/api/items/42" in req_txt and "GET {{baseUrl}}/healthz" in req_txt, req_txt
 
+    def test_ktls_and_dual_stack_udp_sockets(self) -> None:
+        """Verify std/net/udp dual-stack sockets, std/net/tcp::set_ktls, and 4-target cross-compile."""
+        import socket as _sock
+        with tempfile.TemporaryDirectory(prefix="trn_udp_ktls_") as td:
+            root = Path(td)
+            plates = root / "plates"
+            (plates / "std").mkdir(parents=True)
+            for sub in ("core", "alloc", "io", "net"):
+                shutil.copytree(self.repo_root / "plates" / "std" / sub, plates / "std" / sub)
+            shutil.copy2(self.repo_root / "plates" / "std" / "_plate.trn.v.md", plates / "std" / "_plate.trn.v.md")
+            pdir = plates / "udp_ktls_probe"
+            (pdir / ".trn").mkdir(parents=True)
+            # Pick 2 free UDP ports and 1 free TCP port
+            us1 = _sock.socket(_sock.AF_INET6, _sock.SOCK_DGRAM)
+            us1.setsockopt(_sock.IPPROTO_IPV6, _sock.IPV6_V6ONLY, 0)
+            us1.bind(("::", 0))
+            uport1 = us1.getsockname()[1]
+            us1.close()
+            us2 = _sock.socket(_sock.AF_INET6, _sock.SOCK_DGRAM)
+            us2.setsockopt(_sock.IPPROTO_IPV6, _sock.IPV6_V6ONLY, 0)
+            us2.bind(("::", 0))
+            uport2 = us2.getsockname()[1]
+            us2.close()
+            ts = _sock.socket(_sock.AF_INET, _sock.SOCK_STREAM)
+            ts.bind(("127.0.0.1", 0))
+            tport = ts.getsockname()[1]
+            ts.close()
+
+            (pdir / "_plate.trn.v.md").write_text(
+                "# udp_ktls_probe\n"
+                "Dual-stack UDP and kTLS probe.\n\n"
+                "## Permissions\n"
+                "- Only: `alloc, fs, io, net`\n\n"
+                "## Dependencies\n"
+                "- `std/net` (allow: `alloc, fs, net`)\n"
+                "- `std/io` (allow: `alloc, io`)\n\n"
+                "## Limits\n"
+                "- Wasm size: <= 64 KB\n"
+                "- Memory: <= 2 MB\n"
+                "- Fuel: <= 2,000,000\n"
+                "- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (pdir / "main.trn.v.md").write_text(
+                "# udp_ktls_probe/main\n"
+                "Exercises std/net/udp and std/net/tcp::set_ktls.\n\n"
+                "## Permissions\n"
+                "- Only: `alloc, fs, io, net`\n\n"
+                "## Dependencies\n"
+                "- `std/net` (allow: `alloc, fs, net`)\n"
+                "- `std/io` (allow: `alloc, io`)\n\n"
+                "## Limits\n"
+                "- Wasm size: <= 64 KB\n"
+                "- Memory: <= 2 MB\n"
+                "- Fuel: <= 2,000,000\n"
+                "- Overflow: checked\n\n"
+                "## Behavior\n\n"
+                "### `main() -> int`\n"
+                "Runs UDP dual-stack echo + kTLS validation and returns 0 on pass.\n\n"
+                "- Returns `result >= 0`\n",
+                encoding="utf-8",
+            )
+            (pdir / ".trn" / "main.trn").write_text(
+                f"""(module udp_ktls_probe/main
+  (use std/net/udp as udp)
+  (use std/net/tcp as tcp)
+  (use std/io/console as con)
+
+  (fn main
+    (params)
+    (eff alloc fs io net)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      ; 1. Dual-stack non-blocking UDP bind + EAGAIN + IPv4-mapped send/recv/echo
+      (let s1 (call udp::bind_dual_stack {uport1} true true))
+      (if (lt s1 0) (then (ret 1)))
+      (let s2 (call udp::bind_dual_stack {uport2} true true))
+      (if (lt s2 0) (then (let _c (call udp::close s1)) (ret 2)))
+      (let rx (alloc_bytes 64))
+      (let peer (alloc_bytes 18))
+      (let ea (call udp::recvfrom s1 rx peer))
+      (if (ne ea -1) (then (ret 3)))
+      (let dst1 (call udp::make_peer_v4 2130706433 {uport1}))
+      (let ns (call udp::sendto s2 "ping-udp" 8 dst1))
+      (if (ne ns 8) (then (ret 4)))
+      (let_mut nr -1)
+      (let_mut spins 0)
+      (while (inv (and (ge spins 0) (le spins 50000))) (decreases (sub 50000 spins))
+        (and (eq nr -1) (lt spins 50000))
+        (set nr (call udp::recvfrom s1 rx peer))
+        (set spins (add spins 1)))
+      (if (or (ne nr 8) (ne (load_u8 rx 0) 112) (ne (load_u8 rx 7) 112)) (then (ret 5)))
+      (if (ne (call udp::peer_port peer) {uport2}) (then (ret 6)))
+      (let necho (call udp::sendto s1 "pong-udp" 8 peer))
+      (if (ne necho 8) (then (ret 7)))
+      (let_mut nr2 -1)
+      (set spins 0)
+      (while (inv (and (ge spins 0) (le spins 50000))) (decreases (sub 50000 spins))
+        (and (eq nr2 -1) (lt spins 50000))
+        (set nr2 (call udp::recvfrom s2 rx peer))
+        (set spins (add spins 1)))
+      (if (or (ne nr2 8) (ne (load_u8 rx 1) 111)) (then (ret 8)))
+      (let _c1 (call udp::close s1))
+      (let _c2 (call udp::close s2))
+      ; 2. tcp::set_ktls invalid-arg guard (-2) + real loopback socket probe (0 or -1)
+      (let key16 (alloc_bytes 16))
+      (let iv12 (alloc_bytes 12))
+      (if (ne (call tcp::set_ktls -1 false 4865 key16 iv12 0) -2) (then (ret 9)))
+      (if (ne (call tcp::set_ktls 0 false 4865 key16 "short" 0) -2) (then (ret 10)))
+      (let lfd (call tcp::listen_dual_stack {tport}))
+      (if (lt lfd 0) (then (ret 11)))
+      (let cfd (call tcp::connect_ip 2130706433 {tport}))
+      (if (lt cfd 0) (then (do (call tcp::close lfd)) (ret 12)))
+      (let afd (call tcp::accept lfd))
+      (if (lt afd 0) (then (do (call tcp::close cfd)) (do (call tcp::close lfd)) (ret 13)))
+      (let kr (call tcp::set_ktls cfd false 4865 key16 iv12 0))
+      (do (call tcp::close afd))
+      (do (call tcp::close cfd))
+      (do (call tcp::close lfd))
+      (if (or (lt kr -1) (gt kr 0)) (then (ret 14)))
+      (do (call con::println "UDP_KTLS_OK"))
+      (ret 0))))
+""",
+                encoding="utf-8",
+            )
+            # Build & run native host binary
+            exe_name = "udp_ktls.exe" if os.name == "nt" else "udp_ktls"
+            bin_path = root / exe_name
+            run_cmd(
+                [self.terrane, "build", "udp_ktls_probe", "--native", "-o", str(bin_path)],
+                cwd=root,
+                timeout=120,
+            )
+            res = run_cmd([str(bin_path)], cwd=root, timeout=30)
+            assert b"UDP_KTLS_OK" in res.stdout, (res.stdout, res.stderr)
+            # Cross-compile to all 4 targets
+            for tgt, magic in [
+                ("linux-x86_64", b"\x7fELF"),
+                ("linux-arm64", b"\x7fELF"),
+                ("macos-arm64", b"\xcf\xfa\xed\xfe"),
+                ("windows-x86_64", b"MZ"),
+            ]:
+                outp = root / f"probe_{tgt}"
+                run_cmd(
+                    [self.terrane, "build", "udp_ktls_probe", "--native", "--no-verify", "--target", tgt, "-o", str(outp)],
+                    cwd=root,
+                    timeout=120,
+                )
+                raw = outp.read_bytes()
+                assert raw.startswith(magic), f"bad magic for {tgt}: {raw[:8]!r}"
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -32361,6 +32513,7 @@ Exercises lazy HWM zeroing and returns `0` on success.
             self.test_plate_outdated_update_and_audit,
             self.test_ext_query_graphql_and_odata,
             self.test_declarative_graphql_odata_codegen_and_http_companions,
+            self.test_ktls_and_dual_stack_udp_sockets,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

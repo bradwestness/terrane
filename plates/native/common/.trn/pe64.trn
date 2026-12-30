@@ -6,9 +6,9 @@
   (const SECT_ALIGN i64 4096)
   (const TEXT_RVA i64 4096)
   (const MAX_BODY i64 67371008)
-  (const IAT_OFFSET_IN_IDATA i64 720)
-  (const ILT_OFFSET_IN_IDATA i64 144)
-  (const STR_OFFSET_IN_IDATA i64 1296)
+  (const IAT_OFFSET_IN_IDATA i64 744)
+  (const ILT_OFFSET_IN_IDATA i64 168)
+  (const STR_OFFSET_IN_IDATA i64 1320)
   (const IMAGE_BASE i64 5368709120)
 
   (const IAT_EXIT_PROCESS i64 0)
@@ -193,7 +193,11 @@
       (do (call push_hint_name names rvas 51 idata_rva "WSAPoll"))
       (do (call push_hint_name names rvas 52 idata_rva "WSAGetLastError"))
       (do (call push_hint_name names rvas 53 idata_rva "getsockopt"))
-      (store rvas 54 0)))
+      (store rvas 54 0)
+      ; ws2_32.dll UDP datagram imports (slots 66..67, 68=0)
+      (do (call push_hint_name names rvas 66 idata_rva "recvfrom"))
+      (do (call push_hint_name names rvas 67 idata_rva "sendto"))
+      (store rvas 68 0)))
 
   (fn build_idata
     (params (val idata_rva i64) (val need_ws2 bool) (val need_bcrypt bool))
@@ -217,7 +221,7 @@
       (do (call populate_net_rng_imports names rvas idata_rva))
 
       (let id (call sb::str_buf_new 2048))
-      ; Up to 6 active IMAGE_IMPORT_DESCRIPTORs + null terminator (140 B) + 4 B pad = 144 B
+      ; Up to 7 active IMAGE_IMPORT_DESCRIPTORs + null terminator (160 B) + 8 B pad = 168 B
       (do (call push_import_desc id (add idata_rva ILT_OFFSET_IN_IDATA) k32_rva (add idata_rva IAT_OFFSET_IN_IDATA)))
       (do (call push_import_desc id (add idata_rva (add ILT_OFFSET_IN_IDATA 376)) k32_rva (add idata_rva (add IAT_OFFSET_IN_IDATA 376))))
       (do (call push_import_desc id (add idata_rva (add ILT_OFFSET_IN_IDATA 440)) k32_rva (add idata_rva (add IAT_OFFSET_IN_IDATA 440))))
@@ -226,12 +230,13 @@
         (then
           (do (call push_import_desc id (add idata_rva (add ILT_OFFSET_IN_IDATA 264)) ws2_rva (add idata_rva (add IAT_OFFSET_IN_IDATA 264))))
           (do (call push_import_desc id (add idata_rva (add ILT_OFFSET_IN_IDATA 400)) ws2_rva (add idata_rva (add IAT_OFFSET_IN_IDATA 400))))
-          (set desc_cnt (add desc_cnt 2))))
+          (do (call push_import_desc id (add idata_rva (add ILT_OFFSET_IN_IDATA 528)) ws2_rva (add idata_rva (add IAT_OFFSET_IN_IDATA 528))))
+          (set desc_cnt (add desc_cnt 3))))
       (if need_bcrypt
         (then
           (do (call push_import_desc id (add idata_rva (add ILT_OFFSET_IN_IDATA 360)) bcr_rva (add idata_rva (add IAT_OFFSET_IN_IDATA 360))))
           (set desc_cnt (add desc_cnt 1))))
-      (do (call push_zeros id (add (mul (sub 7 desc_cnt) 20) 4)))
+      (do (call push_zeros id (add (mul (sub 8 desc_cnt) 20) 8)))
       ; ILT (72 x 8 = 576 bytes, offset 144..720)
       (let_mut i 0)
       (while
