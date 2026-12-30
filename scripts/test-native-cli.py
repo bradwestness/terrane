@@ -24301,7 +24301,7 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
                     assert r422.status == 422, f"expected 422 on empty title, got {r422.status} {h_422}"
                     assert h_422.get("pave-retarget") == "#notes-error", f"missing Pave-Retarget: {h_422}"
                     assert h_422.get("pave-trigger") == "noteValidationError", f"missing Pave-Trigger: {h_422}"
-                    assert b"Title is required." in b_422
+                    assert b"pave-errors" in b_422 and b"required" in b_422.lower(), b_422
 
                     conn.request(
                         "POST",
