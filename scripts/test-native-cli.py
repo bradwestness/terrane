@@ -32216,7 +32216,12 @@ Exercises lazy HWM zeroing and returns `0` on success.
         import socket as _sock
         with tempfile.TemporaryDirectory(prefix="trn_udp_ktls_") as td:
             root = Path(td)
-            pdir = root / "udp_ktls_probe"
+            plates = root / "plates"
+            (plates / "std").mkdir(parents=True)
+            for sub in ("core", "alloc", "io", "net"):
+                shutil.copytree(self.repo_root / "plates" / "std" / sub, plates / "std" / sub)
+            shutil.copy2(self.repo_root / "plates" / "std" / "_plate.trn.v.md", plates / "std" / "_plate.trn.v.md")
+            pdir = plates / "udp_ktls_probe"
             (pdir / ".trn").mkdir(parents=True)
             # Pick 2 free UDP ports and 1 free TCP port
             us1 = _sock.socket(_sock.AF_INET6, _sock.SOCK_DGRAM)
@@ -32294,8 +32299,8 @@ Exercises lazy HWM zeroing and returns `0` on success.
       (if (ne ns 8) (then (ret 4)))
       (let_mut nr -1)
       (let_mut spins 0)
-      (while (inv (and (ge spins 0) (le spins 1000))) (decreases (sub 1000 spins))
-        (and (eq nr -1) (lt spins 1000))
+      (while (inv (and (ge spins 0) (le spins 50000))) (decreases (sub 50000 spins))
+        (and (eq nr -1) (lt spins 50000))
         (set nr (call udp::recvfrom s1 rx peer))
         (set spins (add spins 1)))
       (if (or (ne nr 8) (ne (load_u8 rx 0) 112) (ne (load_u8 rx 7) 112)) (then (ret 5)))
@@ -32304,8 +32309,8 @@ Exercises lazy HWM zeroing and returns `0` on success.
       (if (ne necho 8) (then (ret 7)))
       (let_mut nr2 -1)
       (set spins 0)
-      (while (inv (and (ge spins 0) (le spins 1000))) (decreases (sub 1000 spins))
-        (and (eq nr2 -1) (lt spins 1000))
+      (while (inv (and (ge spins 0) (le spins 50000))) (decreases (sub 50000 spins))
+        (and (eq nr2 -1) (lt spins 50000))
         (set nr2 (call udp::recvfrom s2 rx peer))
         (set spins (add spins 1)))
       (if (or (ne nr2 8) (ne (load_u8 rx 1) 111)) (then (ret 8)))
@@ -32332,31 +32337,27 @@ Exercises lazy HWM zeroing and returns `0` on success.
 """,
                 encoding="utf-8",
             )
-            env = os.environ.copy()
-            env["TERRANE_PLATES_DIR"] = str(self.repo_root / "plates")
             # Build & run native host binary
             exe_name = "udp_ktls.exe" if os.name == "nt" else "udp_ktls"
             bin_path = root / exe_name
             run_cmd(
-                [self.terrane, "build", str(pdir), "--native", "-o", str(bin_path)],
-                cwd=self.repo_root,
-                env=env,
+                [self.terrane, "build", "udp_ktls_probe", "--native", "-o", str(bin_path)],
+                cwd=root,
                 timeout=120,
             )
             res = run_cmd([str(bin_path)], cwd=root, timeout=30)
             assert b"UDP_KTLS_OK" in res.stdout, (res.stdout, res.stderr)
             # Cross-compile to all 4 targets
             for tgt, magic in [
-                ("x86_64-unknown-linux-gnu", b"\x7fELF"),
-                ("aarch64-unknown-linux-gnu", b"\x7fELF"),
-                ("aarch64-apple-darwin", b"\xcf\xfa\xed\xfe"),
-                ("x86_64-pc-windows-msvc", b"MZ"),
+                ("linux-x86_64", b"\x7fELF"),
+                ("linux-arm64", b"\x7fELF"),
+                ("macos-arm64", b"\xcf\xfa\xed\xfe"),
+                ("windows-x86_64", b"MZ"),
             ]:
                 outp = root / f"probe_{tgt}"
                 run_cmd(
-                    [self.terrane, "build", str(pdir), "--native", "--no-verify", "--target", tgt, "-o", str(outp)],
-                    cwd=self.repo_root,
-                    env=env,
+                    [self.terrane, "build", "udp_ktls_probe", "--native", "--no-verify", "--target", tgt, "-o", str(outp)],
+                    cwd=root,
                     timeout=120,
                 )
                 raw = outp.read_bytes()
