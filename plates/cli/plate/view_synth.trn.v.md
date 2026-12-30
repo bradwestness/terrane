@@ -2,17 +2,23 @@
 
 Compile-time verified **Tarmac** multi-format template compiler for Plate `views/*` templates
 (`.trn.html`, `.trn.xml`, `.trn.rss`, `.trn.atom`, `.trn.svg`, `.trn.txt`, `.trn.md`, `.trn.json`).
-Parses typed `<!-- @params ... -->` or leading `@params ...` headers, expands compile-time
+Parses typed `<!-- @params ... -->` or leading `@params ...` headers (supporting `bytes`/`string`,
+`raw`, `slice`, `bool`, `int`/`i64`, declared `## Models` structs `ModelName`, typed model lists
+`ModelName[]` (`ModelNameList`), and `FormErrors`), expands compile-time
 `@extends('layouts/base.trn.html')` + `@slot('name')...@endslot` / `@yield('name'[, 'fallback'])`
-layouts and `@include('partials/header.trn.html')` partials (rejecting path traversal and cycles),
-enforces format-appropriate compile-time structural validation (HTML5 balanced tags & void elements
-for `.trn.html`; strict case-sensitive balanced tags, `<?...?>`, and `<![CDATA[...]]>` for
-`.trn.xml`/`.trn.rss`/`.trn.atom`/`.trn.svg`; disallowing `<script>` in `.trn.svg`), validates
-`@if`/`@else`/`@endif` and `@each (item in items) ... @endeach` branch/loop tag balance, declared
-variable references, compile-time `@theme(...)` zero-FOUC theme bootstrap tags in `.trn.html`, and
-compile-time `@asset(...)` / `@svg(...)` / `@wasm(...)` references against `_plate.trn.v.md`
-`## Assets` and `client/<name>.trn.v.md`, and synthesizes a 100% dependency-free,
-Z3-verifiable `<plate>/views/<name>` module exporting `render(...) -> bytes` and streaming
+layouts, parameterized `@include('partials/header.trn.html', k=v, ...)` partials, and
+`@component('components/card.trn.html', k=v, ...) ... @endcomponent` slot components (rejecting
+path traversal and cycles), enforces format-appropriate compile-time structural validation (HTML5
+balanced tags & void elements for `.trn.html`; strict case-sensitive balanced tags, `<?...?>`, and
+`<![CDATA[...]]>` for `.trn.xml`/`.trn.rss`/`.trn.atom`/`.trn.svg`; disallowing `<script>` in
+`.trn.svg`), validates `@if`/`@elseif`/`@else`/`@endif` comparisons (`==`, `!=`, `<`, `<=`, `>`,
+`>=`, `&&`, `||`, `!`, `len(...)`), typed `@each (item in items) ... @endeach` loops over both
+`ModelName[]` lists and newline-delimited `bytes`, field access (`{{ form.title }}`), form/data
+directives (`@error(errors, 'field')`, `@invalid(errors, 'field')`, `@checked(expr)`,
+`@selected(expr)`, `@json(expr)`), compile-time `@theme(...)` zero-FOUC theme bootstrap tags in
+`.trn.html`, and compile-time `@asset(...)` / `@svg(...)` / `@wasm(...)` references against
+`_plate.trn.v.md` `## Assets` and `client/<name>.trn.v.md`, and synthesizes a Z3-verifiable
+`Only: alloc` `<plate>/views/<name>` module exporting `render(...) -> bytes` and streaming
 `render_into(...)` with format-aware auto-escaping (HTML, XML, JSON, or plain UTF-8) and safe URL
 scheme validation on HTML/SVG URL attributes.
 
@@ -70,11 +76,12 @@ invalid.
 
 ### `synthesize_view_spec(ns: bytes, view_src: bytes) -> bytes`
 
-Parses the optional `<!-- @params ... -->` or `@params ...` header (supporting `bytes`, `raw`,
-`slice`, `bool`, and `int`/`i64`, where `slice` expands to zero-copy `(p: bytes, p_off: int, p_len: int)`)
-from `view_src` and returns the canonical virtual `.trn.v.md` specification bytes for `<ns>` exporting
-`render(...) -> bytes` and zero-copy streaming `render_into(_d: bytes, _c: buf, ...) -> bytes`, or empty
-bytes if the `@params` header is malformed.
+Parses the optional `<!-- @params ... -->` or `@params ...` header (supporting `bytes`/`string`,
+`raw`, `slice`, `bool`, `int`/`i64`, `FormErrors`, declared `## Models` structs `ModelName`, and
+typed lists `ModelName[]`) from `view_src` and returns the canonical virtual `.trn.v.md`
+specification bytes for `<ns>` exporting `render(...) -> bytes` and zero-copy streaming
+`render_into(_d: bytes, _c: buf, ...) -> bytes`, or empty bytes if the `@params` header is
+malformed.
 
 ### `synthesize_view_module(ns: bytes, plate_dir: bytes, view_path: bytes, view_src: bytes) -> bytes`
 

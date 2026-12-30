@@ -24,7 +24,7 @@
           },
           "patterns": [
             {
-              "match": "([A-Za-z_][A-Za-z0-9_]*)\\s*(:)\\s*(bytes|raw|slice|bool|int|i64|str|string)\\b",
+              "match": "([A-Za-z_][A-Za-z0-9_]*)\\s*(:)\\s*(bytes|raw|slice|bool|int|i64|str|string|FormErrors|[A-Z][A-Za-z0-9_]*(?:\\[\\])?)",
               "captures": {
                 "1": { "name": "variable.parameter.tarmac" },
                 "2": { "name": "punctuation.separator.type.tarmac" },
@@ -42,7 +42,7 @@
           },
           "patterns": [
             {
-              "match": "([A-Za-z_][A-Za-z0-9_]*)\\s*(:)\\s*(bytes|raw|slice|bool|int|i64|str|string)\\b",
+              "match": "([A-Za-z_][A-Za-z0-9_]*)\\s*(:)\\s*(bytes|raw|slice|bool|int|i64|str|string|FormErrors|[A-Z][A-Za-z0-9_]*(?:\\[\\])?)",
               "captures": {
                 "1": { "name": "variable.parameter.tarmac" },
                 "2": { "name": "punctuation.separator.type.tarmac" },
@@ -57,7 +57,7 @@
       "patterns": [
         {
           "name": "meta.directive.path.tarmac",
-          "match": "(@(?:extends|include|asset|svg|wasm))\\s*\\(\\s*('[^']*'|\"[^\"]*\")([^)]*)\\)",
+          "match": "(@(?:extends|include|component|asset|svg|wasm))\\s*\\(\\s*('[^']*'|\"[^\"]*\")([^)]*)\\)",
           "captures": {
             "1": { "name": "keyword.control.directive.tarmac" },
             "2": { "name": "string.quoted.path.tarmac" }
@@ -86,7 +86,7 @@
         },
         {
           "name": "keyword.control.directive.tarmac",
-          "match": "@endslot\\b"
+          "match": "@(?:endslot|endcomponent)\\b"
         }
       ]
     },
@@ -104,9 +104,17 @@
         },
         {
           "name": "meta.directive.if.tarmac",
-          "match": "(@if)\\s*\\(([^)]*)\\)",
+          "match": "(@(?:if|elseif))\\s*\\(([^)]*)\\)",
           "captures": {
             "1": { "name": "keyword.control.conditional.tarmac" },
+            "2": { "name": "variable.other.tarmac" }
+          }
+        },
+        {
+          "name": "meta.directive.form.tarmac",
+          "match": "(@(?:error|invalid|checked|selected|json))\\s*\\(([^)]*)\\)",
+          "captures": {
+            "1": { "name": "support.function.builtin.tarmac" },
             "2": { "name": "variable.other.tarmac" }
           }
         },

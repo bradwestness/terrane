@@ -944,6 +944,17 @@
     (ret bytes)
     (body
       (let vraw (call cli/plate/parts::strip_bom (call std/fs/file::read_bytes full_path)))
+      ; Pure layout/component/partial fragments (under views/{layouts,components,partials}/ without @params, or containing @yield)
+      ; are expanded and type-checked at every @extends/@component/@include call site rather than as standalone modules.
+      (let is_frag_dir (or (ge (call std/core/cursor::index_of_slice full_path 0 "/views/components/") 0)
+                           (ge (call std/core/cursor::index_of_slice full_path 0 "/views/layouts/") 0)
+                           (ge (call std/core/cursor::index_of_slice full_path 0 "/views/partials/") 0)
+                           (ge (call std/core/cursor::index_of_slice full_path 0 "\\views\\components\\") 0)
+                           (ge (call std/core/cursor::index_of_slice full_path 0 "\\views\\layouts\\") 0)
+                           (ge (call std/core/cursor::index_of_slice full_path 0 "\\views\\partials\\") 0)))
+      (if (and is_frag_dir (or (lt (call std/core/cursor::index_of_slice vraw 0 "@params") 0)
+                               (ge (call std/core/cursor::index_of_slice vraw 0 "@yield") 0)))
+        (then (ret (alloc_bytes 0))))
       (let v_spec (call cli/plate/view_synth::synthesize_view_spec vns vraw))
       (if (eq (len v_spec) 0)
         (then (ret (call cli/plate/parts::err_part "malformed @params header in view '" full_path "'"))))
