@@ -1,0 +1,297 @@
+; Pure Z3-verified NodaTime-style timezone engine (`ext/time/zone`).
+; Anchored strictly on UTC Instant + IANA tz_id (never bare fixed numeric offsets).
+(module ext/time/zone
+  (use std/alloc/str_buf as sb)
+  (use std/time/datetime as dt)
+  (use ext/time/instant as inst)
+  (use ext/time/civil as civ)
+
+  (const LOCAL_UNAMBIGUOUS i64 0)
+  (const LOCAL_AMBIGUOUS i64 1)
+  (const LOCAL_SKIPPED i64 2)
+  (const LOCAL_INVALID_TZ i64 3)
+  (const RESOLVE_STRICT i64 0)
+  (const RESOLVE_LENIENT i64 1)
+  (const RESOLVE_EARLIER i64 2)
+  (const RESOLVE_LATER i64 3)
+
+  (struct ZonedDateTime
+    (field ok bool)
+    (field local civ::LocalDateTime)
+    (field offset_secs i64)
+    (field instant inst::Instant)
+    (field tz_id bytes))
+
+  (struct LocalMapping
+    (field status i64)
+    (field earlier ZonedDateTime)
+    (field later ZonedDateTime)
+    (field gap_after ZonedDateTime))
+
+  (fn invalid_zdt
+    (params)
+    (eff alloc)
+    (ens (not (get result ok)))
+    (ret ZonedDateTime)
+    (body
+      (let ldt (call civ::local_dt_new (call civ::local_date_new 0 0 0) (call civ::local_time_new 99 0 0 0)))
+      (let i0 (call inst::instant_parse_rfc3339 ""))
+      (ret (new ZonedDateTime false ldt 0 i0 ""))))
+
+  (fn zone_is_iana_id
+    (params (ref tz_id bytes))
+    (eff alloc)
+    (ret bool)
+    (body
+      (let n (len tz_id))
+      (if (eq n 0) (then (ret false)))
+      (let c0 (load_u8 tz_id 0))
+      (if (or (eq c0 43) (eq c0 45)) (then (ret false)))
+      (let off (call dt::iana_offset_secs tz_id 0))
+      (ret (ne off dt::INVALID_OFFSET))))
+
+  (fn instant_in_zone
+    (params (ref t inst::Instant) (ref tz_id bytes))
+    (eff alloc)
+    (ens (or (not (get result ok)) (and (get (get result instant) ok) (get (get result local) ok))))
+    (ret ZonedDateTime)
+    (body
+      (if (or (not (get t ok)) (not (call zone_is_iana_id tz_id))) (then (ret (call invalid_zdt))))
+      (let off (call dt::iana_offset_secs tz_id (get t unix_secs)))
+      (if (eq off dt::INVALID_OFFSET) (then (ret (call invalid_zdt))))
+      (let base (call dt::from_unix_secs (get t unix_secs) off))
+      (if (not (get base ok)) (then (ret (call invalid_zdt))))
+      (let ns (select (lt (get t nanos) 0) 0 (select (ge (get t nanos) inst::NANOS_PER_SEC) 0 (get t nanos))))
+      (let ldt (call civ::local_dt_from_parts (get base year) (get base month) (get base day)
+                                              (get base hour) (get base minute) (get base second) ns))
+      (if (not (get ldt ok)) (then (ret (call invalid_zdt))))
+      (let ci (call inst::instant_from_parts (get t unix_secs) ns))
+      (ret (new ZonedDateTime true ldt off ci tz_id))))
+
+  (fn ldt_to_local_secs
+    (params (ref ldt civ::LocalDateTime))
+    (eff)
+    (ens (and (ge result -100000000000) (le result 400000000000)))
+    (ret i64)
+    (body
+      (let days (call civ::local_date_to_epoch_days (get ldt date)))
+      (let t (get ldt time))
+      (let th (select (lt (get t hour) 0) 0 (select (gt (get t hour) 23) 0 (get t hour))))
+      (let tm (select (lt (get t minute) 0) 0 (select (gt (get t minute) 59) 0 (get t minute))))
+      (let ts (select (lt (get t second) 0) 0 (select (gt (get t second) 59) 0 (get t second))))
+      (let s (add (mul days 86400) (add (mul th 3600) (add (mul tm 60) ts))))
+      (ret (select (lt s -100000000000) -100000000000 (select (gt s 400000000000) 400000000000 s)))))
+
+  (fn find_gap_transition
+    (params (ref tz_id bytes) (val lo_in i64) (val hi_in i64) (val off_after i64))
+    (eff alloc)
+    (req (and (ge lo_in -200000000000) (le hi_in 500000000000) (le lo_in hi_in)))
+    (ens (and (ge result lo_in) (le result hi_in)))
+    (ret i64)
+    (body
+      (let_mut lo lo_in)
+      (let_mut hi hi_in)
+      (let_mut step 0)
+      (while (inv (and (ge step 0) (le step 24) (ge lo lo_in) (le hi hi_in) (le lo hi)))
+        (decreases (sub 24 step)) (and (lt lo hi) (lt step 24))
+        (let mid (add lo (div (sub hi lo) 2)))
+        (let mo (call dt::iana_offset_secs tz_id mid))
+        (if (eq mo off_after)
+          (then (set hi mid))
+          (else (set lo (add mid 1))))
+        (set step (add step 1)))
+      (ret lo)))
+
+  (fn zone_map_local
+    (params (ref ldt civ::LocalDateTime) (ref tz_id bytes))
+    (eff alloc)
+    (ens (and (ge (get result status) 0) (le (get result status) 3)))
+    (ret LocalMapping)
+    (body
+      (let inv (call invalid_zdt))
+      (if (or (not (get ldt ok)) (not (call zone_is_iana_id tz_id)))
+        (then (ret (new LocalMapping LOCAL_INVALID_TZ inv inv inv))))
+      (let ls (call ldt_to_local_secs ldt))
+      (let ns (get (get ldt time) nanos))
+      (let ob (call dt::iana_offset_secs tz_id (sub ls 86400)))
+      (let oa (call dt::iana_offset_secs tz_id (add ls 86400)))
+      (if (or (eq ob dt::INVALID_OFFSET) (eq oa dt::INVALID_OFFSET)
+              (lt ob -86400) (gt ob 86400) (lt oa -86400) (gt oa 86400))
+        (then (ret (new LocalMapping LOCAL_INVALID_TZ inv inv inv))))
+      (let ub (sub ls ob))
+      (let ua (sub ls oa))
+      (let ok_b (eq (call dt::iana_offset_secs tz_id ub) ob))
+      (let ok_a (eq (call dt::iana_offset_secs tz_id ua) oa))
+      (if (and ok_b ok_a (ne ub ua))
+        (then
+          (let e_u (select (lt ub ua) ub ua))
+          (let l_u (select (lt ub ua) ua ub))
+          (let ez (call instant_in_zone (call inst::instant_from_parts e_u ns) tz_id))
+          (let lz (call instant_in_zone (call inst::instant_from_parts l_u ns) tz_id))
+          (ret (new LocalMapping LOCAL_AMBIGUOUS ez lz inv))))
+      (if ok_b
+        (then
+          (let zb (call instant_in_zone (call inst::instant_from_parts ub ns) tz_id))
+          (ret (new LocalMapping LOCAL_UNAMBIGUOUS zb inv inv))))
+      (if ok_a
+        (then
+          (let za (call instant_in_zone (call inst::instant_from_parts ua ns) tz_id))
+          (ret (new LocalMapping LOCAL_UNAMBIGUOUS za inv inv))))
+      (let lo_s (select (lt ua ub) ua ub))
+      (let hi_s (select (lt ua ub) ub ua))
+      (let trans (call find_gap_transition tz_id lo_s hi_s oa))
+      (let gz (call instant_in_zone (call inst::instant_from_parts trans 0) tz_id))
+      (ret (new LocalMapping LOCAL_SKIPPED inv inv gz))))
+
+  (fn zone_resolve_local
+    (params (ref ldt civ::LocalDateTime) (ref tz_id bytes) (val policy i64))
+    (eff alloc)
+    (ens (or (not (get result ok)) (and (get (get result instant) ok) (get (get result local) ok))))
+    (ret ZonedDateTime)
+    (body
+      (let m (call zone_map_local ldt tz_id))
+      (let st (get m status))
+      (if (eq st LOCAL_UNAMBIGUOUS)
+        (then
+          (let e0 (get m earlier))
+          (if (and (get e0 ok) (get (get e0 instant) ok) (get (get e0 local) ok)) (then (ret e0)))
+          (ret (call invalid_zdt))))
+      (if (eq st LOCAL_AMBIGUOUS)
+        (then
+          (if (or (eq policy RESOLVE_LENIENT) (eq policy RESOLVE_EARLIER))
+            (then
+              (let e1 (get m earlier))
+              (if (and (get e1 ok) (get (get e1 instant) ok) (get (get e1 local) ok)) (then (ret e1)))))
+          (if (eq policy RESOLVE_LATER)
+            (then
+              (let l1 (get m later))
+              (if (and (get l1 ok) (get (get l1 instant) ok) (get (get l1 local) ok)) (then (ret l1)))))
+          (ret (call invalid_zdt))))
+      (if (and (eq st LOCAL_SKIPPED) (eq policy RESOLVE_LENIENT))
+        (then
+          (let g1 (get m gap_after))
+          (if (and (get g1 ok) (get (get g1 instant) ok) (get (get g1 local) ok)) (then (ret g1)))))
+      (ret (call invalid_zdt))))
+
+  (fn zone_at_strictly
+    (params (ref ldt civ::LocalDateTime) (ref tz_id bytes))
+    (eff alloc)
+    (ens (or (not (get result ok)) (and (get (get result instant) ok) (get (get result local) ok))))
+    (ret ZonedDateTime)
+    (body (ret (call zone_resolve_local ldt tz_id RESOLVE_STRICT))))
+
+  (fn zone_at_leniently
+    (params (ref ldt civ::LocalDateTime) (ref tz_id bytes))
+    (eff alloc)
+    (ens (or (not (get result ok)) (and (get (get result instant) ok) (get (get result local) ok))))
+    (ret ZonedDateTime)
+    (body (ret (call zone_resolve_local ldt tz_id RESOLVE_LENIENT))))
+
+  (fn zdt_in_zone
+    (params (ref zdt ZonedDateTime) (ref target_tz_id bytes))
+    (eff alloc)
+    (ens (or (not (get result ok)) (and (get (get result instant) ok) (get (get result local) ok))))
+    (ret ZonedDateTime)
+    (body
+      (if (not (get zdt ok)) (then (ret (call invalid_zdt))))
+      (ret (call instant_in_zone (get zdt instant) target_tz_id))))
+
+  (fn zdt_plus_days
+    (params (ref zdt ZonedDateTime) (val delta_days i64) (val policy i64))
+    (eff alloc)
+    (ens (or (not (get result ok)) (and (get (get result instant) ok) (get (get result local) ok))))
+    (ret ZonedDateTime)
+    (body
+      (if (not (get zdt ok)) (then (ret (call invalid_zdt))))
+      (let nd (call civ::local_date_plus_days (get (get zdt local) date) delta_days))
+      (let nldt (call civ::local_dt_new nd (get (get zdt local) time)))
+      (ret (call zone_resolve_local nldt (get zdt tz_id) policy))))
+
+  (fn zdt_plus_months
+    (params (ref zdt ZonedDateTime) (val delta_months i64) (val policy i64))
+    (eff alloc)
+    (ens (or (not (get result ok)) (and (get (get result instant) ok) (get (get result local) ok))))
+    (ret ZonedDateTime)
+    (body
+      (if (not (get zdt ok)) (then (ret (call invalid_zdt))))
+      (let nldt (call civ::local_dt_plus_months (get zdt local) delta_months))
+      (ret (call zone_resolve_local nldt (get zdt tz_id) policy))))
+
+  (fn zdt_plus_duration
+    (params (ref zdt ZonedDateTime) (ref dur inst::Duration))
+    (eff alloc)
+    (ens (or (not (get result ok)) (and (get (get result instant) ok) (get (get result local) ok))))
+    (ret ZonedDateTime)
+    (body
+      (if (not (get zdt ok)) (then (ret (call invalid_zdt))))
+      (let ni (call inst::instant_plus (get zdt instant) dur))
+      (ret (call instant_in_zone ni (get zdt tz_id)))))
+
+  (fn push_off_hm
+    (params (mut b sb::StrBuf) (val offset_secs i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (if (eq offset_secs 0) (then (do (call sb::str_buf_push_u8 b 90)) (ret unit)))
+      (let cl (select (lt offset_secs -86340) -86340 (select (gt offset_secs 86340) 86340 offset_secs)))
+      (let neg (lt cl 0))
+      (let mag (select neg (sub 0 cl) cl))
+      (let oh (div mag 3600))
+      (let om (div (rem mag 3600) 60))
+      (do (call sb::str_buf_push_u8 b (select neg 45 43)))
+      (do (call sb::str_buf_push_u8 b (add 48 (div oh 10))))
+      (do (call sb::str_buf_push_u8 b (add 48 (rem oh 10))))
+      (do (call sb::str_buf_push_u8 b 58))
+      (do (call sb::str_buf_push_u8 b (add 48 (div om 10))))
+      (do (call sb::str_buf_push_u8 b (add 48 (rem om 10))))
+      (ret unit)))
+
+  (fn zdt_format_iso
+    (params (ref zdt ZonedDateTime))
+    (eff alloc)
+    (ens (and (implies (not (get zdt ok)) (eq (len result) 0))
+              (implies (and (get zdt ok) (get (get zdt local) ok) (gt (len (get zdt tz_id)) 0))
+                       (ge (len result) 22))))
+    (ret bytes)
+    (body
+      (if (not (get zdt ok)) (then (ret "")))
+      (let ldt (get zdt local))
+      (let tz (get zdt tz_id))
+      (if (or (not (get ldt ok)) (eq (len tz) 0)) (then (ret "")))
+      (let ls (call civ::local_dt_format ldt))
+      (if (lt (len ls) 19) (then (ret "1970-01-01T00:00:00Z[UTC]")))
+      (let b (call sb::str_buf_new 64))
+      (do (call sb::str_buf_push_bytes b ls))
+      (do (call push_off_hm b (get zdt offset_secs)))
+      (do (call sb::str_buf_push_u8 b 91))
+      (do (call sb::str_buf_push_bytes b tz))
+      (do (call sb::str_buf_push_u8 b 93))
+      (let out (call sb::str_buf_finish b))
+      (if (lt (len out) 22) (then (ret "1970-01-01T00:00:00Z[UTC]")))
+      (ret out)))
+
+  (fn zdt_parse_iso
+    (params (ref s bytes))
+    (eff alloc)
+    (ens (or (not (get result ok)) (and (get (get result instant) ok) (get (get result local) ok))))
+    (ret ZonedDateTime)
+    (body
+      (let n (len s))
+      (if (or (lt n 23) (ne (load_u8 s (sub n 1)) 93)) (then (ret (call invalid_zdt))))
+      (let_mut lb -1)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n) (ge lb -1) (lt lb n))) (decreases (sub n i)) (lt i n)
+        (if (eq (load_u8 s i) 91) (then (set lb i) (break)))
+        (set i (add i 1)))
+      (if (or (lt lb 20) (ge (add lb 1) (sub n 1))) (then (ret (call invalid_zdt))))
+      (let rfc_part (subslice_bytes s 0 lb))
+      (let tz_id (subslice_bytes s (add lb 1) (sub (sub n 1) (add lb 1))))
+      (if (not (call zone_is_iana_id tz_id)) (then (ret (call invalid_zdt))))
+      (let parsed (call dt::parse_rfc3339 rfc_part))
+      (if (not (get parsed ok)) (then (ret (call invalid_zdt))))
+      (let ti (call inst::instant_from_parts (get parsed unix_secs) (get parsed nanos)))
+      (let z (call instant_in_zone ti tz_id))
+      (if (or (not (get z ok)) (ne (get z offset_secs) (get parsed offset_secs)))
+        (then (ret (call invalid_zdt))))
+      (ret z)))
+)

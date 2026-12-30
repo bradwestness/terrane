@@ -55,6 +55,7 @@ Wasm ceiling.
 - `ext/odata`
 - `ext/slipform`
 - `ext/quic`
+- `ext/time`
 
 ## Limits
 - Wasm size: <= 352 KB

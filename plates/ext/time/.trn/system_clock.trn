@@ -1,0 +1,34 @@
+; Capability-scoped NodaTime SystemClock bridge (`ext/time/system_clock`).
+(module ext/time/system_clock
+  (use std/time/clock as clk)
+  (use ext/time/instant as inst)
+  (use ext/time/civil as civ)
+  (use ext/time/zone as zn)
+
+  (fn clock_now_instant
+    (params)
+    (eff alloc clock)
+    (ens (and (get result ok) (ge (get result nanos) 0) (lt (get result nanos) inst::NANOS_PER_SEC)))
+    (ret inst::Instant)
+    (body (ret (call inst::instant_from_unix_ns (call clk::now_ns)))))
+
+  (fn clock_now_in_zone
+    (params (ref tz_id bytes))
+    (eff alloc clock)
+    (ens (or (not (get result ok)) (and (get (get result instant) ok) (get (get result local) ok))))
+    (ret zn::ZonedDateTime)
+    (body (ret (call zn::instant_in_zone (call clock_now_instant) tz_id))))
+
+  (fn clock_today_in_zone
+    (params (ref tz_id bytes))
+    (eff alloc clock)
+    (ens (or (not (get result ok)) (and (ge (get result year) 1) (le (get result year) 9999))))
+    (ret civ::LocalDate)
+    (body
+      (let z (call clock_now_in_zone tz_id))
+      (if (not (get z ok)) (then (ret (call civ::local_date_new 0 0 0))))
+      (let d (get (get z local) date))
+      (if (or (not (get d ok)) (lt (get d year) 1) (gt (get d year) 9999))
+        (then (ret (call civ::local_date_new 0 0 0))))
+      (ret d)))
+)

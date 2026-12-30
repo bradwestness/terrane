@@ -1,0 +1,377 @@
+; Pure Z3-verified timeline primitives: Duration, Instant, Interval (`ext/time/instant`).
+(module ext/time/instant
+  (use std/alloc/str_buf as sb)
+  (use std/time/datetime as dt)
+
+  (const NANOS_PER_SEC i64 1000000000)
+  (const SECS_PER_MIN i64 60)
+  (const SECS_PER_HOUR i64 3600)
+  (const SECS_PER_DAY i64 86400)
+  (const MAX_SECS i64 4000000000000)
+  (const MIN_SECS i64 -4000000000000)
+
+  (struct Duration
+    (field secs i64)
+    (field nanos i64))
+
+  (struct DurationResult
+    (field ok bool)
+    (field value Duration))
+
+  (struct Instant
+    (field ok bool)
+    (field unix_secs i64)
+    (field nanos i64))
+
+  (struct Interval
+    (field ok bool)
+    (field start Instant)
+    (field end Instant))
+
+  (fn clamp_secs
+    (params (val s i64))
+    (eff)
+    (ens (and (ge result MIN_SECS) (le result MAX_SECS)
+              (implies (and (ge s MIN_SECS) (le s MAX_SECS)) (eq result s))))
+    (ret i64)
+    (body
+      (ret (select (lt s MIN_SECS) MIN_SECS (select (gt s MAX_SECS) MAX_SECS s)))))
+
+  (fn duration_zero
+    (params)
+    (eff alloc)
+    (ens (and (eq (get result secs) 0) (eq (get result nanos) 0)))
+    (ret Duration)
+    (body (ret (new Duration 0 0))))
+
+  (fn duration_from_parts
+    (params (val secs i64) (val nanos i64))
+    (eff alloc)
+    (ens (and (ge (get result nanos) 0) (lt (get result nanos) NANOS_PER_SEC)))
+    (ret Duration)
+    (body
+      (let q (div nanos NANOS_PER_SEC))
+      (let r (rem nanos NANOS_PER_SEC))
+      (let_mut adj_q q)
+      (let_mut adj_r r)
+      (if (lt adj_r 0)
+        (then
+          (set adj_r (add adj_r NANOS_PER_SEC))
+          (set adj_q (sub adj_q 1))))
+      (let s0 (call clamp_secs secs))
+      (let q0 (call clamp_secs adj_q))
+      (let s1 (call clamp_secs (add s0 q0)))
+      (ret (new Duration s1 adj_r))))
+
+  (fn duration_from_nanos
+    (params (val ns i64))
+    (eff alloc)
+    (ens (and (ge (get result nanos) 0) (lt (get result nanos) NANOS_PER_SEC)))
+    (ret Duration)
+    (body (ret (call duration_from_parts 0 ns))))
+
+  (fn duration_from_millis
+    (params (val ms i64))
+    (eff alloc)
+    (ens (and (ge (get result nanos) 0) (lt (get result nanos) NANOS_PER_SEC)))
+    (ret Duration)
+    (body
+      (let s (div ms 1000))
+      (let rem_ms (rem ms 1000))
+      (ret (call duration_from_parts s (mul rem_ms 1000000)))))
+
+  (fn duration_from_secs
+    (params (val s i64))
+    (eff alloc)
+    (ens (eq (get result nanos) 0))
+    (ret Duration)
+    (body (ret (new Duration (call clamp_secs s) 0))))
+
+  (fn duration_from_mins
+    (params (val m i64))
+    (eff alloc)
+    (ens (eq (get result nanos) 0))
+    (ret Duration)
+    (body
+      (let lim 60000000000)
+      (let cm (select (lt m (sub 0 lim)) (sub 0 lim) (select (gt m lim) lim m)))
+      (ret (new Duration (call clamp_secs (mul cm SECS_PER_MIN)) 0))))
+
+  (fn duration_from_hours
+    (params (val h i64))
+    (eff alloc)
+    (ens (eq (get result nanos) 0))
+    (ret Duration)
+    (body
+      (let lim 1000000000)
+      (let ch (select (lt h (sub 0 lim)) (sub 0 lim) (select (gt h lim) lim h)))
+      (ret (new Duration (call clamp_secs (mul ch SECS_PER_HOUR)) 0))))
+
+  (fn duration_from_days
+    (params (val d i64))
+    (eff alloc)
+    (ens (eq (get result nanos) 0))
+    (ret Duration)
+    (body
+      (let lim 40000000)
+      (let cd (select (lt d (sub 0 lim)) (sub 0 lim) (select (gt d lim) lim d)))
+      (ret (new Duration (call clamp_secs (mul cd SECS_PER_DAY)) 0))))
+
+  (fn duration_add
+    (params (ref a Duration) (ref b Duration))
+    (eff alloc)
+    (ens (and (ge (get result nanos) 0) (lt (get result nanos) NANOS_PER_SEC)))
+    (ret Duration)
+    (body
+      (let s (add (call clamp_secs (get a secs)) (call clamp_secs (get b secs))))
+      (let na (select (lt (get a nanos) 0) 0 (select (ge (get a nanos) NANOS_PER_SEC) 0 (get a nanos))))
+      (let nb (select (lt (get b nanos) 0) 0 (select (ge (get b nanos) NANOS_PER_SEC) 0 (get b nanos))))
+      (ret (call duration_from_parts s (add na nb)))))
+
+  (fn duration_neg
+    (params (ref d Duration))
+    (eff alloc)
+    (ens (and (ge (get result nanos) 0) (lt (get result nanos) NANOS_PER_SEC)))
+    (ret Duration)
+    (body
+      (let s (call clamp_secs (get d secs)))
+      (let ns (select (lt (get d nanos) 0) 0 (select (ge (get d nanos) NANOS_PER_SEC) 0 (get d nanos))))
+      (if (eq ns 0) (then (ret (new Duration (sub 0 s) 0))))
+      (ret (new Duration (sub (sub 0 s) 1) (sub NANOS_PER_SEC ns)))))
+
+  (fn duration_sub
+    (params (ref a Duration) (ref b Duration))
+    (eff alloc)
+    (ens (and (ge (get result nanos) 0) (lt (get result nanos) NANOS_PER_SEC)))
+    (ret Duration)
+    (body
+      (let nb (call duration_neg b))
+      (ret (call duration_add a nb))))
+
+  (fn duration_abs
+    (params (ref d Duration))
+    (eff alloc)
+    (ens (and (ge (get result secs) 0) (ge (get result nanos) 0) (lt (get result nanos) NANOS_PER_SEC)))
+    (ret Duration)
+    (body
+      (let s (call clamp_secs (get d secs)))
+      (let ns (select (lt (get d nanos) 0) 0 (select (ge (get d nanos) NANOS_PER_SEC) 0 (get d nanos))))
+      (if (ge s 0) (then (ret (new Duration s ns))))
+      (if (eq ns 0) (then (ret (new Duration (sub 0 s) 0))))
+      (ret (new Duration (sub (sub 0 s) 1) (sub NANOS_PER_SEC ns)))))
+
+  (fn duration_scale
+    (params (ref d Duration) (val factor i64))
+    (eff alloc)
+    (ens (and (ge (get result nanos) 0) (lt (get result nanos) NANOS_PER_SEC)))
+    (ret Duration)
+    (body
+      (if (eq factor 0) (then (ret (call duration_zero))))
+      (let flim 1000000)
+      (let f (select (lt factor (sub 0 flim)) (sub 0 flim) (select (gt factor flim) flim factor)))
+      (let s (call clamp_secs (get d secs)))
+      (let ns (select (lt (get d nanos) 0) 0 (select (ge (get d nanos) NANOS_PER_SEC) 0 (get d nanos))))
+      (let slim 3000000)
+      (let cs (select (lt s (sub 0 slim)) (sub 0 slim) (select (gt s slim) slim s)))
+      (let ns_prod (mul ns f))
+      (ret (call duration_from_parts (mul cs f) ns_prod))))
+
+  (fn duration_cmp
+    (params (ref a Duration) (ref b Duration))
+    (eff)
+    (ens (and (ge result -1) (le result 1)
+              (implies (lt (get a secs) (get b secs)) (eq result -1))
+              (implies (gt (get a secs) (get b secs)) (eq result 1))))
+    (ret i64)
+    (body
+      (let as0 (get a secs)) (let bs0 (get b secs))
+      (if (lt as0 bs0) (then (ret -1)))
+      (if (gt as0 bs0) (then (ret 1)))
+      (let an (get a nanos)) (let bn (get b nanos))
+      (if (lt an bn) (then (ret -1)))
+      (if (gt an bn) (then (ret 1)))
+      (ret 0)))
+
+  (fn duration_total_secs
+    (params (ref d Duration))
+    (eff)
+    (ens (and (ge result MIN_SECS) (le result MAX_SECS)
+              (implies (and (ge (get d secs) 0) (le (get d secs) MAX_SECS)) (eq result (get d secs)))))
+    (ret i64)
+    (body
+      (let s (call clamp_secs (get d secs)))
+      (let ns (select (lt (get d nanos) 0) 0 (select (ge (get d nanos) NANOS_PER_SEC) 0 (get d nanos))))
+      (if (and (lt s 0) (gt ns 0)) (then (ret (add s 1))))
+      (ret s)))
+
+  (fn duration_total_millis
+    (params (ref d Duration))
+    (eff)
+    (ens (and (ge result -4000000000000999) (le result 4000000000000999)
+              (implies (and (ge (get d secs) 0) (le (get d secs) 1000000) (eq (get d nanos) 0))
+                       (eq result (mul (get d secs) 1000)))))
+    (ret i64)
+    (body
+      (let s (call clamp_secs (get d secs)))
+      (let ns (select (lt (get d nanos) 0) 0 (select (ge (get d nanos) NANOS_PER_SEC) 0 (get d nanos))))
+      (if (lt s 0)
+        (then
+          (if (eq ns 0) (then (ret (mul s 1000))))
+          (let abs_s (sub (sub 0 s) 1))
+          (let abs_ns (sub NANOS_PER_SEC ns))
+          (let abs_ms (add (mul abs_s 1000) (div abs_ns 1000000)))
+          (ret (sub 0 abs_ms))))
+      (ret (add (mul s 1000) (div ns 1000000)))))
+
+  (fn push_frac_trimmed
+    (params (mut b sb::StrBuf) (val nanos i64))
+    (eff alloc)
+    (req (and (gt nanos 0) (lt nanos NANOS_PER_SEC)))
+    (ret unit)
+    (body
+      (let tmp (alloc_bytes 9))
+      (let_mut v nanos)
+      (let_mut i 8)
+      (while (inv (and (ge i -1) (le i 8) (ge v 0))) (decreases (add i 1)) (ge i 0)
+        (store_u8 tmp i (add 48 (rem v 10)))
+        (set v (div v 10))
+        (set i (sub i 1)))
+      (let_mut end 9)
+      (while (inv (and (ge end 1) (le end 9))) (decreases end)
+        (and (gt end 1) (eq (load_u8 tmp (sub end 1)) 48))
+        (set end (sub end 1)))
+      (do (call sb::str_buf_push_u8 b 46))
+      (do (call sb::str_buf_push_slice b tmp 0 end))
+      (ret unit)))
+
+  (fn duration_format_iso
+    (params (ref d Duration))
+    (eff alloc)
+    (ens (ge (len result) 4))
+    (ret bytes)
+    (body
+      (let s0 (call clamp_secs (get d secs)))
+      (let n0 (select (lt (get d nanos) 0) 0 (select (ge (get d nanos) NANOS_PER_SEC) 0 (get d nanos))))
+      (if (and (eq s0 0) (eq n0 0)) (then (ret "PT0S")))
+      (let neg (lt s0 0))
+      (let mag (call duration_abs d))
+      (let ms (get mag secs))
+      (let mn (get mag nanos))
+      (let days (div ms SECS_PER_DAY))
+      (let rem1 (rem ms SECS_PER_DAY))
+      (let hrs (div rem1 SECS_PER_HOUR))
+      (let rem2 (rem rem1 SECS_PER_HOUR))
+      (let mins (div rem2 SECS_PER_MIN))
+      (let secs (rem rem2 SECS_PER_MIN))
+      (let b (call sb::str_buf_new 48))
+      (if neg (then (do (call sb::str_buf_push_u8 b 45))))
+      (do (call sb::str_buf_push_u8 b 80))
+      (if (gt days 0)
+        (then
+          (do (call sb::str_buf_push_i64 b days))
+          (do (call sb::str_buf_push_u8 b 68))))
+      (if (or (gt hrs 0) (gt mins 0) (gt secs 0) (gt mn 0))
+        (then
+          (do (call sb::str_buf_push_u8 b 84))
+          (if (gt hrs 0)
+            (then (do (call sb::str_buf_push_i64 b hrs)) (do (call sb::str_buf_push_u8 b 72))))
+          (if (gt mins 0)
+            (then (do (call sb::str_buf_push_i64 b mins)) (do (call sb::str_buf_push_u8 b 77))))
+          (if (or (gt secs 0) (gt mn 0))
+            (then
+              (do (call sb::str_buf_push_i64 b secs))
+              (if (gt mn 0) (then (do (call push_frac_trimmed b mn))))
+              (do (call sb::str_buf_push_u8 b 83))))))
+      (let out (call sb::str_buf_finish b))
+      (if (lt (len out) 4) (then (ret "PT0S")))
+      (ret out)))
+
+  (fn parse_uint_adv
+    (params (ref s bytes) (val pos i64) (val n i64) (mut out_val buf))
+    (eff)
+    (req (and (ge pos 0) (le pos n) (le n (len s)) (ge (len out_val) 1)))
+    (ens (and (ge result pos) (le result n)))
+    (ret i64)
+    (body
+      (let_mut i pos)
+      (let_mut acc 0)
+      (while (inv (and (ge i pos) (le i n) (ge acc 0) (le acc 1000000000000))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 s i))
+        (if (or (lt c 48) (gt c 57)) (then (break)))
+        (if (lt acc 100000000000) (then (set acc (add (mul acc 10) (sub c 48)))))
+        (set i (add i 1)))
+      (store out_val 0 acc)
+      (ret i)))
+
+  (fn duration_parse_iso
+    (params (ref s bytes))
+    (eff alloc)
+    (ens (and (ge (get (get result value) nanos) 0) (lt (get (get result value) nanos) NANOS_PER_SEC)))
+    (ret DurationResult)
+    (body
+      (let n (len s))
+      (if (lt n 3) (then (ret (new DurationResult false (call duration_zero)))))
+      (let_mut pos 0)
+      (let_mut neg false)
+      (let c0 (load_u8 s 0))
+      (if (eq c0 45) (then (set neg true) (set pos 1))
+        (else (if (eq c0 43) (then (set pos 1)))))
+      (if (or (ge pos n) (ne (load_u8 s pos) 80)) (then (ret (new DurationResult false (call duration_zero)))))
+      (set pos (add pos 1))
+      (let_mut in_time false)
+      (let_mut any_part false)
+      (let_mut total_secs 0)
+      (let_mut nanos 0)
+      (let vbuf (alloc 1))
+      (while (inv (and (ge pos 1) (le pos n) (ge nanos 0) (lt nanos NANOS_PER_SEC)
+                       (ge total_secs MIN_SECS) (le total_secs MAX_SECS)))
+        (decreases (sub n pos)) (lt pos n)
+        (let ch (load_u8 s pos))
+        (if (eq ch 84)
+          (then
+            (if in_time (then (ret (new DurationResult false (call duration_zero)))))
+            (set in_time true)
+            (set pos (add pos 1)))
+          (else
+            (let p2 (call parse_uint_adv s pos n vbuf))
+            (if (or (eq p2 pos) (ge p2 n)) (then (ret (new DurationResult false (call duration_zero)))))
+            (let v (load vbuf 0))
+            (let_mut unit_pos p2)
+            (let_mut frac_ns 0)
+            (if (and in_time (eq (load_u8 s p2) 46))
+              (then
+                (set unit_pos (add p2 1))
+                (let_mut scale 100000000)
+                (let_mut fcnt 0)
+                (while (inv (and (ge unit_pos (add p2 1)) (le unit_pos n) (ge fcnt 0) (le fcnt unit_pos)
+                                 (ge frac_ns 0) (lt frac_ns NANOS_PER_SEC) (ge scale 0) (le scale 100000000)))
+                  (decreases (sub n unit_pos)) (lt unit_pos n)
+                  (let fc (load_u8 s unit_pos))
+                  (if (or (lt fc 48) (gt fc 57)) (then (break)))
+                  (if (gt scale 0)
+                    (then
+                      (let dv (mul (sub fc 48) scale))
+                      (if (lt (add frac_ns dv) NANOS_PER_SEC) (then (set frac_ns (add frac_ns dv))))
+                      (set scale (div scale 10))))
+                  (set fcnt (add fcnt 1))
+                  (set unit_pos (add unit_pos 1)))
+                (if (or (eq fcnt 0) (ge unit_pos n)) (then (ret (new DurationResult false (call duration_zero)))))))
+            (let uch (load_u8 s unit_pos))
+            (let cv (select (lt v 0) 0 (select (gt v 40000000) 40000000 v)))
+            (if (and (not in_time) (eq uch 68))
+              (then (set total_secs (call clamp_secs (add total_secs (mul cv SECS_PER_DAY)))))
+              (else (if (and in_time (eq uch 72) (eq frac_ns 0))
+                (then (set total_secs (call clamp_secs (add total_secs (mul cv SECS_PER_HOUR)))))
+                (else (if (and in_time (eq uch 77) (eq frac_ns 0))
+                  (then (set total_secs (call clamp_secs (add total_secs (mul cv SECS_PER_MIN)))))
+                  (else (if (and in_time (eq uch 83))
+                    (then (set total_secs (call clamp_secs (add total_secs cv))) (set nanos frac_ns))
+                    (else (ret (new DurationResult false (call duration_zero)))))))))))
+            (set any_part true)
+            (set pos (add unit_pos 1)))))
+      (if (not any_part) (then (ret (new DurationResult false (call duration_zero)))))
+      (let d (call duration_from_parts total_secs nanos))
+      (if neg (then (ret (new DurationResult true (call duration_neg d)))))
+      (ret (new DurationResult true d))))
+
+)

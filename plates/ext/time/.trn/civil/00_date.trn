@@ -1,0 +1,323 @@
+; Pure Z3-verified NodaTime-style civil calendar types & date arithmetic (`ext/time/civil` part 1).
+(module ext/time/civil
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/text/str as tstr)
+  (use std/time/datetime as dt)
+  (use ext/time/instant as inst)
+
+  (const DOW_SUN i64 0)
+  (const DOW_MON i64 1)
+  (const DOW_TUE i64 2)
+  (const DOW_WED i64 3)
+  (const DOW_THU i64 4)
+  (const DOW_FRI i64 5)
+  (const DOW_SAT i64 6)
+  (const ISO_MON i64 1)
+  (const ISO_SUN i64 7)
+  (const NANOS_PER_DAY i64 86400000000000)
+
+  (struct LocalDate
+    (field ok bool)
+    (field year i64)
+    (field month i64)
+    (field day i64))
+
+  (struct IsoWeekDate
+    (field ok bool)
+    (field week_year i64)
+    (field week i64)
+    (field iso_dow i64))
+
+  (struct LocalTime
+    (field ok bool)
+    (field hour i64)
+    (field minute i64)
+    (field second i64)
+    (field nanos i64))
+
+  (struct LocalDateTime
+    (field ok bool)
+    (field date LocalDate)
+    (field time LocalTime))
+
+  (struct Period
+    (field ok bool)
+    (field years i64)
+    (field months i64)
+    (field days i64)
+    (field hours i64)
+    (field minutes i64)
+    (field seconds i64)
+    (field nanos i64))
+
+  (struct DateInterval
+    (field ok bool)
+    (field start LocalDate)
+    (field end LocalDate))
+
+  (fn invalid_date
+    (params)
+    (eff alloc)
+    (ens (not (get result ok)))
+    (ret LocalDate)
+    (body (ret (new LocalDate false 1970 1 1))))
+
+  (fn push_2d
+    (params (mut b sb::StrBuf) (val v i64))
+    (eff alloc)
+    (req (and (ge v 0) (le v 99)))
+    (ret unit)
+    (body
+      (do (call sb::str_buf_push_u8 b (add 48 (div v 10))))
+      (do (call sb::str_buf_push_u8 b (add 48 (rem v 10))))
+      (ret unit)))
+
+  (fn push_4d
+    (params (mut b sb::StrBuf) (val v i64))
+    (eff alloc)
+    (req (and (ge v 0) (le v 9999)))
+    (ret unit)
+    (body
+      (do (call sb::str_buf_push_u8 b (add 48 (div v 1000))))
+      (do (call sb::str_buf_push_u8 b (add 48 (rem (div v 100) 10))))
+      (do (call sb::str_buf_push_u8 b (add 48 (rem (div v 10) 10))))
+      (do (call sb::str_buf_push_u8 b (add 48 (rem v 10))))
+      (ret unit)))
+
+  (fn parse_fixed_digits
+    (params (ref s bytes) (val off i64) (val cnt i64))
+    (eff)
+    (req (and (ge off 0) (ge cnt 1) (le cnt 4) (le (add off cnt) (len s))))
+    (ens (and (ge result -1) (le result 9999)))
+    (ret i64)
+    (body
+      (let_mut acc 0)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i cnt) (ge acc 0) (le acc 9999))) (decreases (sub cnt i)) (lt i cnt)
+        (let ch (load_u8 s (add off i)))
+        (if (or (lt ch 48) (gt ch 57)) (then (ret -1)))
+        (if (gt acc 999) (then (ret -1)))
+        (set acc (add (mul acc 10) (sub ch 48)))
+        (set i (add i 1)))
+      (ret acc)))
+
+  (fn local_date_new
+    (params (val year i64) (val month i64) (val day i64))
+    (eff alloc)
+    (ens (or (not (get result ok))
+             (and (ge (get result year) 1) (le (get result year) 9999)
+                  (ge (get result month) 1) (le (get result month) 12)
+                  (ge (get result day) 1) (le (get result day) 31)
+                  (eq (get result year) year) (eq (get result month) month) (eq (get result day) day))))
+    (ret LocalDate)
+    (body
+      (if (or (lt year 1) (gt year 9999) (lt month 1) (gt month 12)) (then (ret (call invalid_date))))
+      (let dim (call dt::days_in_month year month))
+      (if (or (lt day 1) (gt day dim)) (then (ret (call invalid_date))))
+      (ret (new LocalDate true year month day))))
+
+  (fn local_date_from_epoch_days
+    (params (val days i64))
+    (eff alloc)
+    (ens (or (not (get result ok))
+             (and (ge (get result year) 1) (le (get result year) 9999)
+                  (ge (get result month) 1) (le (get result month) 12)
+                  (ge (get result day) 1) (le (get result day) 31))))
+    (ret LocalDate)
+    (body
+      (if (or (lt days -719162) (gt days 2932896)) (then (ret (call invalid_date))))
+      (let d0 (call dt::from_unix_secs (mul days 86400) 0))
+      (if (not (get d0 ok)) (then (ret (call invalid_date))))
+      (ret (call local_date_new (get d0 year) (get d0 month) (get d0 day)))))
+
+  (fn local_date_to_epoch_days
+    (params (ref d LocalDate))
+    (eff)
+    (ens (and (implies (not (get d ok)) (eq result 0)) (ge result -1000000) (le result 4000000)
+              (implies (and (get d ok) (eq (get d year) 1970) (eq (get d month) 1) (eq (get d day) 1)) (eq result 0))
+              (implies (and (get d ok) (eq (get d year) 1970) (eq (get d month) 1) (eq (get d day) 2)) (eq result 1))
+              (implies (and (get d ok) (eq (get d year) 1970) (eq (get d month) 1) (eq (get d day) 3)) (eq result 2))))
+    (ret i64)
+    (body
+      (if (not (get d ok)) (then (ret 0)))
+      (let yr (get d year)) (let mo (get d month)) (let dy (get d day))
+      (if (or (lt yr 1) (gt yr 9999) (lt mo 1) (gt mo 12) (lt dy 1) (gt dy 31)) (then (ret 0)))
+      (let y (select (le mo 2) (sub yr 1) yr))
+      (let era (div (select (ge y 0) y (sub y 399)) 400))
+      (let yoe (sub y (mul era 400)))
+      (let mp (select (gt mo 2) (sub mo 3) (add mo 9)))
+      (let doy (add (div (add (mul 153 mp) 2) 5) (sub dy 1)))
+      (let doe (add (sub (add (mul yoe 365) (div yoe 4)) (div yoe 100)) doy))
+      (ret (sub (add (mul era 146097) doe) 719468))))
+
+  (fn local_date_parse
+    (params (ref s bytes))
+    (eff alloc)
+    (ens (or (not (get result ok))
+             (and (ge (get result year) 1) (le (get result year) 9999)
+                  (ge (get result month) 1) (le (get result month) 12)
+                  (ge (get result day) 1) (le (get result day) 31))))
+    (ret LocalDate)
+    (body
+      (if (ne (len s) 10) (then (ret (call invalid_date))))
+      (if (or (ne (load_u8 s 4) 45) (ne (load_u8 s 7) 45)) (then (ret (call invalid_date))))
+      (let yr (call parse_fixed_digits s 0 4))
+      (let mo (call parse_fixed_digits s 5 2))
+      (let dy (call parse_fixed_digits s 8 2))
+      (ret (call local_date_new yr mo dy))))
+
+  (fn local_date_format
+    (params (ref d LocalDate))
+    (eff alloc)
+    (ens (and (implies (not (get d ok)) (eq (len result) 0))
+              (implies (and (get d ok) (ge (get d year) 1) (le (get d year) 9999)
+                            (ge (get d month) 1) (le (get d month) 12)
+                            (ge (get d day) 1) (le (get d day) 31))
+                       (eq (len result) 10))
+              (or (eq (len result) 0) (eq (len result) 10))))
+    (ret bytes)
+    (body
+      (if (not (get d ok)) (then (ret "")))
+      (let yr (get d year)) (let mo (get d month)) (let dy (get d day))
+      (if (or (lt yr 1) (gt yr 9999) (lt mo 1) (gt mo 12) (lt dy 1) (gt dy 31)) (then (ret "")))
+      (let b (call sb::str_buf_new 16))
+      (do (call push_4d b yr))
+      (do (call sb::str_buf_push_u8 b 45))
+      (do (call push_2d b mo))
+      (do (call sb::str_buf_push_u8 b 45))
+      (do (call push_2d b dy))
+      (let out (call sb::str_buf_finish b))
+      (if (ne (len out) 10) (then (ret "1970-01-01")))
+      (ret out)))
+
+  (fn local_date_cmp
+    (params (ref a LocalDate) (ref b LocalDate))
+    (eff)
+    (ens (and (ge result -1) (le result 1)
+              (implies (lt (get a year) (get b year)) (eq result -1))
+              (implies (gt (get a year) (get b year)) (eq result 1))
+              (implies (and (eq (get a year) (get b year)) (eq (get a month) (get b month)) (lt (get a day) (get b day))) (eq result -1))))
+    (ret i64)
+    (body
+      (if (lt (get a year) (get b year)) (then (ret -1)))
+      (if (gt (get a year) (get b year)) (then (ret 1)))
+      (if (lt (get a month) (get b month)) (then (ret -1)))
+      (if (gt (get a month) (get b month)) (then (ret 1)))
+      (if (lt (get a day) (get b day)) (then (ret -1)))
+      (if (gt (get a day) (get b day)) (then (ret 1)))
+      (ret 0)))
+
+  (fn local_date_day_of_week
+    (params (ref d LocalDate))
+    (eff)
+    (ens (and (implies (not (get d ok)) (eq result -1))
+              (implies (get d ok) (and (ge result 0) (le result 6)))
+              (implies (and (get d ok) (eq (get d year) 1970) (eq (get d month) 1) (eq (get d day) 1)) (eq result 4))
+              (implies (and (get d ok) (eq (get d year) 1970) (eq (get d month) 1) (eq (get d day) 3)) (eq result 6))))
+    (ret i64)
+    (body
+      (if (not (get d ok)) (then (ret -1)))
+      (let days (call local_date_to_epoch_days d))
+      (let r (rem (add days 4) 7))
+      (ret (select (lt r 0) (add r 7) r))))
+
+  (fn local_date_iso_dow
+    (params (ref d LocalDate))
+    (eff)
+    (ens (and (implies (not (get d ok)) (eq result 0))
+              (implies (get d ok) (and (ge result 1) (le result 7)))))
+    (ret i64)
+    (body
+      (let dow (call local_date_day_of_week d))
+      (if (lt dow 0) (then (ret 0)))
+      (ret (select (eq dow 0) 7 dow))))
+
+  (fn local_date_day_of_year
+    (params (ref d LocalDate))
+    (eff)
+    (ens (and (implies (not (get d ok)) (eq result 0))
+              (implies (and (get d ok) (ge (get d year) 1) (le (get d year) 9999)
+                            (ge (get d month) 1) (le (get d month) 12)
+                            (ge (get d day) 1) (le (get d day) 31))
+                       (ge result 1))
+              (ge result 0) (le result 366)))
+    (ret i64)
+    (body
+      (if (not (get d ok)) (then (ret 0)))
+      (let yr (get d year)) (let mo (get d month)) (let dy (get d day))
+      (if (or (lt yr 1) (gt yr 9999) (lt mo 1) (gt mo 12) (lt dy 1) (gt dy 31)) (then (ret 0)))
+      (let doy (call dt::day_of_year yr mo dy))
+      (ret (select (lt doy 1) 1 (select (gt doy 366) 366 doy)))))
+
+  (fn local_date_plus_days
+    (params (ref d LocalDate) (val delta_days i64))
+    (eff alloc)
+    (ens (or (not (get result ok))
+             (and (ge (get result year) 1) (le (get result year) 9999)
+                  (ge (get result month) 1) (le (get result month) 12)
+                  (ge (get result day) 1) (le (get result day) 31))))
+    (ret LocalDate)
+    (body
+      (if (not (get d ok)) (then (ret (call invalid_date))))
+      (if (or (lt delta_days -4000000) (gt delta_days 4000000)) (then (ret (call invalid_date))))
+      (let ed (call dt::days_from_civil (get d year) (get d month) (get d day)))
+      (ret (call local_date_from_epoch_days (add ed delta_days)))))
+
+  (fn local_date_plus_weeks
+    (params (ref d LocalDate) (val delta_weeks i64))
+    (eff alloc)
+    (ens (or (not (get result ok))
+             (and (ge (get result year) 1) (le (get result year) 9999)
+                  (ge (get result month) 1) (le (get result month) 12)
+                  (ge (get result day) 1) (le (get result day) 31))))
+    (ret LocalDate)
+    (body
+      (if (or (lt delta_weeks -550000) (gt delta_weeks 550000)) (then (ret (call invalid_date))))
+      (ret (call local_date_plus_days d (mul delta_weeks 7)))))
+
+  (fn local_date_plus_months
+    (params (ref d LocalDate) (val delta_months i64))
+    (eff alloc)
+    (ens (or (not (get result ok))
+             (and (ge (get result year) 1) (le (get result year) 9999)
+                  (ge (get result month) 1) (le (get result month) 12)
+                  (ge (get result day) 1) (le (get result day) 31))))
+    (ret LocalDate)
+    (body
+      (if (not (get d ok)) (then (ret (call invalid_date))))
+      (let yr (get d year)) (let mo (get d month)) (let dy (get d day))
+      (if (or (lt yr 1) (gt yr 9999) (lt mo 1) (gt mo 12) (lt delta_months -120000) (gt delta_months 120000))
+        (then (ret (call invalid_date))))
+      (let total_m (add (add (mul yr 12) (sub mo 1)) delta_months))
+      (if (lt total_m 12) (then (ret (call invalid_date))))
+      (let ny (div total_m 12))
+      (let nm (add (rem total_m 12) 1))
+      (if (or (lt ny 1) (gt ny 9999)) (then (ret (call invalid_date))))
+      (let dim (call dt::days_in_month ny nm))
+      (let nd (select (gt dy dim) dim dy))
+      (ret (call local_date_new ny nm nd))))
+
+  (fn local_date_plus_years
+    (params (ref d LocalDate) (val delta_years i64))
+    (eff alloc)
+    (ens (or (not (get result ok))
+             (and (ge (get result year) 1) (le (get result year) 9999)
+                  (ge (get result month) 1) (le (get result month) 12)
+                  (ge (get result day) 1) (le (get result day) 31))))
+    (ret LocalDate)
+    (body
+      (if (or (lt delta_years -9999) (gt delta_years 9999)) (then (ret (call invalid_date))))
+      (ret (call local_date_plus_months d (mul delta_years 12)))))
+
+  (fn local_date_days_between
+    (params (ref a LocalDate) (ref b LocalDate))
+    (eff)
+    (ens (and (implies (or (not (get a ok)) (not (get b ok))) (eq result 0))
+              (ge result -5000000) (le result 5000000)))
+    (ret i64)
+    (body
+      (if (or (not (get a ok)) (not (get b ok))) (then (ret 0)))
+      (ret (sub (call local_date_to_epoch_days b) (call local_date_to_epoch_days a)))))
+
+)

@@ -33631,6 +33631,82 @@ Exercises lazy HWM zeroing and returns `0` on success.
                 except subprocess.TimeoutExpired:
                     proc.kill()
 
+    def test_ext_time_nodatime_civil_dst_and_formatting(self) -> None:
+        """Suite #163: NodaTime-inspired ext/time — Z3 proofs, native test suite, and live SystemClock/DST/RFC 9557 binary."""
+        r_ver = run_cmd([self.terrane, "verify", "plates/ext/time"], cwd=self.repo_root)
+        out_ver = r_ver.stdout.decode("utf-8")
+        assert "5/5 spec(s) passed" in out_ver, out_ver
+
+        r_tst = run_cmd([self.terrane, "test", "plates/ext/time"], cwd=self.repo_root)
+        out_tst = r_tst.stdout.decode("utf-8")
+        assert "native_tests=4" in out_tst and "1/1 test suite(s) passed" in out_tst, out_tst
+
+        with tempfile.TemporaryDirectory(prefix="trn_ext_time_", ignore_cleanup_errors=True) as td:
+            ws = Path(td)
+            plates = ws / "plates"
+            (plates / "std").mkdir(parents=True)
+            (plates / "ext").mkdir(parents=True)
+            for sub in ("core", "alloc", "io", "text", "time"):
+                shutil.copytree(self.repo_root / "plates" / "std" / sub, plates / "std" / sub)
+            shutil.copytree(self.repo_root / "plates" / "ext" / "time", plates / "ext" / "time")
+            shutil.copy2(self.repo_root / "plates" / "std" / "_plate.trn.v.md", plates / "std" / "_plate.trn.v.md")
+            shutil.copy2(self.repo_root / "plates" / "ext" / "_plate.trn.v.md", plates / "ext" / "_plate.trn.v.md")
+
+            app_dir = plates / "time_demo"
+            (app_dir / ".trn").mkdir(parents=True)
+            (app_dir / "_plate.trn.v.md").write_text(
+                "# time_demo\n\nLive ext/time demo.\n\n"
+                "## Permissions\n- Only: `alloc, clock, io`\n\n"
+                "## Dependencies\n"
+                "- `std/io` (allow: `alloc, io`)\n"
+                "- `ext/time` (allow: `alloc, clock`)\n\n"
+                "## Entrypoint\n- `main`\n\n"
+                "## Limits\n- Wasm size: <= 128 KB\n- Memory: <= 4 MB\n- Fuel: <= 10,000,000\n- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (app_dir / "main.trn.v.md").write_text(
+                "# time_demo/main\n\nPrints live clock + DST + business-day summary.\n\n"
+                "## Permissions\n- Only: `alloc, clock, io`\n\n"
+                "## Dependencies\n"
+                "- `std/io` (allow: `alloc, io`)\n"
+                "- `ext/time` (allow: `alloc, clock`)\n\n"
+                "## Limits\n- Wasm size: <= 128 KB\n- Memory: <= 4 MB\n- Fuel: <= 10,000,000\n- Overflow: checked\n\n"
+                "## Behavior\n\n### `main(args: string) -> int`\nPrints summary.\n- Unchecked: `process entrypoint`\n",
+                encoding="utf-8",
+            )
+            (app_dir / ".trn" / "main.trn").write_text(
+                "(module time_demo/main\n"
+                "  (use std/io/console as con)\n"
+                "  (use ext/time/civil as civ)\n"
+                "  (use ext/time/zone as zn)\n"
+                "  (use ext/time/format as fmt)\n"
+                "  (use ext/time/system_clock as sclk)\n\n"
+                "  (fn main\n"
+                "    (params (ref args bytes))\n"
+                "    (eff alloc clock io)\n"
+                "    (ret i64)\n"
+                "    (body\n"
+                "      (let now_z (call sclk::clock_now_in_zone \"America/Chicago\"))\n"
+                "      (let today_utc (call sclk::clock_today_in_zone \"UTC\"))\n"
+                "      (if (or (not (get now_z ok)) (not (get today_utc ok))) (then (ret 1)))\n"
+                "      (let gap (call zn::zone_at_leniently (call civ::local_dt_parse \"2026-03-08T02:30:00\") \"America/Chicago\"))\n"
+                "      (do (call con::println (call zn::zdt_format_iso gap)))\n"
+                "      (do (call con::println (call fmt::format_zoned_pattern now_z \"yyyy-MM-dd VV\")))\n"
+                "      (do (call con::println (call civ::local_date_format today_utc)))\n"
+                "      (ret 0)))\n"
+                ")\n",
+                encoding="utf-8",
+            )
+
+            demo_bin = ws / exe("time_demo")
+            run_cmd([self.terrane, "build", "time_demo", "--native", "-o", str(demo_bin)], cwd=ws)
+            r_run = run_cmd([str(demo_bin)], cwd=ws)
+            lines = r_run.stdout.decode("utf-8").strip().splitlines()
+            assert len(lines) == 3, lines
+            assert lines[0] == "2026-03-08T03:00:00-05:00[America/Chicago]", lines
+            assert lines[1].endswith(" America/Chicago") and len(lines[1]) == len("2026-12-30 America/Chicago"), lines
+            assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", lines[2]), lines
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -33789,6 +33865,7 @@ Exercises lazy HWM zeroing and returns `0` on success.
             self.test_ext_http_tls_app_and_auto_gzip,
             self.test_slipform_v1_1_batteries_media_and_preview_server,
             self.test_weir_v1_1_dlq_replay_dedup_hmac_and_ops_ui,
+            self.test_ext_time_nodatime_civil_dst_and_formatting,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

@@ -41,6 +41,7 @@
 - [[Messaging & Streaming|Ext-Messaging-and-Streaming]]
 - [[Browser Wasm & Web APIs|Ext-Browser-Wasm]]
 - [[Slipform Static Site Generator|Slipform]]
+- [[Date & Time (ext/time)|Date-and-Time]]
 - [[Host, Config, CLI & OTel|Ext-Host-Config-CLI-and-Observability]]
 - [[XML, Testcontainers, Bench & FFI|Ext-XML-Testcontainers-Bench-and-FFI]]
 
