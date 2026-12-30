@@ -32720,6 +32720,149 @@ Exercises lazy HWM zeroing and returns `0` on success.
                 combined = (r_bad.stdout + r_bad.stderr).decode("utf-8", "replace")
                 assert r_bad.returncode != 0 and expected_err in combined, (label, r_bad.returncode, combined)
 
+    def test_typed_tarmac_views_and_components(self) -> None:
+        """End-to-end test for typed Tarmac views: Model/Model[]/FormErrors @params, dot access, @if/@elseif exprs, typed @each, @error/@invalid/@checked/@selected/@json, and parameterized @component/@include."""
+        with tempfile.TemporaryDirectory(prefix="terrane_tarmac_typed_") as td:
+            ws = Path(td)
+            plates_root = ws / "plates"
+            plates_root.mkdir()
+            (plates_root / "std").symlink_to(self.repo_root / "plates" / "std")
+            (plates_root / "ext").symlink_to(self.repo_root / "plates" / "ext")
+
+            app_dir = plates_root / "tarmac_typed_demo"
+            (app_dir / ".trn").mkdir(parents=True)
+            (app_dir / "views" / "partials").mkdir(parents=True)
+            (app_dir / "views" / "components").mkdir(parents=True)
+            (app_dir / "_plate.trn.v.md").write_text(
+                "# tarmac_typed_demo\n\n"
+                "## Permissions\n- Only: `alloc, io`\n\n"
+                "## Dependencies\n"
+                "- `std` (allow: `alloc, io`)\n"
+                "- `ext/pave` (allow: `alloc`)\n\n"
+                "## Entrypoint\n- `tarmac_typed_demo/main::main`\n\n"
+                "## Limits\n- Wasm size: <= 256 KB\n- Memory: <= 8 MB\n- Fuel: <= 10,000,000\n- Overflow: checked\n\n"
+                "## Models\n\n"
+                "### `CreateNote`\n"
+                "- `title: string` (required, trim, len: 1..=80)\n"
+                "- `url: string` (optional, trim, url)\n"
+                "- `category: string` (one_of: \"work, personal, ideas\", default: \"work\")\n"
+                "- `priority: int` (range: 1..=5, default: 3)\n"
+                "- `pinned: bool` (default: false)\n\n"
+                "### `NoteItem`\n"
+                "- `id: int` (default: 0)\n"
+                "- `title: string` (required)\n"
+                "- `pinned: bool` (default: false)\n",
+                encoding="utf-8",
+            )
+            (app_dir / "views" / "partials" / "badge.trn.html").write_text(
+                "<span class=\"badge badge-{{ tone }}\">{{ label }}</span>",
+                encoding="utf-8",
+            )
+            (app_dir / "views" / "components" / "card.trn.html").write_text(
+                "<section class=\"card\"><h2>{{ heading }}</h2><div class=\"card-body\">@yield('slot')</div></section>\n",
+                encoding="utf-8",
+            )
+            (app_dir / "views" / "page.trn.html").write_text(
+                "<!-- @params form: CreateNote, notes: NoteItem[], errors: FormErrors, filter: bytes -->\n"
+                "<main>\n"
+                "  @component('components/card.trn.html', heading=form.title)\n"
+                "    <a href=\"{{ form.url }}\">Link</a>\n"
+                "    <input name=\"title\" value=\"{{ form.title }}\"@invalid(errors, 'title')>\n"
+                "    @error(errors, 'title')\n"
+                "    <input type=\"checkbox\" name=\"pinned\"@checked(form.pinned)>\n"
+                "    <select name=\"category\">\n"
+                "      <option value=\"work\"@selected(form.category == 'work')>Work</option>\n"
+                "      <option value=\"ideas\"@selected(form.category == 'ideas')>Ideas</option>\n"
+                "    </select>\n"
+                "    @if (form.priority >= 4 && !form.pinned)\n"
+                "      <p class=\"tier\">HIGH-UNPINNED</p>\n"
+                "    @elseif (form.priority == 3 || filter == 'default')\n"
+                "      <p class=\"tier\">MID-OR-DEFAULT</p>\n"
+                "    @else\n"
+                "      <p class=\"tier\">OTHER</p>\n"
+                "    @endif\n"
+                "  @endcomponent\n"
+                "  @if (len(notes) == 0)\n"
+                "    <p class=\"empty\">EMPTY</p>\n"
+                "  @else\n"
+                "    <ul data-count=\"{{ len(notes) }}\">\n"
+                "    @each (note in notes)\n"
+                "      <li data-id=\"{{ note.id }}\">{{ note.title }}@if (note.pinned) @include('partials/badge.trn.html', label='Pinned', tone='accent')@endif</li>\n"
+                "    @endeach\n"
+                "    </ul>\n"
+                "  @endif\n"
+                "  <script type=\"application/json\">@json(form)</script>\n"
+                "</main>\n",
+                encoding="utf-8",
+            )
+            (app_dir / "main.trn.v.md").write_text(
+                "# tarmac_typed_demo/main\n\n"
+                "## Permissions\n- Only: `alloc, io`\n\n"
+                "## Dependencies\n"
+                "- `std` (allow: `alloc, io`)\n"
+                "- `ext/pave` (allow: `alloc`)\n\n"
+                "## Behavior\n\n"
+                "### `main() -> int`\n"
+                "- Returns `result == 0`\n",
+                encoding="utf-8",
+            )
+            (app_dir / ".trn" / "main.trn").write_text(
+                "(module tarmac_typed_demo/main\n"
+                "  (use std/core/cursor as cur)\n"
+                "  (use std/io/console as io)\n"
+                "  (use ext/pave/forms as forms)\n"
+                "  (use tarmac_typed_demo/models as m)\n"
+                "  (use tarmac_typed_demo/views/page as v_page)\n"
+                "  (fn main (params) (eff alloc io) (ens (eq result 0)) (ret i64) (body\n"
+                "    (let f1 (new m::CreateNote \"<Ship> v1.1\" \"javascript:alert(1)\" \"ideas\" 5 false))\n"
+                "    (let errs (call forms::errors_new))\n"
+                "    (do (call forms::errors_add errs \"title\" \"Too short\"))\n"
+                "    (let xs (call m::list_new_NoteItem 4))\n"
+                "    (do (call m::list_push_NoteItem xs (new m::NoteItem 1 \"Alpha\" true)))\n"
+                "    (do (call m::list_push_NoteItem xs (new m::NoteItem 2 \"Beta\" false)))\n"
+                "    (let html (call v_page::render f1 xs errs \"all\"))\n"
+                "    ; Check component heading (XSS escaped), unsafe URL neutralized, @invalid/@error, @selected, @if expr, typed @each + parameterized @include, and XSS-safe @json\n"
+                "    (if (lt (call cur::index_of_slice html 0 \"<h2>&lt;Ship&gt; v1.1</h2>\") 0) (then (do (call io::print \"FAIL_COMP\\n\")) (ret 0)))\n"
+                "    (if (lt (call cur::index_of_slice html 0 \"href=\\\"#\\\"\") 0) (then (do (call io::print \"FAIL_URL\\n\")) (ret 0)))\n"
+                "    (if (lt (call cur::index_of_slice html 0 \"aria-invalid=\\\"true\\\"\") 0) (then (do (call io::print \"FAIL_INVALID\\n\")) (ret 0)))\n"
+                "    (if (lt (call cur::index_of_slice html 0 \"Too short</small>\") 0) (then (do (call io::print \"FAIL_ERROR\\n\")) (ret 0)))\n"
+                "    (if (lt (call cur::index_of_slice html 0 \"value=\\\"ideas\\\" selected>\") 0) (then (do (call io::print \"FAIL_SELECTED\\n\")) (ret 0)))\n"
+                "    (if (ge (call cur::index_of_slice html 0 \" checked>\") 0) (then (do (call io::print \"FAIL_CHECKED_OFF\\n\")) (ret 0)))\n"
+                "    (if (lt (call cur::index_of_slice html 0 \"HIGH-UNPINNED\") 0) (then (do (call io::print \"FAIL_IF\\n\")) (ret 0)))\n"
+                "    (if (lt (call cur::index_of_slice html 0 \"data-count=\\\"2\\\"\") 0) (then (do (call io::print \"FAIL_LEN\\n\")) (ret 0)))\n"
+                "    (if (lt (call cur::index_of_slice html 0 \"<li data-id=\\\"1\\\">Alpha <span class=\\\"badge badge-accent\\\">Pinned</span></li>\") 0) (then (do (call io::print \"FAIL_EACH1\\n\")) (ret 0)))\n"
+                "    (if (lt (call cur::index_of_slice html 0 \"<li data-id=\\\"2\\\">Beta</li>\") 0) (then (do (call io::print \"FAIL_EACH2\\n\")) (ret 0)))\n"
+                "    (if (lt (call cur::index_of_slice html 0 \"\\\\u003cShip\\\\u003e v1.1\") 0) (then (do (call io::print \"FAIL_JSON\\n\")) (ret 0)))\n"
+                "    ; Check @elseif branch & @checked true & empty list\n"
+                "    (let f2 (new m::CreateNote \"Ok\" \"https://terrane.dev\" \"work\" 3 true))\n"
+                "    (let empty_xs (call m::list_new_NoteItem 4))\n"
+                "    (let html2 (call v_page::render f2 empty_xs (call forms::errors_new) \"default\"))\n"
+                "    (if (or (lt (call cur::index_of_slice html2 0 \"MID-OR-DEFAULT\") 0) (lt (call cur::index_of_slice html2 0 \" checked>\") 0) (lt (call cur::index_of_slice html2 0 \">EMPTY<\") 0))\n"
+                "      (then (do (call io::print \"FAIL_ELSEIF\\n\")) (ret 0)))\n"
+                "    (do (call io::print \"TYPED_TARMAC_OK\\n\"))\n"
+                "    (ret 0))))\n",
+                encoding="utf-8",
+            )
+            run_cmd([self.terrane, "plate", "verify", "tarmac_typed_demo"], cwd=ws)
+            bin_p = ws / exe("tarmac_typed_demo")
+            run_cmd([self.terrane, "build", "tarmac_typed_demo", "--native", "-o", str(bin_p)], cwd=ws)
+            r_ok = run_cmd([str(bin_p)], cwd=ws)
+            assert r_ok.stdout.decode().strip() == "TYPED_TARMAC_OK", r_ok.stdout
+
+            # Compile-time rejections for invalid typed templates
+            for label, tpl_src, expected_err in [
+                ("unknown_model", "<!-- @params x: GhostModel -->\n<p>hi</p>\n", "unknown model type"),
+                ("unknown_field", "<!-- @params f: CreateNote -->\n<p>{{ f.nope }}</p>\n", "unknown model field"),
+                ("bad_cmp_types", "<!-- @params f: CreateNote -->\n@if (f.priority == 'abc')<p>x</p>@endif\n", "incompatible types"),
+                ("bad_error_arg", "<!-- @params s: bytes -->\n@error(s, 'title')\n", "FormErrors parameter"),
+                ("unclosed_comp", "@component('components/card.trn.html', heading='Hi')<p>x</p>\n", "unclosed '@component'"),
+            ]:
+                (app_dir / "views" / "bad.trn.html").write_text(tpl_src, encoding="utf-8")
+                rb = run_cmd([self.terrane, "build", "plates/tarmac_typed_demo", "--native", "-o", str(ws / f"bad_{label}")], cwd=ws, expect_ok=False)
+                combined = (rb.stdout + rb.stderr).decode("utf-8", "replace")
+                assert rb.returncode != 0 and expected_err in combined, (label, rb.returncode, combined)
+                (app_dir / "views" / "bad.trn.html").unlink()
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -32873,6 +33016,7 @@ Exercises lazy HWM zeroing and returns `0` on success.
             self.test_ktls_and_dual_stack_udp_sockets,
             self.test_ext_quic_h3_server,
             self.test_declarative_models_binding_and_lists,
+            self.test_typed_tarmac_views_and_components,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

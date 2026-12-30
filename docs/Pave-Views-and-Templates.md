@@ -38,10 +38,22 @@ Declare template inputs on the first line using `<!-- @params ... -->`:
 
 | Type | Passing from `.trn` | Escaping Behavior |
 | :--- | :--- | :--- |
-| `bytes` | `bytes` | Context-aware auto-escaped (`&`, `<`, `>`, `"`, `'`). Inside URL attributes (`href`, `src`, `action`, `pave-get`, `pave-post`, `pave-put`, `pave-patch`, `pave-delete`, `pave-sse`, `pave-push-url`), unsafe schemes like `javascript:` or `data:` are neutralized automatically. |
-| `int` | `i64` | Formatted as signed base-10 ASCII with zero intermediate allocation. |
-| `bool` | `bool` | Used directly in `@if (flag)` / `@if (!flag)` conditions. |
+| `bytes` / `string` | `bytes` | Context-aware auto-escaped (`&`, `<`, `>`, `"`, `'`). Inside URL attributes (`href`, `src`, `action`, `pave-get`, `pave-post`, `pave-put`, `pave-patch`, `pave-delete`, `pave-sse`, `pave-push-url`), unsafe schemes like `javascript:` or `data:` are neutralized automatically. |
+| `int` / `i64` | `i64` | Formatted as signed base-10 ASCII with zero intermediate allocation. |
+| `bool` | `bool` | Used directly in `@if`, `@elseif`, `@checked`, and `@selected` expressions. |
 | `raw` | `bytes` | Spliced verbatim via `@raw(param)` for composing outputs of other compiled views or verified `HtmlBuilder` fragments. |
+| `ModelName` | `<plate>/models::ModelName` | Typed struct declared in `_plate.trn.v.md` `## Models`. Supports compile-time checked field access (`{{ form.title }}`, `{{ form.priority }}`, `@if (form.pinned)`) and `@json(form)`. |
+| `ModelName[]` | `<plate>/models::ModelNameList` | Struct-of-Arrays typed list from `## Models`. Iterate directly with `@each (item in items)` (binding `item` as `ModelName`) and check length with `len(items)`. |
+| `FormErrors` | `ext/pave/forms::FormErrors` | Per-field validation error bag paired with `@error(errors, 'field')`, `@invalid(errors, 'field')`, `@if (errors)`, and `len(errors)`. |
+
+### Expressions, `@elseif`, Form Directives & `@json`
+
+- **Comparisons & boolean logic** inside `@if (...)`, `@elseif (...)`, `@checked(...)`, and `@selected(...)`: `==`, `!=`, `<`, `<=`, `>`, `>=`, `&&`, `||`, `!`, `len(var)`, `len(model.field)`, dot field access (`form.category == 'ideas'`), and string/integer/bool literals — all type-checked at compile time.
+- **Accessible form helpers:**
+  - `@error(errors, 'title')` -> renders `<small id="err-title" class="pave-field-error" role="alert">...</small>` when `title` has an error (empty otherwise).
+  - `@invalid(errors, 'title')` -> renders ` aria-invalid="true" aria-describedby="err-title"` when `title` has an error.
+  - `@checked(form.pinned)` / `@selected(form.category == 'work')` -> conditionally emits ` checked` / ` selected`.
+- **XSS-safe JSON embedding:** `@json(val)` serializes `bytes`, `int`, `bool`, or declared `ModelName` structs into RFC 8259 JSON escaping `<`, `>`, and `&` (`\u003c`, `\u003e`, `\u0026`) so it is safe inside `<script>` tags and `data-*` attributes.
 
 > **Compile-time safety:** Calling `{{ param }}` inside an unclosed attribute, mismatching `<div>...</span>`, or leaving an unclosed tag inside a branch fails `terrane verify` with the exact template file and position.
 
@@ -117,17 +129,20 @@ Notice what happened automatically:
 
 ---
 
-## 3. Partials (`@include`) & Loops (`@each`)
+## 3. Partials (`@include`), Components (`@component`) & Loops (`@each`)
 
-### `@include('partial.trn.html')`
+### `@include('partial.trn.html'[, k=v, ...])`
 - Resolves relative to `<plate>/views/` (up to 8 expansion passes, allowing partials to include sub-partials).
-- Strips any leading `<!-- @params ... -->` header from the included partial if present.
+- Accepts optional `key=value` props (string literals like `label='Pinned'` or caller expressions like `title=form.title`) substituted into `{{ key }}` and directive expressions before compile-time escaping and HTML balance checking.
 - Rejects `..`, leading `/`, `\`, or NUL bytes at compile time.
 
+### `@component('components/card.trn.html'[, k=v, ...]) ... @endcomponent`
+- Wraps reusable markup around a body slot: the component template receives `@yield('slot')` (or `@yield('default')`) populated with the caller's inner body plus any `key=value` props, and supports arbitrary nesting up to 8 passes.
+
 ### `@each (item in items) ... @endeach`
-- Iterates newline-separated (`\n`, trimming optional `\r`) non-empty slices of any `bytes` parameter `items`, binding loop variable `item` as an auto-escaped `bytes` value (up to 4 nested loops).
-- HTML tag balance is verified statically across the loop body (so an unclosed `<li><span>{{ item }}</li>` fails `terrane verify`).
-- For rich multi-field rows (e.g. a note with `id`, `title`, `body`, `pin_url`), render each row with a dedicated child view (`views/note_item.trn.html`) into a `StrBuf` and pass the pre-verified fragment as a `raw` parameter (`@raw(items_html)`).
+- **Typed lists (`ModelName[]`):** Iterates a `## Models` `ModelNameList` via `list_len_<M>` / `list_get_<M>`, binding `item` as a compile-time typed `ModelName` struct so `{{ item.title }}`, `@if (item.pinned)`, and `{{ item.priority }}` work directly with zero string packing.
+- **Newline-delimited `bytes`:** Also iterates `\n`-separated non-empty slices of any `bytes` parameter `items` (up to 4 nested loops).
+- HTML tag balance is verified statically across every loop body.
 
 ---
 

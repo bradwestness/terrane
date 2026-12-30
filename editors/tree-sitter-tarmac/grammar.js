@@ -18,11 +18,17 @@ module.exports = grammar({
         $.params_directive,
         $.extends_directive,
         $.include_directive,
+        $.component_block,
         $.yield_directive,
         $.slot_block,
         $.if_block,
         $.each_block,
         $.raw_directive,
+        $.error_directive,
+        $.invalid_directive,
+        $.checked_directive,
+        $.selected_directive,
+        $.json_directive,
         $.asset_directive,
         $.svg_directive,
         $.wasm_directive,
@@ -55,7 +61,18 @@ module.exports = grammar({
       ),
 
     param_type: (_) =>
-      choice("bytes", "raw", "slice", "bool", "int", "i64", "str", "string"),
+      choice(
+        "bytes",
+        "raw",
+        "slice",
+        "bool",
+        "int",
+        "i64",
+        "str",
+        "string",
+        "FormErrors",
+        token(/[A-Z][A-Za-z0-9_]*(\[\])?/),
+      ),
 
     extends_directive: ($) =>
       seq(
@@ -70,7 +87,26 @@ module.exports = grammar({
         field("keyword", alias("@include", $.directive_keyword)),
         "(",
         field("path", $.string_literal),
+        repeat(seq(",", $.prop_arg)),
         ")",
+      ),
+
+    component_block: ($) =>
+      seq(
+        field("keyword", alias("@component", $.directive_keyword)),
+        "(",
+        field("path", $.string_literal),
+        repeat(seq(",", $.prop_arg)),
+        ")",
+        repeat($._node),
+        field("end_keyword", alias("@endcomponent", $.directive_keyword)),
+      ),
+
+    prop_arg: ($) =>
+      seq(
+        field("key", $.identifier),
+        "=",
+        field("value", $._expr),
       ),
 
     yield_directive: ($) =>
@@ -99,8 +135,18 @@ module.exports = grammar({
         field("condition", $._expr),
         ")",
         repeat($._node),
+        repeat($.elseif_clause),
         optional($.else_clause),
         field("end_keyword", alias("@endif", $.directive_control)),
+      ),
+
+    elseif_clause: ($) =>
+      seq(
+        field("keyword", alias("@elseif", $.directive_control)),
+        "(",
+        field("condition", $._expr),
+        ")",
+        repeat($._node),
       ),
 
     else_clause: ($) =>
@@ -124,6 +170,50 @@ module.exports = grammar({
     raw_directive: ($) =>
       seq(
         field("keyword", alias("@raw", $.directive_builtin)),
+        "(",
+        field("value", $._expr),
+        ")",
+      ),
+
+    error_directive: ($) =>
+      seq(
+        field("keyword", alias("@error", $.directive_builtin)),
+        "(",
+        field("errors", $.identifier),
+        ",",
+        field("field", $.string_literal),
+        ")",
+      ),
+
+    invalid_directive: ($) =>
+      seq(
+        field("keyword", alias("@invalid", $.directive_builtin)),
+        "(",
+        field("errors", $.identifier),
+        ",",
+        field("field", $.string_literal),
+        ")",
+      ),
+
+    checked_directive: ($) =>
+      seq(
+        field("keyword", alias("@checked", $.directive_builtin)),
+        "(",
+        field("condition", $._expr),
+        ")",
+      ),
+
+    selected_directive: ($) =>
+      seq(
+        field("keyword", alias("@selected", $.directive_builtin)),
+        "(",
+        field("condition", $._expr),
+        ")",
+      ),
+
+    json_directive: ($) =>
+      seq(
+        field("keyword", alias("@json", $.directive_builtin)),
         "(",
         field("value", $._expr),
         ")",
@@ -190,7 +280,9 @@ module.exports = grammar({
 
     _expr: ($) =>
       choice(
+        $.binary_expr,
         $.unary_expr,
+        $.call_expr,
         $.member_expr,
         $.boolean_literal,
         $.int_literal,
@@ -198,18 +290,43 @@ module.exports = grammar({
         $.identifier,
       ),
 
+    binary_expr: ($) =>
+      choice(
+        prec.left(1, seq($._expr, field("operator", alias("||", $.operator)), $._expr)),
+        prec.left(2, seq($._expr, field("operator", alias("&&", $.operator)), $._expr)),
+        prec.left(
+          3,
+          seq(
+            $._expr,
+            field("operator", alias(choice("==", "!=", "<=", ">=", "<", ">"), $.operator)),
+            $._expr,
+          ),
+        ),
+      ),
+
     unary_expr: ($) =>
       prec(
-        2,
+        4,
         seq(
           field("operator", alias("!", $.operator)),
           field("operand", $._expr),
         ),
       ),
 
+    call_expr: ($) =>
+      prec(
+        5,
+        seq(
+          field("function", alias("len", $.directive_builtin)),
+          "(",
+          field("arg", choice($.member_expr, $.identifier)),
+          ")",
+        ),
+      ),
+
     member_expr: ($) =>
       prec.left(
-        1,
+        5,
         seq(
           field("object", choice($.member_expr, $.identifier)),
           ".",
@@ -237,7 +354,7 @@ module.exports = grammar({
             choice(
               /[^@{<]+/,
               /<(?!!--\s*@params\b)/,
-              /@(?!(?:params|extends|include|yield|slot|endslot|if|else|endif|each|endeach|raw|asset|svg|wasm)\b)/,
+              /@(?!(?:params|extends|include|component|endcomponent|yield|slot|endslot|if|elseif|else|endif|each|endeach|raw|error|invalid|checked|selected|json|asset|svg|wasm|theme)\b)/,
               /\{[^{]/,
             ),
           ),
