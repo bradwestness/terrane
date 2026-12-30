@@ -150,3 +150,16 @@ Zero-copy, length-bounded socket write of `data[off..off + length)` with `MSG_NO
 `-1` on invalid arguments or socket error.
 
 - When `fd < 0`, returns `result == -1`
+
+### `set_ktls(fd: int, is_rx: bool, cipher_suite: int, key: bytes, iv12: bytes, seq: int) -> int`
+
+Enables Linux kernel TLS 1.3 offload (`SOL_TCP/TCP_ULP="tls"` + `SOL_TLS/TLS_TX` or `TLS_RX`)
+on connected TCP socket `fd` for `TLS_AES_128_GCM_SHA256` (`0x1301`), `TLS_AES_256_GCM_SHA384`
+(`0x1302`), or `TLS_CHACHA20_POLY1305_SHA256` (`0x1303`) using 16- or 32-byte `key`, 12-byte
+`iv12`, and initial 64-bit record sequence `seq >= 0`. Returns `0` iff the kernel activated
+kTLS, `-1` if kTLS is unsupported on the host OS/kernel (allowing seamless userspace AEAD
+fallback), or `-2` on invalid arguments.
+
+- Returns `result >= -2 and result <= 0`
+- When `fd < 0 or len(iv12) != 12 or seq < 0`, returns `result == -2`
+- When `fd >= 0 and len(iv12) == 12 and seq >= 0 and ((cipher_suite == 4865 and len(key) == 16) or ((cipher_suite == 4866 or cipher_suite == 4867) and len(key) == 32))`, returns `result >= -1 and result <= 0`

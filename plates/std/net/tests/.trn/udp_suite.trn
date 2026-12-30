@@ -1,0 +1,30 @@
+; Native Terrane unit tests for `std/net/udp`.
+(module std/net/tests/udp_suite
+  (use std/net/udp as udp)
+
+  (fn test_udp_peer_encoding
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      ; 127.0.0.1 = 0x7f000001 = 2130706433, port 4433 (0x1151)
+      (let p4 (call udp::make_peer_v4 2130706433 4433))
+      (if (ne (len p4) 18) (then (ret false)))
+      (if (or (ne (load_u8 p4 10) 255) (ne (load_u8 p4 11) 255)
+              (ne (load_u8 p4 12) 127) (ne (load_u8 p4 15) 1))
+        (then (ret false)))
+      (if (ne (call udp::peer_port p4) 4433) (then (ret false)))
+      ; Invalid port rejected
+      (if (ne (len (call udp::make_peer_v4 2130706433 -1)) 0) (then (ret false)))
+      (if (ne (len (call udp::make_peer_v4 2130706433 70000)) 0) (then (ret false)))
+      ; IPv6 ::1 port 8443
+      (let ip6 (alloc_bytes 16))
+      (store_u8 ip6 15 1)
+      (let p6 (call udp::make_peer_v6 ip6 8443))
+      (if (or (ne (len p6) 18) (ne (load_u8 p6 15) 1) (ne (call udp::peer_port p6) 8443))
+        (then (ret false)))
+      ; Invalid IPv6 length / short peer rejected
+      (if (ne (len (call udp::make_peer_v6 "short" 443)) 0) (then (ret false)))
+      (if (ne (call udp::peer_port "short") -1) (then (ret false)))
+      (ret true)))
+)

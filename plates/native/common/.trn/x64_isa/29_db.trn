@@ -739,7 +739,7 @@
       (if (call cs::node_eq_lit src ast op_n "ffi.write_i64") (then (set slot 139) (set arity 3)))
       (if (call cs::node_eq_lit src ast op_n "ffi.trampoline") (then (set slot 151) (set arity 2)))
       (if (call cs::node_eq_lit src ast op_n "ffi.poll_event") (then (set slot 152) (set arity 1)))
-      (if (or (lt slot 0) (ge slot 160)) (then (ret false)))
+      (if (or (lt slot 0) (ge slot 192)) (then (ret false)))
       (if (eq arity 1)
         (then
           (do (call x64_emit_expr ctx src ast arg_n (add depth 1)))

@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Linux kTLS (`std/net/tcp::set_ktls`) & Dual-Stack Server UDP Sockets (`std/net/udp`, `plates/compiler/`, `plates/native/`):**
+  - Added capability-gated `net.tcp_set_ktls`, `net.udp_bind`, `net.udp_recvfrom`, and `net.udp_sendto` host intrinsics across `compiler/{ir_checker,wasm_emit}`, `native/common/{state,pe64,x64_isa,a64_isa}` (expanding runtime slot capacity `160 -> 192` and Windows `ws2_32.dll` IAT with `recvfrom`/`sendto`), and all 4 native backends (`linux-x86_64`, `linux-arm64`, `macos-arm64`, `windows-x86_64`) with bit-exact Stage 2 == Stage 3 fixed-point verification and refreshed `.wasm` seeds.
+  - Added `std/net/tcp::set_ktls` (`104/104` proofs) configuring Linux kernel TLS 1.3 (`SOL_TCP/TCP_ULP="tls"` + `SOL_TLS/TLS_TX|TLS_RX`) for `TLS_AES_128_GCM_SHA256`, `TLS_AES_256_GCM_SHA384`, and `TLS_CHACHA20_POLY1305_SHA256` with clean `-1` fallback on macOS/Windows or kernels without `tls.ko`.
+  - Added `std/net/udp` (`63/63` proofs, `1.4 KB` Wasm) providing zero-allocation dual-stack IPv4/IPv6 UDP sockets (`bind_v6`, `bind_dual_stack` with `SO_REUSEPORT` & `O_NONBLOCK`, `recvfrom`, `sendto`, `close`, and 18-byte peer helpers) + `std/net/tests/udp_suite` and E2E `test_ktls_and_dual_stack_udp_sockets`.
 - **`ext/tls/conn` Production TLS 1.3 Server Upgrade (`plates/ext/tls/conn`, `plates/ext/tls/tests/tls_suite`):**
   - Added RSA-1024..4096 PKCS#8/PKCS#1 server identity support with RFC 8446 `rsa_pss_rsae_sha256` (`0x0804`) `CertificateVerify` signing via `std/crypto/rsa_sign` (auto-detected alongside Ed25519 keys).
   - Added server-side P-256 (`secp256r1`) ECDHE key exchange alongside X25519, RFC 8446 `HelloRetryRequest` (`message_hash` transcript replacement) for PQ-first clients offering X25519 in `supported_groups`, and `TLS_CHACHA20_POLY1305_SHA256` (`0x1303`) cipher-suite preference.
