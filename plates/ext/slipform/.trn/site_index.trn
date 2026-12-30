@@ -412,4 +412,103 @@
         (set i (select (lt le un) (add le 1) un)))
       (do (call sb::str_buf_push_slice b sitemap_xml close_idx (sub (len sitemap_xml) close_idx)))
       (ret (call sb::str_buf_finish b))))
+
+  (fn has_asset_ext
+    (params (ref p bytes))
+    (eff alloc)
+    (ret bool)
+    (body
+      (let low (call tstr::to_lower p))
+      (if (or (call tstr::ends_with low ".css") (call tstr::ends_with low ".js")
+              (call tstr::ends_with low ".svg") (call tstr::ends_with low ".png")
+              (call tstr::ends_with low ".jpg") (call tstr::ends_with low ".jpeg")
+              (call tstr::ends_with low ".webp") (call tstr::ends_with low ".xml")
+              (call tstr::ends_with low ".json") (call tstr::ends_with low ".ico")
+              (call tstr::ends_with low ".wasm"))
+        (then (ret true)))
+      (ret false)))
+
+  (fn anchors_has
+    (params (ref anchors_tsv bytes) (ref slug bytes) (ref anchor bytes))
+    (eff)
+    (ret bool)
+    (body
+      (if (or (eq (len slug) 0) (eq (len anchor) 0)) (then (ret false)))
+      (let n (len anchors_tsv))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let le (call find_ch anchors_tsv i n 10))
+        (let tb (call find_ch anchors_tsv i le 9))
+        (if (and (lt tb le) (call slice_eq anchors_tsv i (sub tb i) slug)
+                 (call slice_eq anchors_tsv (add tb 1) (sub le (add tb 1)) anchor))
+          (then (ret true)))
+        (set i (select (lt le n) (add le 1) n)))
+      (ret false)))
+
+  (fn normalize_slug_ref
+    (params (ref raw_path bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len raw_path))
+      (let_mut s 0)
+      (if (and (ge n 2) (call slice_eq raw_path 0 2 "./")) (then (set s 2))
+        (elif (and (ge n 1) (eq (load_u8 raw_path 0) 47)) (set s 1)))
+      (let_mut e n)
+      (if (and (gt e s) (eq (load_u8 raw_path (sub e 1)) 47)) (then (set e (sub e 1))))
+      (if (and (ge (sub e s) 5) (call slice_eq raw_path (sub e 5) 5 ".html")) (then (set e (sub e 5))))
+      (if (le e s) (then (ret "Home")))
+      (ret (subslice_bytes raw_path s (sub e s)))))
+
+  (fn ssg_check_links
+    (params (ref page_slug bytes) (ref html bytes) (ref known_pages_nl bytes) (ref known_anchors_tsv bytes))
+    (eff alloc)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body
+      (let n (len html))
+      (let out (call sb::str_buf_new 256))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (le (add i 6) n)
+        (if (call slice_eq html i 6 "href=\"")
+          (then
+            (let vs (add i 6))
+            (let ve (call find_ch html vs n 34))
+            (if (and (lt ve n) (gt ve vs))
+              (then
+                (let href (subslice_bytes html vs (sub ve vs)))
+                (let skip (or (call tstr::starts_with href "http://") (call tstr::starts_with href "https://")
+                              (call tstr::starts_with href "mailto:") (call tstr::starts_with href "tel:")
+                              (call tstr::starts_with href "javascript:") (call tstr::starts_with href "/static/")
+                              (call tstr::starts_with href "/assets/") (call slice_eq href 0 (len href) "#")))
+                (if (not skip)
+                  (then
+                    (let hpos (call find_ch href 0 (len href) 35))
+                    (let path_part (subslice_bytes href 0 hpos))
+                    (let_mut frag "")
+                    (if (lt (add hpos 1) (len href))
+                      (then (set frag (subslice_bytes href (add hpos 1) (sub (len href) (add hpos 1))))))
+                    (if (not (call has_asset_ext path_part))
+                      (then
+                        (let_mut broken false)
+                        (if (eq (len path_part) 0)
+                          (then
+                            (if (and (gt (len frag) 0) (not (call anchors_has known_anchors_tsv page_slug frag)))
+                              (then (set broken true))))
+                          (else
+                            (let tgt_slug (call normalize_slug_ref path_part))
+                            (if (not (call known_has_page known_pages_nl tgt_slug))
+                              (then (set broken true))
+                              (else
+                                (if (and (gt (len frag) 0) (not (call anchors_has known_anchors_tsv tgt_slug frag)))
+                                  (then (set broken true)))))))
+                        (if broken
+                          (then
+                            (do (call sb::str_buf_push_bytes out page_slug))
+                            (do (call sb::str_buf_push_bytes out ": broken link '"))
+                            (do (call sb::str_buf_push_bytes out href))
+                            (do (call sb::str_buf_push_bytes out "'\n"))))))))))
+            (set i (select (lt ve n) (add ve 1) n)))
+          (else (set i (add i 1)))))
+      (ret (call sb::str_buf_finish out))))
 )

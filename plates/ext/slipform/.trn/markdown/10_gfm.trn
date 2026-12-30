@@ -1,0 +1,171 @@
+; GFM extensions: callouts ([!NOTE]..[!CAUTION]), strikethrough (~~...~~),
+; task lists (- [x] / - [ ]), and footnotes ([^id] / [^id]: def) (`ext/slipform/markdown`).
+(module ext/slipform/markdown
+  (use std/core/ascii as asc)
+  (use std/alloc/str_buf as sb)
+  (use std/text/str as tstr)
+
+  (const ICON_INFO bytes "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"15\" height=\"15\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M12 16v-4\"/><path d=\"M12 8h.01\"/></svg>")
+  (const ICON_TIP bytes "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"15\" height=\"15\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5\"/><path d=\"M9 18h6\"/><path d=\"M10 22h4\"/></svg>")
+  (const ICON_WARN bytes "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"15\" height=\"15\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3\"/><path d=\"M12 9v4\"/><path d=\"M12 17h.01\"/></svg>")
+  (const ICON_BACKREF bytes "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"12\" height=\"12\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><polyline points=\"9 10 4 15 9 20\"/><path d=\"M20 4v7a4 4 0 0 1-4 4H4\"/></svg>")
+
+  ; Detects `[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, `[!CAUTION]` prefix.
+  ; Returns kind: 1=note, 2=tip, 3=important, 4=warning, 5=caution, or 0 if not a callout.
+  (fn detect_callout_kind
+    (params (ref s bytes))
+    (eff)
+    (ens (and (ge result 0) (le result 5)))
+    (ret i64)
+    (body
+      (let n (len s))
+      (if (and (ge n 7) (call slice_eq s 0 7 "[!NOTE]")) (then (ret 1)))
+      (if (and (ge n 6) (call slice_eq s 0 6 "[!TIP]")) (then (ret 2)))
+      (if (and (ge n 12) (call slice_eq s 0 12 "[!IMPORTANT]")) (then (ret 3)))
+      (if (and (ge n 10) (call slice_eq s 0 10 "[!WARNING]")) (then (ret 4)))
+      (if (and (ge n 10) (call slice_eq s 0 10 "[!CAUTION]")) (then (ret 5)))
+      (ret 0)))
+
+  (fn callout_tag_len
+    (params (val kind i64))
+    (eff)
+    (ens (and (ge result 0) (le result 12)))
+    (ret i64)
+    (body
+      (switch kind
+        (case 1 (ret 7))
+        (case 2 (ret 6))
+        (case 3 (ret 12))
+        (case 4 (ret 10))
+        (case 5 (ret 10))
+        (default (ret 0)))))
+
+  (fn emit_callout_block
+    (params (mut out sb::StrBuf) (val kind i64) (ref body_txt bytes)
+            (ref known_nl bytes) (ref repo_url bytes) (val trusted_html bool))
+    (eff alloc)
+    (ret unit)
+    (body
+      (let cls (select (eq kind 1) "callout-note"
+                (select (eq kind 2) "callout-tip"
+                  (select (eq kind 3) "callout-important"
+                    (select (eq kind 4) "callout-warning" "callout-caution")))))
+      (let lbl (select (eq kind 1) "Note"
+                (select (eq kind 2) "Tip"
+                  (select (eq kind 3) "Important"
+                    (select (eq kind 4) "Warning" "Caution")))))
+      (let ico (select (eq kind 2) ICON_TIP (select (or (eq kind 4) (eq kind 5)) ICON_WARN ICON_INFO)))
+      (do (call sb::str_buf_push_bytes out "<aside class=\"callout "))
+      (do (call sb::str_buf_push_bytes out cls))
+      (do (call sb::str_buf_push_bytes out "\" role=\"note\"><div class=\"callout-title\">"))
+      (do (call sb::str_buf_push_bytes out ico))
+      (do (call sb::str_buf_push_bytes out "<span>"))
+      (do (call sb::str_buf_push_bytes out lbl))
+      (do (call sb::str_buf_push_bytes out "</span></div><p>"))
+      (do (call render_inline_into out body_txt known_nl repo_url trusted_html))
+      (do (call sb::str_buf_push_bytes out "</p></aside>"))
+      (ret unit)))
+
+  (fn is_fn_id_char
+    (params (val c i64))
+    (eff)
+    (ret bool)
+    (body (ret (or (call asc::is_alnum c) (eq c 45) (eq c 95)))))
+
+  ; Checks if `trimmed` is a footnote definition `[^id]: body`.
+  ; Returns index of `:` (> 3) if valid, else -1.
+  (fn parse_footnote_def_colon
+    (params (ref trimmed bytes))
+    (eff)
+    (ens (or (eq result -1) (and (ge result 4) (lt result (len trimmed)))))
+    (ret i64)
+    (body
+      (let n (len trimmed))
+      (if (or (lt n 5) (ne (load_u8 trimmed 0) 91) (ne (load_u8 trimmed 1) 94)) (then (ret -1)))
+      (let_mut k 2)
+      (while (inv (and (ge k 2) (le k n))) (decreases (sub n k))
+        (and (lt k n) (call is_fn_id_char (load_u8 trimmed k)))
+        (set k (add k 1)))
+      (if (or (le k 2) (ge (add k 1) n)) (then (ret -1)))
+      (if (and (eq (load_u8 trimmed k) 93) (eq (load_u8 trimmed (add k 1)) 58))
+        (then (ret (add k 1))))
+      (ret -1)))
+
+  ; Matches inline `[^id]` at `text[i..n)` (not followed by `(`). Returns next index > i if matched, else i.
+  (fn try_render_footnote_ref
+    (params (mut b sb::StrBuf) (ref text bytes) (val i i64) (val n i64))
+    (eff alloc)
+    (req (and (ge i 0) (lt i n) (le n (len text))))
+    (ens (and (ge result i) (le result n)))
+    (ret i64)
+    (body
+      (if (or (ge (add i 3) n) (ne (load_u8 text i) 91) (ne (load_u8 text (add i 1)) 94)) (then (ret i)))
+      (let_mut k (add i 2))
+      (while (inv (and (ge k (add i 2)) (le k n))) (decreases (sub n k))
+        (and (lt k n) (call is_fn_id_char (load_u8 text k)))
+        (set k (add k 1)))
+      (if (or (le k (add i 2)) (ge k n) (ne (load_u8 text k) 93)) (then (ret i)))
+      (if (and (lt (add k 1) n) (eq (load_u8 text (add k 1)) 40)) (then (ret i)))
+      (let fid (subslice_bytes text (add i 2) (sub k (add i 2))))
+      (do (call sb::str_buf_push_bytes b "<sup class=\"footnote-ref\"><a href=\"#fn-"))
+      (do (call push_esc b fid 0 (len fid) true))
+      (do (call sb::str_buf_push_bytes b "\" id=\"fnref-"))
+      (do (call push_esc b fid 0 (len fid) true))
+      (do (call sb::str_buf_push_bytes b "\">["))
+      (do (call push_esc b fid 0 (len fid) false))
+      (do (call sb::str_buf_push_bytes b "]</a></sup>"))
+      (ret (add k 1))))
+
+  (fn emit_footnotes_section
+    (params (mut out sb::StrBuf) (ref fn_tsv bytes) (ref known_nl bytes) (ref repo_url bytes) (val trusted_html bool))
+    (eff alloc)
+    (ret unit)
+    (body
+      (let n (len fn_tsv))
+      (if (eq n 0) (then (ret unit)))
+      (do (call sb::str_buf_push_bytes out "<section class=\"footnotes\" aria-label=\"Footnotes\"><ol>"))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let le (call find_ch fn_tsv i n 10))
+        (let tb (call find_ch fn_tsv i le 9))
+        (if (and (gt tb i) (lt tb le))
+          (then
+            (let fid (subslice_bytes fn_tsv i (sub tb i)))
+            (let fbody (subslice_bytes fn_tsv (add tb 1) (sub le (add tb 1))))
+            (do (call sb::str_buf_push_bytes out "<li id=\"fn-"))
+            (do (call push_esc out fid 0 (len fid) true))
+            (do (call sb::str_buf_push_bytes out "\">"))
+            (do (call render_inline_into out fbody known_nl repo_url trusted_html))
+            (do (call sb::str_buf_push_bytes out " <a class=\"footnote-backref\" href=\"#fnref-"))
+            (do (call push_esc out fid 0 (len fid) true))
+            (do (call sb::str_buf_push_bytes out "\" aria-label=\"Back to content\">"))
+            (do (call sb::str_buf_push_bytes out ICON_BACKREF))
+            (do (call sb::str_buf_push_bytes out "</a></li>"))))
+        (set i (select (lt le n) (add le 1) n)))
+      (do (call sb::str_buf_push_bytes out "</ol></section>"))
+      (ret unit)))
+
+  (fn emit_list_item_html
+    (params (mut out sb::StrBuf) (ref itm bytes) (val ordered bool)
+            (ref known_nl bytes) (ref repo_url bytes) (val trusted_html bool))
+    (eff alloc)
+    (ret unit)
+    (body
+      (let n (len itm))
+      (if (and (not ordered) (ge n 4) (eq (load_u8 itm 0) 91) (eq (load_u8 itm 2) 93) (eq (load_u8 itm 3) 32))
+        (then
+          (let chk (load_u8 itm 1))
+          (if (or (eq chk 32) (eq chk 120) (eq chk 88))
+            (then
+              (let rest (subslice_bytes itm 4 (sub n 4)))
+              (do (call sb::str_buf_push_bytes out (select (eq chk 32)
+                    "<li class=\"task-item\"><input type=\"checkbox\" disabled /> "
+                    "<li class=\"task-item\"><input type=\"checkbox\" disabled checked /> ")))
+              (do (call render_inline_into out rest known_nl repo_url trusted_html))
+              (do (call sb::str_buf_push_bytes out "</li>"))
+              (ret unit)))))
+      (do (call sb::str_buf_push_bytes out "<li>"))
+      (do (call render_inline_into out itm known_nl repo_url trusted_html))
+      (do (call sb::str_buf_push_bytes out "</li>"))
+      (ret unit)))
+)

@@ -46,3 +46,15 @@ PascalCase types), `md_render_doc_ex` (`h1`–`h6`, `![alt](src)`, trusted HTML 
 `.heading-anchor`), and `ext/slipform/blog` helpers (`toml_array_values`, `blog_reading_time`,
 `blog_truncate_excerpt`, `blog_format_date`, `blog_date_is_after`, `blog_component_attr`,
 `blog_xml_escape`, `blog_json_ld_post`, `blog_json_ld_site`).
+
+### `test_gfm_callouts_footnotes_tasks_and_links() -> bool`
+
+Verifies GitHub/Obsidian callout blocks (`> [!NOTE]`, `> [!WARNING]`) with Lucide SVG icons,
+strikethrough (`~~old~~`), GFM task lists (`- [x]` / `- [ ]`), footnotes (`[^1]` + `[^1]: ...`),
+and build-time broken internal link / `#anchor` auditing (`ssg_check_links`).
+
+### `test_feeds_pagination_and_og_meta() -> bool`
+
+Verifies `ext/slipform/feed` (`feed_item_row`, `rss_feed_xml`, `atom_feed_xml`, `paginate`,
+`pagination_nav_html`, `blog_og_meta`) for XML escaping, RFC 2822 / RFC 3339 timestamps, bounded
+pagination ranges, accessible `<nav class="pagination">`, and OpenGraph/Twitter meta tags.

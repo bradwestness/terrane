@@ -33236,6 +33236,167 @@ Exercises lazy HWM zeroing and returns `0` on success.
                     except subprocess.TimeoutExpired:
                         p_tls.kill()
 
+    def test_slipform_v1_1_batteries_media_and_preview_server(self) -> None:
+        """Suite #161: Slipform v1.1 batteries — feeds, pagination, OG SEO, GFM callouts/footnotes/tasks,
+        broken link checker, responsive WebP media pipeline, and pure-Terrane local preview server."""
+        import struct
+        import zlib
+
+        # 1. Verify all 7 ext/slipform modules & run pure Only: alloc unit test suite
+        run_cmd([self.terrane, "verify", "plates/ext/slipform"], cwd=self.repo_root)
+        run_cmd([self.terrane, "test", "plates/ext/slipform"], cwd=self.repo_root)
+
+        with tempfile.TemporaryDirectory(prefix="trn_slipform_v11_", ignore_cleanup_errors=True) as td:
+            ws = Path(td)
+            plates = ws / "plates"
+            (plates / "std").mkdir(parents=True)
+            (plates / "ext").mkdir(parents=True)
+            for sub in ("core", "alloc", "async", "cli", "compress", "crypto", "fs", "html", "http", "io", "json", "net", "rand", "text", "time"):
+                shutil.copytree(self.repo_root / "plates" / "std" / sub, plates / "std" / sub)
+            for sub in ("http", "image", "resilience", "slipform", "tls", "brotli"):
+                shutil.copytree(self.repo_root / "plates" / "ext" / sub, plates / "ext" / sub)
+            shutil.copy2(self.repo_root / "plates" / "std" / "_plate.trn.v.md", plates / "std" / "_plate.trn.v.md")
+            shutil.copy2(self.repo_root / "plates" / "ext" / "_plate.trn.v.md", plates / "ext" / "_plate.trn.v.md")
+
+            app_dir = plates / "sf_demo"
+            (app_dir / ".trn").mkdir(parents=True)
+            (app_dir / "_plate.trn.v.md").write_text(
+                "# sf_demo\n\nSlipform v1.1 media & preview server demo.\n\n"
+                "## Permissions\n- Only: `alloc, async, clock, fs, io, net, rng`\n\n"
+                "## Dependencies\n"
+                "- `std/core` (allow: `pure`)\n"
+                "- `std/cli` (allow: `alloc`)\n"
+                "- `std/io` (allow: `alloc, io`)\n"
+                "- `ext/http` (allow: `alloc, async, clock, fs, io, net, rng`)\n"
+                "- `ext/slipform` (allow: `alloc, async, clock, fs, io, net, rng`)\n\n"
+                "## Entrypoint\n- `main`\n\n"
+                "## Limits\n- Wasm size: <= 256 KB\n- Memory: <= 16 MB\n- Fuel: <= 100,000,000\n- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (app_dir / "main.trn.v.md").write_text(
+                "# sf_demo/main\n\nRuns media or serve mode.\n\n"
+                "## Permissions\n- Only: `alloc, async, clock, fs, io, net, rng`\n\n"
+                "## Dependencies\n"
+                "- `std/core` (allow: `pure`)\n"
+                "- `std/cli` (allow: `alloc`)\n"
+                "- `std/io` (allow: `alloc, io`)\n"
+                "- `ext/http` (allow: `alloc, async, clock, fs, io, net, rng`)\n"
+                "- `ext/slipform` (allow: `alloc, async, clock, fs, io, net, rng`)\n\n"
+                "## Limits\n- Wasm size: <= 256 KB\n- Memory: <= 16 MB\n- Fuel: <= 100,000,000\n- Overflow: checked\n\n"
+                "## Behavior\n\n### `main(args: string) -> int`\nExecutes media or serve demo.\n- Unchecked: `process entrypoint`\n",
+                encoding="utf-8",
+            )
+            (app_dir / ".trn" / "main.trn").write_text(
+                "(module sf_demo/main\n"
+                "  (use std/core/cursor as cur)\n"
+                "  (use std/cli/args as cli)\n"
+                "  (use std/io/console as con)\n"
+                "  (use ext/http/server as xsrv)\n"
+                "  (use ext/slipform/media as media)\n"
+                "  (use ext/slipform/serve as srv)\n\n"
+                "  (fn main\n"
+                "    (params (ref args bytes))\n"
+                "    (eff alloc async clock fs io net rng)\n"
+                "    (ret i64)\n"
+                "    (body\n"
+                "      (let raw (host io.args))\n"
+                "      (let mode (call cli::positional_at raw 0 \"--src\\0--out\\0--dir\"))\n"
+                "      (if (call cur::bytes_eq mode \"media\")\n"
+                "        (then\n"
+                "          (let src (call cli::option_str raw \"--src\" \"\" \"\"))\n"
+                "          (let out (call cli::option_str raw \"--out\" \"\" \"\"))\n"
+                "          (let pic (call media::media_build_responsive_webp src out \"/img\" \"Demo Hero\" \"\" 80))\n"
+                "          (do (call con::println pic))\n"
+                "          (ret (select (gt (len pic) 20) 0 1))))\n"
+                "      (if (call cur::bytes_eq mode \"serve\")\n"
+                "        (then\n"
+                "          (let dir (call cli::option_str raw \"--dir\" \"\" \"dist\"))\n"
+                "          (let lis (call xsrv::bind_reuseport \"127.0.0.1\" 0))\n"
+                "          (if (not (get lis ok)) (then (ret 1)))\n"
+                "          (do (call con::print \"PORT=\"))\n"
+                "          (do (host io.write_i64 (get lis port)))\n"
+                "          (do (call con::println \"\"))\n"
+                "          (let rc (call srv::slipform_serve_listener dir \"127.0.0.1\" (get lis fd) (get lis port) true))\n"
+                "          (do (call xsrv::close_server lis))\n"
+                "          (ret rc)))\n"
+                "      (ret 2)))\n"
+                ")\n",
+                encoding="utf-8",
+            )
+
+            demo_bin = ws / exe("sf_demo")
+            run_cmd([self.terrane, "build", "sf_demo", "--native", "-o", str(demo_bin)], cwd=ws)
+
+            # A. Generate a minimal 16x12 RGB PNG and run media_build_responsive_webp
+            def make_png(w: int, h: int) -> bytes:
+                def chunk(ct: bytes, data: bytes) -> bytes:
+                    return struct.pack(">I", len(data)) + ct + data + struct.pack(">I", zlib.crc32(ct + data) & 0xFFFFFFFF)
+                raw_rows = b"".join(b"\x00" + b"".join(bytes([(x * 13) % 256, (y * 19) % 256, 128]) for x in range(w)) for y in range(h))
+                return (
+                    b"\x89PNG\r\n\x1a\n"
+                    + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+                    + chunk(b"IDAT", zlib.compress(raw_rows))
+                    + chunk(b"IEND", b"")
+                )
+
+            src_png = ws / "hero.png"
+            out_img = ws / "dist" / "img"
+            out_img.mkdir(parents=True)
+            src_png.write_bytes(make_png(16, 12))
+            pic_html = run_cmd([str(demo_bin), "media", "--src", str(src_png), "--out", str(out_img)], cwd=ws).stdout.decode("utf-8").strip()
+            assert "<picture>" in pic_html and 'type="image/webp"' in pic_html and 'width="16" height="12"' in pic_html, pic_html
+            webps = list(out_img.glob("hero.*.16w.webp"))
+            assert len(webps) == 1 and webps[0].read_bytes()[:4] == b"RIFF" and webps[0].read_bytes()[8:12] == b"WEBP"
+
+            # B. Test slipform_serve_listener clean URLs, MIME types, custom 404, traversal safety, and live-reload
+            dist = ws / "dist"
+            (dist / "posts" / "hello").mkdir(parents=True)
+            (dist / "index.html").write_text("<html><body><h1>Home</h1></body></html>", encoding="utf-8")
+            (dist / "posts" / "hello" / "index.html").write_text("<html><body><h1>Hello Post</h1></body></html>", encoding="utf-8")
+            (dist / "404.html").write_text("<html><body><h1>Custom 404</h1></body></html>", encoding="utf-8")
+            (dist / "app.wasm").write_bytes(b"\x00asm\x01\x00\x00\x00")
+
+            p_srv = subprocess.Popen([str(demo_bin), "serve", "--dir", str(dist)], cwd=ws, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            try:
+                assert p_srv.stdout is not None
+                m = re.search(r"PORT=(\d+)", p_srv.stdout.readline().decode("utf-8", "replace"))
+                assert m, "failed to read slipform preview port"
+                port = int(m.group(1))
+
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                try:
+                    conn.request("GET", "/")
+                    r0 = conn.getresponse(); b0 = r0.read().decode("utf-8")
+                    assert r0.status == 200 and "<h1>Home</h1>" in b0 and "/__slipform/stamp" in b0
+
+                    conn.request("GET", "/posts/hello")
+                    r1 = conn.getresponse(); b1 = r1.read().decode("utf-8")
+                    assert r1.status == 200 and "<h1>Hello Post</h1>" in b1
+
+                    conn.request("GET", "/app.wasm")
+                    r2 = conn.getresponse(); b2 = r2.read()
+                    assert r2.status == 200 and r2.getheader("Content-Type") == "application/wasm" and b2[:4] == b"\x00asm"
+
+                    conn.request("GET", "/__slipform/stamp")
+                    rs1 = conn.getresponse(); st1 = rs1.read().decode("utf-8")
+                    assert rs1.status == 200 and len(st1) >= 8
+
+                    conn.request("GET", "/nope")
+                    r404 = conn.getresponse(); b404 = r404.read().decode("utf-8")
+                    assert r404.status == 404 and "Custom 404" in b404
+
+                    conn.request("GET", "/../hero.png")
+                    rtrav = conn.getresponse(); _ = rtrav.read()
+                    assert rtrav.status == 404
+                finally:
+                    conn.close()
+            finally:
+                p_srv.terminate()
+                try:
+                    p_srv.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    p_srv.kill()
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -33392,6 +33553,7 @@ Exercises lazy HWM zeroing and returns `0` on success.
             self.test_typed_tarmac_views_and_components,
             self.test_pave_v1_1_guard_router_and_dom_assertions,
             self.test_ext_http_tls_app_and_auto_gzip,
+            self.test_slipform_v1_1_batteries_media_and_preview_server,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

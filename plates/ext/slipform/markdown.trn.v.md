@@ -16,7 +16,7 @@ syntax-highlighted code blocks via `ext/slipform/highlight`, safe URL validation
 - `ext/slipform/highlight` (allow: `alloc`)
 
 ## Limits
-- Wasm size: <= 40 KB
+- Wasm size: <= 56 KB
 - Memory: <= 4 MB
 - Fuel: <= 20,000,000
 - Max fn params: <= 10
@@ -78,16 +78,18 @@ remaining Markdown body unchanged when no frontmatter is present.
 
 ### `md_render_inline(text: bytes, known_pages_nl: bytes, repo_url: bytes) -> bytes`
 
-Renders inline Markdown (code spans, `<br>` tags, `![alt](url)` images, `[[Label|Page]]`/`[[Page]]`
-wikilinks, `[label](url)` links validated via `std/html/builder::html_safe_href`, `**bold**`, and
-`*italic*`) into HTML-escaped markup, resolving page slugs present in newline-delimited
-`known_pages_nl` to `<slug>.html` and `../` repo links against `repo_url`.
+Renders inline Markdown (code spans, `<br>` tags, `![alt](url)` images, `[^id]` footnote
+references, `[[Label|Page]]`/`[[Page]]` wikilinks, `[label](url)` links validated via
+`std/html/builder::html_safe_href`, `~~strikethrough~~`, `**bold**`, and `*italic*`) into
+HTML-escaped markup, resolving page slugs present in newline-delimited `known_pages_nl` to
+`<slug>.html` and `../` repo links against `repo_url`.
 
 - Returns `len(result) >= 0`
 
 | text | known_pages_nl | repo_url | returns |
 | --- | --- | --- | --- |
 | "Use `terrane` & **Z3**" | "" | "" | "Use <code>terrane</code> &amp; <strong>Z3</strong>" |
+| "~~old~~ **new**" | "" | "" | "<del>old</del> <strong>new</strong>" |
 | "[[Start|Getting-Started]]" | "Home\nGetting-Started\n" | "" | "<a href=\"Getting-Started.html\">Start</a>" |
 | "[bad](javascript:alert(1))" | "" | "" | "<a href=\"#\">bad</a>" |
 
@@ -109,7 +111,9 @@ disclosure blocks render with `.docs-details` (allowlisting only `<code>` and `<
 ### `md_render_doc_ex(md: bytes, known_pages_nl: bytes, repo_url: bytes, flags: int) -> bytes`
 
 Compiles a complete Markdown document (`h1`–`h6`, `![alt](src)` images, tables, fenced code blocks,
-details disclosures, blockquotes, lists) into the same `\x1e`-delimited 4-field record as
+details disclosures, blockquotes, GitHub/Obsidian `> [!NOTE]`/`[!TIP]`/`[!IMPORTANT]`/`[!WARNING]`/
+`[!CAUTION]` callouts with inline Lucide SVG icons, task lists `- [x]`/`- [ ]`, strikethrough
+`~~...~~`, and footnotes `[^1]` / `[^1]: ...`) into the same `\x1e`-delimited 4-field record as
 `md_render_doc`, controlled by additive bit-flags (`flags >= 0`): `+1` allows safe author-trusted
 HTML block/inline tags (`<figure>`, `<figcaption>`, `<picture>`, `<source>`, `<img>`, `<div>`,
 `<iframe>`, `<audio>`, `<svg>`, `<section>`, `<aside>`, `<a>`, `<small>`, `<sup>`, `<sub>`,

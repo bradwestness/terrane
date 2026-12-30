@@ -14,7 +14,7 @@ builders (`ssg_render_sidebar_html`, `ssg_sidebar_nav_meta`, `ssg_render_toc_htm
 - `std/text` (allow: `alloc`)
 
 ## Limits
-- Wasm size: <= 24 KB
+- Wasm size: <= 32 KB
 - Memory: <= 2 MB
 - Fuel: <= 10,000,000
 - Max fn params: <= 10
@@ -84,3 +84,20 @@ Appends deduplicated `<url><loc>...</loc></url>` entries from newline-delimited 
 | --- | --- | --- |
 | "<urlset>\n</urlset>" | "https://example.com/a\n" | "<urlset>\n  <url>\n    <loc>https://example.com/a</loc>\n  </url>\n</urlset>" |
 | "<urlset>\n  <url>\n    <loc>https://example.com/a</loc>\n  </url>\n</urlset>" | "https://example.com/a\n" | "<urlset>\n  <url>\n    <loc>https://example.com/a</loc>\n  </url>\n</urlset>" |
+
+### `ssg_check_links(page_slug: bytes, html: bytes, known_pages_nl: bytes, known_anchors_tsv: bytes) -> bytes`
+
+Audits internal `href="..."` attributes in rendered `html` for page `page_slug` against
+newline-delimited `known_pages_nl` and tab-delimited `known_anchors_tsv` (`<slug>\t<anchor>\n`),
+skipping external URLs (`http://`, `https://`, `mailto:`, `tel:`) and static asset extensions
+(`.css`, `.js`, `.svg`, `.png`, `.jpg`, `.webp`, `.xml`, `.json`, `.ico`). Returns
+newline-delimited broken link diagnostics (`<page_slug>: broken link '<href>'\n`) or `""` when all
+internal links and `#anchor` fragments resolve cleanly.
+
+- Returns `len(result) >= 0`
+
+| page_slug | html | known_pages_nl | known_anchors_tsv | returns |
+| --- | --- | --- | --- | --- |
+| "Guide" | "<a href=\"#intro\">Hi</a><a href=\"Home.html\">Home</a>" | "Home\nGuide\n" | "Guide\tintro\n" | "" |
+| "Guide" | "<a href=\"Missing.html\">Bad</a>" | "Home\nGuide\n" | "" | "Guide: broken link 'Missing.html'\n" |
+| "Guide" | "<a href=\"#missing\">Bad</a>" | "Home\nGuide\n" | "Guide\tintro\n" | "Guide: broken link '#missing'\n" |
