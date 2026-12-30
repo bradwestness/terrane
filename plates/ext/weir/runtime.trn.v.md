@@ -17,7 +17,7 @@ snapshots.
 - `ext/weir/graph` (allow: `alloc`)
 
 ## Limits
-- Wasm size: <= 48 KB
+- Wasm size: <= 56 KB
 - Memory: <= 4 MB
 - Fuel: <= 10,000,000
 - Max fn params: <= 8
@@ -100,3 +100,17 @@ Formats a portable SQL `INSERT INTO weir_stock_snapshots ...` statement capturin
 conservation and JSON snapshot state at timestamp `ts_ms`.
 - Returns `len(result) >= 32`
 - Unchecked: `SQL INSERT builder with single-quote escaping; covered by ext/weir unit tests`
+
+### `engine_restore_stock(eng: WeirEngine, node_id: bytes, level: int) -> bool`
+Restores live `NODE_STOCK` `node_id` to `level` (clamped to `[min_level, max_level]`), adjusting
+`total_injected` by the exact delta so `engine_is_conserved(eng)` remains `true`, and steps
+feedback damping gates. Returns `false` if `not eng.ok` or `node_id` is not a `NODE_STOCK`.
+- Returns `(not eng.ok) implies not result`
+- Unchecked: `restores persisted stock checkpoint level into live WeirEngine; covered by ext/weir unit tests`
+
+### `engine_restore_snapshot_json(eng: WeirEngine, snapshot_json: bytes) -> int`
+Restores stock levels from a JSON snapshot previously serialized by `engine_snapshot_json` (or
+loaded from `weir_stock_snapshots`), returning the count of restored stocks (`>= 0`) while
+preserving exact mass conservation (`engine_is_conserved(eng) == true`).
+- Returns `result >= 0`
+- Unchecked: `parses persisted JSON stock snapshot levels into live WeirEngine; covered by ext/weir unit tests`

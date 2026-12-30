@@ -39,7 +39,7 @@ ingress, or sibling consumers.
 - `ext/weir/envelope` (allow: `alloc`)
 
 ## Limits
-- Wasm size: <= 192 KB
+- Wasm size: <= 256 KB
 - Memory: <= 8 MB
 - Fuel: <= 20,000,000
 - Max fn params: <= 10
@@ -179,3 +179,48 @@ delivery/failure/DLQ-shed counters, and optional `extra_prom`.
 Triggers the shared `CancelToken`, transitions `HostState` to `STOPPING`, joins every spawned
 background source thread via `std/async/atomic::thread_join`, and marks `HostState` `STOPPED`.
 - Unchecked: `coordinates graceful worker cancellation and OS thread joins`
+
+### `weir_host_enable_dedup(h: WeirHost, ttl_ms: int) -> unit`
+Enables bounded TTL inbound deduplication on `h` (keyed on `SignalEnvelope.key`, clamping `ttl_ms`
+to `100..=86400000`; `ttl_ms <= 0` disables deduplication).
+- Unchecked: `updates WeirHost dedup configuration under HostLock`
+
+### `weir_host_dedup_dropped(h: WeirHost) -> int`
+Returns the cumulative count of duplicate inbound events dropped by `h`'s deduplication guard.
+- Returns `result >= 0`
+- Unchecked: `reads atomic dedup dropped counter on WeirHost`
+
+### `weir_host_dlq_len(h: WeirHost) -> int`
+Returns the current count of un-replayed events captured in `h`'s bounded in-memory DLQ ring.
+- Returns `result >= 0`
+- Unchecked: `reads active DLQ count under HostLock`
+
+### `weir_host_dlq_json(h: WeirHost, limit: int) -> bytes`
+Serializes active captured DLQ events in `h` (up to `limit`) as RFC 8259 JSON.
+- Returns `len(result) >= 2`
+- Unchecked: `serializes WeirHost DLQ ring under HostLock`
+
+### `weir_host_dlq_replay_by_id(h: WeirHost, id: int) -> bool`
+Removes captured DLQ event `id` from `h`'s DLQ ring and re-ingests it through `h` (bypassing
+inbound deduplication), returning `true` iff item `id` existed and was re-ingested.
+- Unchecked: `pops item from WeirHost DLQ and re-ingests through router and sinks`
+
+### `weir_host_dlq_replay_all(h: WeirHost, max_count: int) -> int`
+Drains up to `clamp(max_count, 1, 512)` oldest active events from `h`'s DLQ ring and re-ingests
+each one (bypassing inbound deduplication), returning the count replayed (`>= 0`).
+- Returns `result >= 0`
+- Unchecked: `drains WeirHost DLQ ring and re-ingests each event`
+
+### `weir_host_set_webhook_secret(h: WeirHost, secret: bytes, max_skew_sec: int) -> unit`
+Configures optional HMAC-SHA256 webhook signature enforcement for `POST /webhooks/:id` (empty
+`secret` disables enforcement; `max_skew_sec` clamped to `1..=86400`, default `300`).
+- Unchecked: `stores webhook HMAC secret and replay window under HostLock`
+
+### `weir_host_webhook_secret(h: WeirHost) -> bytes`
+Returns the currently configured webhook HMAC secret (or `""` if disabled).
+- Unchecked: `reads configured webhook secret under HostLock`
+
+### `weir_host_webhook_skew_sec(h: WeirHost) -> int`
+Returns the configured maximum webhook timestamp replay skew in seconds (`>= 0`).
+- Returns `result >= 0`
+- Unchecked: `reads atomic webhook skew configuration on WeirHost`

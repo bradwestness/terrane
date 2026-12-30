@@ -26455,15 +26455,15 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
 
     def test_weir_phase1_stocks_graph_and_sim(self) -> None:
         """Verifies Weir (`ext/weir/*`): Z3 proofs and native unit test suites."""
-        # 1. Verify all 17 Weir specs (core, cache, otel, envelope, host, http_host, valve_decision, and 6 protocol connectors)
+        # 1. Verify all 20 Weir specs (core, cache, dedup, dlq, otel, envelope, host, http_host, valve_decision, and 6 protocol connectors)
         r_ver = run_cmd([self.terrane, "verify", "plates/ext/weir"], cwd=self.repo_root)
         out_ver = r_ver.stdout.decode("utf-8")
-        assert "18/18 spec(s) passed" in out_ver, f"unexpected verify output: {out_ver}"
+        assert "20/20 spec(s) passed" in out_ver, f"unexpected verify output: {out_ver}"
 
-        # 2. Run native Plate unit tests (Phase 1, Phase 3, Cache, Envelope, Host, and Decision suites)
+        # 2. Run native Plate unit tests (Phase 1, Phase 3, Cache, Envelope, Host, Decision, and v1.1 suites)
         r_tst = run_cmd([self.terrane, "test", "plates/ext/weir"], cwd=self.repo_root)
         out_tst = r_tst.stdout.decode("utf-8")
-        assert "native_tests=4" in out_tst and "native_tests=2" in out_tst and "native_tests=1" in out_tst and "6/6 test suite(s) passed" in out_tst, (
+        assert "native_tests=4" in out_tst and "native_tests=2" in out_tst and "native_tests=1" in out_tst and "7/7 test suite(s) passed" in out_tst, (
             f"unexpected test output: {out_tst}"
         )
 
@@ -27342,7 +27342,7 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
         r_ver = run_cmd([self.terrane, "verify", "plates/ext/weir/ui.trn.v.md"], cwd=self.repo_root)
         assert b"verify ok" in r_ver.stdout, r_ver.stderr.decode("utf-8", "replace")
         r_tst = run_cmd([self.terrane, "test", "plates/ext/weir"], cwd=self.repo_root)
-        assert b"6/6 test suite(s) passed" in r_tst.stdout, r_tst.stderr.decode("utf-8", "replace")
+        assert b"7/7 test suite(s) passed" in r_tst.stdout, r_tst.stderr.decode("utf-8", "replace")
 
         with tempfile.TemporaryDirectory(prefix="terrane-weir-dev-") as td:
             ws = Path(td)
@@ -33397,6 +33397,240 @@ Exercises lazy HWM zeroing and returns `0` on success.
                 except subprocess.TimeoutExpired:
                     p_srv.kill()
 
+    def test_weir_v1_1_dlq_replay_dedup_hmac_and_ops_ui(self) -> None:
+        """Suite #162: Weir v1.1 batteries — bounded DLQ capture/inspect/replay, inbound TTL dedup,
+        constant-time HMAC-SHA256 webhook signature enforcement, stock checkpoint restore, and Ops UI."""
+        import hashlib
+        import hmac
+
+        # 1. Verify all PR F Weir modules & run all Weir unit test suites
+        for mod in ("dlq", "dedup", "runtime", "ui", "host", "http_host"):
+            run_cmd([self.terrane, "verify", f"plates/ext/weir/{mod}.trn.v.md"], cwd=self.repo_root)
+        run_cmd([self.terrane, "test", "plates/ext/weir"], cwd=self.repo_root)
+
+        with tempfile.TemporaryDirectory(prefix="trn_weir_v11_", ignore_cleanup_errors=True) as td:
+            ws = Path(td)
+            plates = ws / "plates"
+            (plates / "std").mkdir(parents=True)
+            (plates / "ext").mkdir(parents=True)
+            for sub in ("core", "alloc", "async", "cli", "compress", "crypto", "fs", "html", "http", "io", "json", "net", "rand", "text", "time"):
+                shutil.copytree(self.repo_root / "plates" / "std" / sub, plates / "std" / sub)
+            for sub in ("brotli", "cache", "decision", "host", "http", "jobs", "otel", "resilience", "sqlite", "tls", "weir"):
+                if (self.repo_root / "plates" / "ext" / sub).exists():
+                    shutil.copytree(self.repo_root / "plates" / "ext" / sub, plates / "ext" / sub)
+            shutil.copy2(self.repo_root / "plates" / "std" / "_plate.trn.v.md", plates / "std" / "_plate.trn.v.md")
+            shutil.copy2(self.repo_root / "plates" / "ext" / "_plate.trn.v.md", plates / "ext" / "_plate.trn.v.md")
+
+            app_dir = plates / "weir_v11_demo"
+            (app_dir / ".trn").mkdir(parents=True)
+            (app_dir / "_plate.trn.v.md").write_text(
+                "# weir_v11_demo\n\nWeir v1.1 DLQ, dedup, HMAC webhook & Ops UI demo.\n\n"
+                "## Permissions\n- Only: `alloc, async, clock, fs, io, net, rng`\n\n"
+                "## Dependencies\n"
+                "- `std/core` (allow: `pure`)\n"
+                "- `std/async` (allow: `alloc, async`)\n"
+                "- `std/io` (allow: `alloc, io`)\n"
+                "- `ext/http` (allow: `alloc, async, clock, fs, io, net, rng`)\n"
+                "- `ext/weir` (allow: `alloc, async, clock, fs, io, net, rng`)\n\n"
+                "## Entrypoint\n- `main`\n\n"
+                "## Limits\n- Wasm size: <= 512 KB\n- Memory: <= 16 MB\n- Fuel: <= 50,000,000\n- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (app_dir / "main.trn.v.md").write_text(
+                "# weir_v11_demo/main\n\nRuns live Weir v1.1 HTTP host demo.\n\n"
+                "## Permissions\n- Only: `alloc, async, clock, fs, io, net, rng`\n\n"
+                "## Dependencies\n"
+                "- `std/core` (allow: `pure`)\n"
+                "- `std/async` (allow: `alloc, async`)\n"
+                "- `std/io` (allow: `alloc, io`)\n"
+                "- `ext/http` (allow: `alloc, async, clock, fs, io, net, rng`)\n"
+                "- `ext/weir` (allow: `alloc, async, clock, fs, io, net, rng`)\n\n"
+                "## Limits\n- Wasm size: <= 512 KB\n- Memory: <= 16 MB\n- Fuel: <= 50,000,000\n- Overflow: checked\n\n"
+                "## Behavior\n\n### `main(args: string) -> int`\nStarts Weir v1.1 HTTP host.\n- Unchecked: `process entrypoint`\n",
+                encoding="utf-8",
+            )
+            (app_dir / ".trn" / "main.trn").write_text(
+                "(module weir_v11_demo/main\n"
+                "  (use std/core/cursor as cur)\n"
+                "  (use std/async/atomic as atom)\n"
+                "  (use std/io/console as con)\n"
+                "  (use ext/http/app as app)\n"
+                "  (use ext/http/server as xsrv)\n"
+                "  (use ext/weir/graph as gr)\n"
+                "  (use ext/weir/envelope as env)\n"
+                "  (use ext/weir/host as wh)\n"
+                "  (use ext/weir/http_host as whh)\n\n"
+                "  (struct DemoState (field fail_flag atom::AtomicI64) (field ok_cnt atom::AtomicI64))\n\n"
+                "  (fn route_fn\n"
+                "    (params (ref _st DemoState) (ref ev env::SignalEnvelope))\n"
+                "    (eff alloc async clock fs io net rng)\n"
+                "    (ret env::RouteResult)\n"
+                "    (body\n"
+                "      (ret (call env::route_result_new \"v_gate\" \"s_buf\" \"s_dlq\" \"primary\" (get ev key) (get ev payload_json) (get ev headers_kv) (get ev amount)))))\n\n"
+                "  (fn sink_fn\n"
+                "    (params (ref st DemoState) (ref route env::RouteResult))\n"
+                "    (eff alloc async clock fs io net rng)\n"
+                "    (ret i64)\n"
+                "    (body\n"
+                "      (if (call cur::bytes_eq (get route sink_id) \"primary\")\n"
+                "        (then\n"
+                "          (if (ne (call atom::atomic_load (get st fail_flag)) 0) (then (ret -1)))\n"
+                "          (let _n (call atom::atomic_fetch_add (get st ok_cnt) 1))\n"
+                "          (ret 0)))\n"
+                "      (ret 0)))\n\n"
+                "  (fn custom_api\n"
+                "    (params (ref st DemoState) (ref req app::Request) (mut res app::Response))\n"
+                "    (eff alloc async clock fs io net rng)\n"
+                "    (ret bool)\n"
+                "    (body\n"
+                "      (if (call app::req_is req \"POST\" \"/toggle-fail/1\")\n"
+                "        (then (do (call atom::atomic_store (get st fail_flag) 1)) (do (call app::res_text res 200 \"fail=1\")) (ret true)))\n"
+                "      (if (call app::req_is req \"POST\" \"/toggle-fail/0\")\n"
+                "        (then (do (call atom::atomic_store (get st fail_flag) 0)) (do (call app::res_text res 200 \"fail=0\")) (ret true)))\n"
+                "      (if (call app::req_is req \"GET\" \"/ok-count\")\n"
+                "        (then (do (call app::res_i64 res 200 (call atom::atomic_load (get st ok_cnt)))) (ret true)))\n"
+                "      (ret false)))\n\n"
+                "  (fn main\n"
+                "    (params (ref args bytes))\n"
+                "    (eff alloc async clock fs io net rng)\n"
+                "    (ret i64)\n"
+                "    (body\n"
+                "      (let_mut g (call gr::graph_new))\n"
+                "      (let n_sig (call gr::graph_add_node g \"orders\" \"Orders\" gr::NODE_SIGNAL 1 false))\n"
+                "      (let n_val (call gr::graph_add_node g \"v_gate\" \"Gate\" gr::NODE_VALVE 0 true))\n"
+                "      (let n_stk (call gr::graph_add_node g \"s_buf\" \"Buf\" gr::NODE_STOCK 0 false))\n"
+                "      (let n_snk (call gr::graph_add_node g \"s_out\" \"Out\" gr::NODE_SINK 2 false))\n"
+                "      (let n_dlq (call gr::graph_add_node g \"s_dlq\" \"DLQ\" gr::NODE_DLQ 2 false))\n"
+                "      (let _sb (call gr::graph_set_stock_bounds g n_stk 0 0 1000 10))\n"
+                "      (let _sg (call gr::graph_set_gate_config g n_val 20 80 1))\n"
+                "      (let _e1 (call gr::graph_add_edge g n_sig n_val gr::EDGE_FLOW \"in\" 1))\n"
+                "      (let _e2 (call gr::graph_add_edge g n_val n_stk gr::EDGE_FLOW \"buf\" 1))\n"
+                "      (let _e3 (call gr::graph_add_edge g n_val n_dlq gr::EDGE_DLQ \"shed\" 1))\n"
+                "      (let _e4 (call gr::graph_add_edge g n_stk n_snk gr::EDGE_FLOW \"out\" 1))\n"
+                "      (let _e5 (call gr::graph_add_edge g n_stk n_val gr::EDGE_FEEDBACK \"fb\" 1))\n"
+                "      (let st (new DemoState (call atom::atomic_new 0) (call atom::atomic_new 0)))\n"
+                "      (let rfn (closure env::ValveRouterFn route_fn st))\n"
+                "      (let sfn (closure env::SinkWriteFn sink_fn st))\n"
+                "      (let h (call wh::weir_host_new \"weir-v11\" g rfn sfn))\n"
+                "      (let pol (call env::worker_policy_new 10 50 5 1000 50 0 env::CRIT_DEGRADABLE))\n"
+                "      (let _s1 (call wh::weir_host_register_sink h \"primary\" env::SINK_CUSTOM false pol))\n"
+                "      (let _s2 (call wh::weir_host_register_sink h \"s_dlq\" env::SINK_DLQ true pol))\n"
+                "      (do (call wh::weir_host_enable_dedup h 60000))\n"
+                "      (do (call wh::weir_host_set_webhook_secret h \"whsec_v11\" 300))\n"
+                "      (let lis (call xsrv::bind_reuseport \"127.0.0.1\" 0))\n"
+                "      (if (not (get lis ok)) (then (ret 1)))\n"
+                "      (do (call con::print \"PORT=\"))\n"
+                "      (do (host io.write_i64 (get lis port)))\n"
+                "      (do (call con::println \"\"))\n"
+                "      (let api (closure whh::ApiHandlerFn custom_api st))\n"
+                "      (let rc (call whh::weir_http_serve_listener h \"Weir v1.1\" \"127.0.0.1\" (get lis fd) (get lis port) 1 api))\n"
+                "      (do (call xsrv::close_server lis))\n"
+                "      (ret rc)))\n"
+                ")\n",
+                encoding="utf-8",
+            )
+
+            demo_bin = ws / exe("weir_v11_demo")
+            run_cmd([self.terrane, "build", "weir_v11_demo", "--native", "-o", str(demo_bin)], cwd=ws)
+
+            proc = subprocess.Popen([str(demo_bin)], cwd=ws, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            try:
+                assert proc.stdout is not None
+                m = re.search(r"PORT=(\d+)", proc.stdout.readline().decode("utf-8", "replace"))
+                assert m, "failed to read weir v1.1 demo port"
+                port = int(m.group(1))
+
+                def sign_hdrs(body: bytes, key: str, ts_override: int | None = None) -> dict[str, str]:
+                    ts = str(int(time.time()) if ts_override is None else ts_override)
+                    sig = hmac.new(b"whsec_v11", ts.encode() + b"." + body, hashlib.sha256).hexdigest()
+                    return {
+                        "X-Weir-Key": key,
+                        "X-Weir-Timestamp": ts,
+                        "X-Weir-Signature": f"sha256={sig}",
+                        "Content-Type": "application/json",
+                    }
+
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                try:
+                    # 1. Unsigned or expired webhook rejected with 401
+                    conn.request("POST", "/webhooks/orders", body=b'{"id":1}', headers={"X-Weir-Key": "k0"})
+                    r_un = conn.getresponse(); _ = r_un.read()
+                    assert r_un.status == 401, f"expected 401 unsigned, got {r_un.status}"
+
+                    conn.request("POST", "/webhooks/orders", body=b'{"id":1}', headers=sign_hdrs(b'{"id":1}', "k0", ts_override=1000000))
+                    r_exp = conn.getresponse(); _ = r_exp.read()
+                    assert r_exp.status == 401, f"expected 401 expired, got {r_exp.status}"
+
+                    # 2. Valid signed webhook accepted (202), duplicate key dropped (200 deduplicated:true)
+                    b1 = b'{"order":"A1"}'
+                    conn.request("POST", "/webhooks/orders", body=b1, headers=sign_hdrs(b1, "ord-1"))
+                    r1 = conn.getresponse(); j1 = json.loads(r1.read())
+                    assert r1.status == 202 and j1["accepted"] is True and j1["deduplicated"] is False, j1
+
+                    conn.request("POST", "/webhooks/orders", body=b1, headers=sign_hdrs(b1, "ord-1"))
+                    r2 = conn.getresponse(); j2 = json.loads(r2.read())
+                    assert r2.status == 200 and j2["deduplicated"] is True, j2
+
+                    # 3. Fail primary sink -> webhook sheds into DLQ ring
+                    conn.request("POST", "/toggle-fail/1")
+                    assert conn.getresponse().read() == b"fail=1"
+
+                    b2 = b'{"order":"A2"}'
+                    conn.request("POST", "/webhooks/orders", body=b2, headers=sign_hdrs(b2, "ord-2"))
+                    r3 = conn.getresponse(); _ = r3.read()
+                    assert r3.status == 202
+
+                    b3 = b'{"order":"A3"}'
+                    conn.request("POST", "/webhooks/orders", body=b3, headers=sign_hdrs(b3, "ord-3"))
+                    r4 = conn.getresponse(); _ = r4.read()
+                    assert r4.status == 202
+
+                    # Inspect /api/dlq, /partials/ops, /metrics, and / dashboard
+                    conn.request("GET", "/api/dlq")
+                    dlq_j = json.loads(conn.getresponse().read())
+                    assert dlq_j["count"] == 2 and len(dlq_j["items"]) == 2, dlq_j
+                    first_id = dlq_j["items"][0]["id"]
+
+                    conn.request("GET", "/partials/ops")
+                    ops_h = conn.getresponse().read().decode("utf-8")
+                    assert "DLQ Buffered: 2" in ops_h and "Dedup Dropped: 1" in ops_h and "/api/dlq/replay-all" in ops_h, ops_h
+
+                    conn.request("GET", "/")
+                    dash_h = conn.getresponse().read().decode("utf-8")
+                    assert 'id="weir-ops"' in dash_h, "missing ops panel in dashboard"
+
+                    conn.request("GET", "/metrics")
+                    met = conn.getresponse().read().decode("utf-8")
+                    assert "weir_dedup_dropped_total 1" in met and "weir_dlq_buffered 2" in met, met
+
+                    # 4. Restore primary sink -> replay single item by ID, then replay-all for remaining item
+                    conn.request("POST", "/toggle-fail/0")
+                    assert conn.getresponse().read() == b"fail=0"
+
+                    conn.request("POST", f"/api/dlq/{first_id}/replay")
+                    rp1 = conn.getresponse(); rj1 = json.loads(rp1.read())
+                    assert rp1.status == 200 and rj1["replayed"] is True and rj1["id"] == first_id, rj1
+
+                    conn.request("POST", "/api/dlq/replay-all")
+                    rp2 = conn.getresponse(); rj2 = json.loads(rp2.read())
+                    assert rp2.status == 200 and rj2["replayed"] == 1, rj2
+
+                    conn.request("GET", "/api/dlq")
+                    dlq_after = json.loads(conn.getresponse().read())
+                    assert dlq_after["count"] == 0, dlq_after
+
+                    conn.request("GET", "/ok-count")
+                    ok_cnt = int(conn.getresponse().read().decode("utf-8").strip())
+                    assert ok_cnt == 3, f"expected 3 total primary deliveries (1 initial + 2 replayed), got {ok_cnt}"
+                finally:
+                    conn.close()
+            finally:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -33554,6 +33788,7 @@ Exercises lazy HWM zeroing and returns `0` on success.
             self.test_pave_v1_1_guard_router_and_dom_assertions,
             self.test_ext_http_tls_app_and_auto_gzip,
             self.test_slipform_v1_1_batteries_media_and_preview_server,
+            self.test_weir_v1_1_dlq_replay_dedup_hmac_and_ops_ui,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

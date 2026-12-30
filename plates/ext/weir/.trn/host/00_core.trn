@@ -40,7 +40,12 @@
     (field worker_meta buf)
     (field worker_stats buf)
     (field sink_meta buf)
-    (field sink_state buf))
+    (field sink_state buf)
+    (field dlq_meta buf)
+    (field dlq_str buf)
+    (field dedup_h1 buf)
+    (field dedup_h2 buf)
+    (field dedup_exp buf))
 
   (fn buf_cas
     (params (ref b buf) (val idx i64) (val exp i64) (val des i64))
@@ -187,7 +192,7 @@
     (body
       (let eng (call wrt::engine_new g))
       (let m (call wotel::weir_otel_new))
-      (let hdr (alloc 16))
+      (let hdr (alloc 32))
       (store hdr 0 0)
       (store hdr 1 lc::PHASE_STARTED)
       (store hdr 2 0)
@@ -203,6 +208,19 @@
       (store hdr 12 (get eng total_sunk))
       (store hdr 13 (get eng total_dlq))
       (store hdr 14 (get eng total_gate_flips))
+      (store hdr 15 0)
+      (store hdr 16 0)
+      (store hdr 17 0)
+      (store hdr 18 0)
+      (store hdr 19 300)
+      (store hdr 20 0)
+      (store hdr 21 60000)
+      (store hdr 22 0)
+      (store hdr 23 0)
+      (store hdr 24 1)
+      (store hdr 25 0)
+      (store hdr 26 0)
+      (store hdr 27 0)
       (let el (alloc 64))
       (let eg (alloc 64))
       (let et (alloc 64))
@@ -213,7 +231,8 @@
         (store et i (load (get eng gate_tsf) i))
         (set i (add i 1)))
       (ret (new WeirHost service_name (call wk::cancel_token_new) g m router sink_dispatch
-             hdr (alloc MAX_STR_BYTES) el eg et (alloc 256) (alloc 384) (alloc 192) (alloc 384)))))
+             hdr (alloc MAX_STR_BYTES) el eg et (alloc 256) (alloc 384) (alloc 192) (alloc 384)
+             (alloc 1024) (alloc 16384) (alloc 512) (alloc 512) (alloc 512)))))
 
   (fn weir_host_token
     (params (ref h WeirHost))
@@ -368,13 +387,17 @@
         (set attempt (add attempt 1)))
       (ret false)))
 
-  (fn weir_host_ingest
-    (params (ref h WeirHost) (ref ev env::SignalEnvelope))
+  (fn weir_host_ingest_internal
+    (params (ref h WeirHost) (ref ev env::SignalEnvelope) (val check_dedup bool))
     (eff alloc async clock fs io net rng)
     (ens (ge result -1))
     (ret i64)
     (body
       (if (eq (host atomic.load (get h host_hdr) 7) 0) (then (ret -1)))
+      (if (and check_dedup (ne (host atomic.load (get h host_hdr) 15) 0) (gt (len (get ev key)) 0))
+        (then
+          (if (not (call host_dedup_check_locked h (get ev key) (call clk::mono_ms)))
+            (then (ret 0)))))
       (let start_ns (call clk::now_ns))
       (let_mut s_sig (call wotel::weir_span_start_signal (get ev headers_kv) (get ev signal_id)
                            (call env::source_kind_name (get ev source_kind)) start_ns))
@@ -410,6 +433,7 @@
       (let_mut is_dlq (or (get actual_route to_dlq) (eq routed dlq_idx)))
       (if is_dlq
         (then
+          (do (call capture_dlq_locked h ev "damped_or_routed_dlq" (get actual_route amount) (call clk::now_ms)))
           (set actual_route (call env::route_result_dlq (get actual_route valve_node) (get actual_route dlq_node)
                               dlq_sid (get actual_route out_key) (get actual_route out_payload)
                               (get actual_route out_headers_kv) (get actual_route amount)))
@@ -418,6 +442,7 @@
           (if (not (call dispatch_to_sink h target_sidx actual_route))
             (then
               (set is_dlq true)
+              (do (call capture_dlq_locked h ev "sink_breaker_or_error" (get actual_route amount) (call clk::now_ms)))
               (if (and (ge target_sidx 0) (lt target_sidx MAX_SINKS))
                 (then (let _ds (host atomic.fetch_add (get h sink_state) (add (mul target_sidx 12) 9) 1))))
               (set actual_route (call env::route_result_dlq (get actual_route valve_node) (get actual_route dlq_node)
@@ -429,4 +454,11 @@
       (let _d1 (call wotel::weir_span_finish_flow s_snk sp_local (get h metrics) is_dlq conserved (call clk::now_ns)))
       (let _d2 (call wotel::weir_span_finish_flow s_sig sp_local (get h metrics) is_dlq conserved (call clk::now_ns)))
       (ret routed)))
+
+  (fn weir_host_ingest
+    (params (ref h WeirHost) (ref ev env::SignalEnvelope))
+    (eff alloc async clock fs io net rng)
+    (ens (ge result -1))
+    (ret i64)
+    (body (ret (call weir_host_ingest_internal h ev true))))
 )

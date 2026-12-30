@@ -1,0 +1,100 @@
+; Pure Only: alloc unit tests for Weir v1.1 batteries (`ext/weir/tests/weir_v1_1_suite`).
+(module ext/weir/tests/weir_v1_1_suite
+  (use std/core/cursor as cur)
+  (use std/text/str as tstr)
+  (use ext/weir/graph as gr)
+  (use ext/weir/runtime as rt)
+  (use ext/weir/ui as ui)
+  (use ext/weir/dlq as wdlq)
+  (use ext/weir/dedup as wdd)
+
+  (fn test_dlq_ring_capture_json_and_replay
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let d (call wdlq::dlq_new 2))
+      (let id1 (call wdlq::dlq_push d "orders" "sink_down" "k1" 1 "{\"n\":1}" "" 1000))
+      (let id2 (call wdlq::dlq_push d "orders" "damped" "k2" 2 "{\"n\":2}" "" 1010))
+      (if (or (ne id1 1) (ne id2 2) (ne (call wdlq::dlq_len d) 2)) (then (ret false)))
+      ; Pushing a 3rd item into cap=2 evicts slot 0 (id=1) while keeping len == 2
+      (let id3 (call wdlq::dlq_push d "orders" "overflow" "k3" 3 "{\"n\":3}" "" 1020))
+      (if (or (ne id3 3) (ne (call wdlq::dlq_len d) 2) (ne (call wdlq::dlq_total_captured d) 3)) (then (ret false)))
+      (let js (call wdlq::dlq_list_json d 10))
+      (if (or (not (call tstr::contains js "\"count\":2"))
+              (not (call tstr::contains js "\"key\":\"k2\""))
+              (not (call tstr::contains js "\"key\":\"k3\""))) (then (ret false)))
+      ; Take by ID 3
+      (let it3 (call wdlq::dlq_take_by_id d 3))
+      (if (or (ne (get it3 id) 3) (not (call cur::bytes_eq (get it3 key) "k3")) (ne (call wdlq::dlq_len d) 1)) (then (ret false)))
+      ; Pop oldest (id 2)
+      (let it2 (call wdlq::dlq_pop_oldest d))
+      (if (or (ne (get it2 id) 2) (ne (call wdlq::dlq_len d) 0) (ne (call wdlq::dlq_total_replayed d) 2)) (then (ret false)))
+      ; Empty pop returns id == 0
+      (let it0 (call wdlq::dlq_pop_oldest d))
+      (if (ne (get it0 id) 0) (then (ret false)))
+      (ret true)))
+
+  (fn test_dedup_ttl_window_and_expiry
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let dd (call wdd::dedup_new 32 5000))
+      (if (not (call wdd::dedup_check_and_mark dd "" 1000)) (then (ret false)))
+      (if (not (call wdd::dedup_check_and_mark dd "evt-1" 1000)) (then (ret false)))
+      (if (call wdd::dedup_check_and_mark dd "evt-1" 2500) (then (ret false)))
+      (if (not (call wdd::dedup_check_and_mark dd "evt-2" 2500)) (then (ret false)))
+      (if (or (ne (call wdd::dedup_dropped_count dd) 1) (ne (call wdd::dedup_accepted_count dd) 2)) (then (ret false)))
+      ; After TTL expires (>= 6000 ms), evt-1 is accepted again
+      (if (not (call wdd::dedup_check_and_mark dd "evt-1" 6500)) (then (ret false)))
+      (if (ne (call wdd::dedup_accepted_count dd) 3) (then (ret false)))
+      (ret true)))
+
+  (fn test_engine_checkpoint_restore_and_ops_ui
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let_mut g (call gr::graph_new))
+      (let n_sig (call gr::graph_add_node g "in_sig" "Ingress" gr::NODE_SIGNAL 1 false))
+      (let n_val (call gr::graph_add_node g "gate" "Gate" gr::NODE_VALVE 0 true))
+      (let n_stk (call gr::graph_add_node g "buf" "Buffer" gr::NODE_STOCK 0 false))
+      (let n_snk (call gr::graph_add_node g "out" "Out" gr::NODE_SINK 2 false))
+      (let n_dlq (call gr::graph_add_node g "dlq" "DLQ" gr::NODE_DLQ 2 false))
+      (let _sb (call gr::graph_set_stock_bounds g n_stk 0 0 100 10))
+      (let _sg (call gr::graph_set_gate_config g n_val 20 80 1))
+      (let _e1 (call gr::graph_add_edge g n_sig n_val gr::EDGE_FLOW "in" 1))
+      (let _e2 (call gr::graph_add_edge g n_val n_stk gr::EDGE_FLOW "buf" 1))
+      (let _e3 (call gr::graph_add_edge g n_val n_dlq gr::EDGE_DLQ "shed" 1))
+      (let _e4 (call gr::graph_add_edge g n_stk n_snk gr::EDGE_FLOW "out" 1))
+      (let _e5 (call gr::graph_add_edge g n_stk n_val gr::EDGE_FEEDBACK "fb" 1))
+
+      (let eng1 (call rt::engine_new g))
+      (if (not (get eng1 ok)) (then (ret false)))
+      (let _r1 (call rt::engine_apply_signal_route eng1 45 n_val n_stk n_dlq))
+      (let snap (call rt::engine_snapshot_json eng1))
+
+      ; Restore snapshot into a fresh WeirEngine and verify exact level + conservation
+      (let eng2 (call rt::engine_new g))
+      (let restored (call rt::engine_restore_snapshot_json eng2 snap))
+      (if (or (ne restored 1) (ne (call rt::engine_stock_level eng2 n_stk) 45) (not (call rt::engine_is_conserved eng2)))
+        (then (ret false)))
+      ; Direct stock restore above high watermark closes damped gate while keeping conservation true
+      (if (not (call rt::engine_restore_stock eng2 "buf" 90)) (then (ret false)))
+      (if (or (ne (call rt::engine_stock_level eng2 n_stk) 90)
+              (ne (call rt::engine_valve_gate_state eng2 n_val) 2)
+              (not (call rt::engine_is_conserved eng2)))
+        (then (ret false)))
+
+      ; Ops panel HTML renders breaker badge, dedup count, DLQ depth, and Replay button
+      (let panel (call ui::ui_ops_panel_html "{\"degraded\":true,\"sinks\":[{\"breaker\":\"open\"}]}" 3 7))
+      (if (or (not (call tstr::contains panel "id=\"weir-ops\""))
+              (not (call tstr::contains panel "DEGRADED"))
+              (not (call tstr::contains panel "Breakers: OPEN"))
+              (not (call tstr::contains panel "Dedup Dropped: 7"))
+              (not (call tstr::contains panel "DLQ Buffered: 3"))
+              (not (call tstr::contains panel "/api/dlq/replay-all")))
+        (then (ret false)))
+      (ret true)))
+)

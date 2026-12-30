@@ -1,0 +1,111 @@
+; Bounded TTL inbound idempotency & deduplication guard (`ext/weir/dedup`).
+(module ext/weir/dedup
+  (use std/core/hash as hsh)
+
+  (const DEDUP_MAX_CAP i64 4096)
+
+  (struct WeirDedup
+    (field cap i64)
+    (field ttl_ms i64)
+    (field write_pos i64)
+    (field dropped i64)
+    (field accepted i64)
+    (field h1 buf)
+    (field h2 buf)
+    (field exp_ms buf))
+
+  (fn dedup_new
+    (params (val cap_in i64) (val ttl_in i64))
+    (eff alloc)
+    (ens (and (ge (get result cap) 16) (le (get result cap) DEDUP_MAX_CAP)
+              (ge (get result ttl_ms) 100) (le (get result ttl_ms) 86400000)
+              (eq (get result dropped) 0) (eq (get result accepted) 0)))
+    (ret WeirDedup)
+    (body
+      (let cap (select (lt cap_in 16) 16 (select (gt cap_in DEDUP_MAX_CAP) DEDUP_MAX_CAP cap_in)))
+      (let ttl (select (lt ttl_in 100) 100 (select (gt ttl_in 86400000) 86400000 ttl_in)))
+      (ret (new WeirDedup cap ttl 0 0 0 (alloc cap) (alloc cap) (alloc cap)))))
+
+  ; Second independent 64-bit hash over `key` (seeded with alternate FNV offset + reversed stride).
+  (fn hash_alt
+    (params (ref key bytes))
+    (eff)
+    (ret i64)
+    (body
+      (let n (len key))
+      (let_mut h 5871781006564002453)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 key i))
+        (set h (call hsh::mix53 (bxor h (add (mul c 257) i))))
+        (set i (add i 1)))
+      (ret h)))
+
+  (fn dedup_check_and_mark
+    (params (mut dd WeirDedup) (ref key bytes) (val now_ms i64))
+    (eff)
+    (ens (implies (eq (len key) 0) (eq result true)))
+    (ret bool)
+    (body
+      (if (eq (len key) 0) (then (ret true)))
+      (let cap (get dd cap))
+      (let b1 (get dd h1))
+      (let b2 (get dd h2))
+      (let be (get dd exp_ms))
+      (if (or (lt cap 16) (gt cap DEDUP_MAX_CAP) (lt (len b1) cap) (lt (len b2) cap) (lt (len be) cap))
+        (then (ret true)))
+      (let k1 (call hsh::fnv1a64 key))
+      (let k2 (call hash_alt key))
+      (let now_c (select (lt now_ms 0) 0 (select (gt now_ms 4000000000000000) 4000000000000000 now_ms)))
+      (let ttl0 (get dd ttl_ms))
+      (let ttl (select (lt ttl0 100) 100 (select (gt ttl0 86400000) 86400000 ttl0)))
+      ; Scan bounded table for active non-expired duplicate
+      (let_mut i 0)
+      (let_mut free_slot -1)
+      (while (inv (and (ge i 0) (le i cap) (le cap DEDUP_MAX_CAP)
+                       (ge (len b1) cap) (ge (len b2) cap) (ge (len be) cap)
+                       (ge free_slot -1) (lt free_slot cap)))
+             (decreases (sub cap i)) (lt i cap)
+        (let ex (load be i))
+        (if (gt ex now_c)
+          (then
+            (if (and (eq (load b1 i) k1) (eq (load b2 i) k2))
+              (then
+                (let d0 (get dd dropped))
+                (if (and (ge d0 0) (lt d0 1000000000000)) (then (set_field dd dropped (add d0 1))))
+                (ret false))))
+          (else
+            (if (lt free_slot 0) (then (set free_slot i)))))
+        (set i (add i 1)))
+      (let wp0 (get dd write_pos))
+      (let fallback_slot (select (and (ge wp0 0) (lt wp0 cap)) wp0 0))
+      (let slot (select (ge free_slot 0) free_slot fallback_slot))
+      (store b1 slot k1)
+      (store b2 slot k2)
+      (store be slot (add now_c ttl))
+      (let nxt (add slot 1))
+      (set_field dd write_pos (select (ge nxt cap) 0 nxt))
+      (let a0 (get dd accepted))
+      (if (and (ge a0 0) (lt a0 1000000000000)) (then (set_field dd accepted (add a0 1))))
+      (ret true)))
+
+  (fn dedup_dropped_count
+    (params (ref dd WeirDedup))
+    (eff)
+    (ens (and (implies (ge (get dd dropped) 0) (eq result (get dd dropped)))
+              (implies (lt (get dd dropped) 0) (eq result 0))))
+    (ret i64)
+    (body
+      (let d (get dd dropped))
+      (ret (select (lt d 0) 0 d))))
+
+  (fn dedup_accepted_count
+    (params (ref dd WeirDedup))
+    (eff)
+    (ens (and (implies (ge (get dd accepted) 0) (eq result (get dd accepted)))
+              (implies (lt (get dd accepted) 0) (eq result 0))))
+    (ret i64)
+    (body
+      (let a (get dd accepted))
+      (ret (select (lt a 0) 0 a))))
+)

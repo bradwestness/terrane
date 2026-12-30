@@ -1,8 +1,12 @@
-; Optional unified HTTP API, webhook receiver, probes & Control-Plane UI server (`ext/weir/http_host`).
+; Optional unified HTTP API, webhook receiver (with HMAC-SHA256 verification), DLQ replay,
+; probes & Control-Plane UI server (`ext/weir/http_host`).
 (module ext/weir/http_host
   (use std/core/slice as sl)
   (use std/core/cursor as cur)
+  (use std/core/parse as prs)
   (use std/alloc/str_buf as sb)
+  (use std/crypto/mac as mac)
+  (use std/crypto/encoding as enc)
   (use std/json/builder as jb)
   (use std/text/str as tstr)
   (use std/time/clock as clk)
@@ -23,6 +27,31 @@
       (ret (lambda ApiHandlerFn (cap) (params (ref _req app::Request) (mut _res app::Response))
              (ret false)))))
 
+  (fn weir_verify_webhook_sig
+    (params (ref secret bytes) (ref timestamp_hdr bytes) (ref sig_hdr bytes)
+            (ref body bytes) (val now_sec i64) (val max_skew_sec i64))
+    (eff alloc)
+    (ens (implies (eq (len secret) 0) (eq result false)))
+    (ret bool)
+    (body
+      (if (or (eq (len secret) 0) (eq (len timestamp_hdr) 0) (eq (len sig_hdr) 0)) (then (ret false)))
+      (if (not (call tstr::is_valid_i64 timestamp_hdr)) (then (ret false)))
+      (let ts (call tstr::parse_i64 timestamp_hdr))
+      (let skew (select (lt max_skew_sec 0) 0 (select (gt max_skew_sec 86400) 86400 max_skew_sec)))
+      (if (or (lt ts 0) (gt ts 4000000000000) (lt now_sec 0) (gt now_sec 4000000000000)) (then (ret false)))
+      (let diff (select (ge now_sec ts) (sub now_sec ts) (sub ts now_sec)))
+      (if (gt diff skew) (then (ret false)))
+      (let_mut provided sig_hdr)
+      (if (and (ge (len sig_hdr) 7) (call cur::slices_eq sig_hdr 0 7 "sha256=" 0 7))
+        (then (set provided (subslice_bytes sig_hdr 7 (sub (len sig_hdr) 7)))))
+      (let msg_b (call sb::str_buf_new 256))
+      (do (call sb::str_buf_push_bytes msg_b timestamp_hdr))
+      (do (call sb::str_buf_push_u8 msg_b 46))
+      (do (call sb::str_buf_push_bytes msg_b body))
+      (let expected (call enc::hex_encode (call mac::hmac_sha256 secret (call sb::str_buf_finish msg_b))))
+      (let provided_low (call tstr::to_lower provided))
+      (ret (call enc::ct_eq expected provided_low))))
+
   (fn handle_webhook_post
     (params (ref h wh::WeirHost) (ref req app::Request) (mut res app::Response))
     (eff alloc async clock fs io net rng)
@@ -32,6 +61,14 @@
       (if (eq (len sig_id) 0)
         (then (do (call app::res_json res 400 "{\"error\":\"missing_signal_id\"}")) (ret unit)))
       (let body (call app::req_body_decoded req))
+      (let wh_sec (call wh::weir_host_webhook_secret h))
+      (if (gt (len wh_sec) 0)
+        (then
+          (let ts_h (call app::req_header_bytes req "x-weir-timestamp"))
+          (let sig_h (call app::req_header_bytes req "x-weir-signature"))
+          (let skew (call wh::weir_host_webhook_skew_sec h))
+          (if (not (call weir_verify_webhook_sig wh_sec ts_h sig_h body (call clk::now_sec) skew))
+            (then (do (call app::res_json res 401 "{\"accepted\":false,\"error\":\"invalid_webhook_signature\"}")) (ret unit)))))
       (let tp (call app::req_header_bytes req "traceparent"))
       (let key0 (call app::req_header_bytes req "x-weir-key"))
       (let key (select (gt (len key0) 0) key0 sig_id))
@@ -44,17 +81,71 @@
               (do (call sb::str_buf_push_bytes hdr_b tp))))
       (let ev (call env::envelope_new sig_id env::SRC_WEBHOOK (call app::req_path_bytes req)
                 key tp amt (call sb::str_buf_finish hdr_b) body (call clk::now_ms)))
+      (let prev_dup (call wh::weir_host_dedup_dropped h))
       (let routed (call wh::weir_host_ingest h ev))
       (if (lt routed 0)
         (then (do (call app::res_json res 503 "{\"accepted\":false,\"error\":\"ingest_failed\"}")) (ret unit)))
+      (let was_dup (gt (call wh::weir_host_dedup_dropped h) prev_dup))
       (let j (call jb::json_new 192))
       (do (call jb::json_begin_object j))
       (do (call jb::json_field_bool j "accepted" true))
+      (do (call jb::json_field_bool j "deduplicated" was_dup))
       (do (call jb::json_field_str j "signal" sig_id))
       (do (call jb::json_field_i64 j "routed_node" routed))
       (do (call jb::json_end_object j))
-      (do (call app::res_json res 202 (call jb::json_finish j)))
+      (do (call app::res_json res (select was_dup 200 202) (call jb::json_finish j)))
       (ret unit)))
+
+  (fn handle_dlq_routes
+    (params (ref h wh::WeirHost) (ref req app::Request) (mut res app::Response))
+    (eff alloc async clock fs io net rng)
+    (ret bool)
+    (body
+      (if (call app::req_is req "GET" "/api/dlq")
+        (then
+          (do (call app::res_json res 200 (call wh::weir_host_dlq_json h 64)))
+          (ret true)))
+      (if (call app::req_is req "POST" "/api/dlq/replay-all")
+        (then
+          (let cnt (call wh::weir_host_dlq_replay_all h 512))
+          (let j (call jb::json_new 64))
+          (do (call jb::json_begin_object j))
+          (do (call jb::json_field_i64 j "replayed" cnt))
+          (do (call jb::json_end_object j))
+          (do (call app::res_json res 200 (call jb::json_finish j)))
+          (ret true)))
+      (if (and (call app::req_method_is req "POST") (call app::req_path_starts_with req "/api/dlq/"))
+        (then
+          (let tail (call app::req_path_suffix req "/api/dlq/"))
+          (let slp (call cur::index_of_byte tail 0 (len tail) 47))
+          (if (and (gt slp 0) (lt slp (len tail)))
+            (then
+              (let rest (subslice_bytes tail slp (sub (len tail) slp)))
+              (if (call cur::bytes_eq rest "/replay")
+                (then
+                  (let id (call prs::parse_i64_at tail 0 -1))
+                  (let ok (call wh::weir_host_dlq_replay_by_id h id))
+                  (let j (call jb::json_new 96))
+                  (do (call jb::json_begin_object j))
+                  (do (call jb::json_field_bool j "replayed" ok))
+                  (do (call jb::json_field_i64 j "id" id))
+                  (do (call jb::json_end_object j))
+                  (do (call app::res_json res (select ok 200 404) (call jb::json_finish j)))
+                  (ret true)))))))
+      (ret false)))
+
+  (fn inject_ops_into_dashboard
+    (params (ref html bytes) (ref ops_html bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let pos (call cur::index_of_slice html 0 "</main>"))
+      (if (or (lt pos 0) (gt pos (len html))) (then (ret html)))
+      (let b (call sb::str_buf_new 4096))
+      (do (call sb::str_buf_push_slice b html 0 pos))
+      (do (call sb::str_buf_push_bytes b ops_html))
+      (do (call sb::str_buf_push_slice b html pos (sub (len html) pos)))
+      (ret (call sb::str_buf_finish b))))
 
   (fn weir_http_handle
     (params (ref h wh::WeirHost) (ref title bytes) (ref req app::Request)
@@ -90,6 +181,12 @@
         (then
           (do (call app::res_json res 200 (call wh::weir_host_workers_json h)))
           (ret unit)))
+      (if (call app::req_is req "GET" "/partials/ops")
+        (then
+          (let ops (call ui::ui_ops_panel_html (call wh::weir_host_workers_json h) (call wh::weir_host_dlq_len h) (call wh::weir_host_dedup_dropped h)))
+          (do (call app::res_html res 200 ops))
+          (ret unit)))
+      (if (call handle_dlq_routes h req res) (then (ret unit)))
       (if (and (call app::req_method_is req "POST") (call app::req_path_starts_with req "/webhooks/"))
         (then (do (call handle_webhook_post h req res)) (ret unit)))
       (if (call app::req_is req "GET" "/metrics")
@@ -120,6 +217,12 @@
             (then (do (call app::res_bytes_slice res 200 "text/plain; charset=utf-8" raw_http body_off body_len)) (ret unit)))
           (if (call app::req_path_is req "/events")
             (then (do (call app::res_bytes_slice res 200 "text/event-stream" raw_http body_off body_len)) (ret unit)))
+          (if (call app::req_path_is req "/")
+            (then
+              (let ops (call ui::ui_ops_panel_html (call wh::weir_host_workers_json h) (call wh::weir_host_dlq_len h) (call wh::weir_host_dedup_dropped h)))
+              (let dash (call inject_ops_into_dashboard (subslice_bytes raw_http body_off body_len) ops))
+              (do (call app::res_html res 200 dash))
+              (ret unit)))
           (do (call app::res_html_slice res 200 raw_http body_off body_len))
           (ret unit)))
       (do (call app::res_text res 404 "not found"))

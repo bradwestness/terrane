@@ -35,6 +35,12 @@ Provides:
 - **`ext/weir/envelope` (`Only: alloc`):** Unified cross-protocol `SignalEnvelope`, `RouteResult`,
   Z3-proved bounded `WorkerPolicy`, and exhaustively verified Mermaid `stateDiagram-v2` worker
   resilience FSM (`STARTING`/`HEALTHY`/`BACKOFF`/`CIRCUIT_OPEN`/`FATAL`/`STOPPED`).
+- **`ext/weir/dlq` (`Only: alloc`):** Bounded fixed-capacity dead-letter ring buffer (`WeirDlq`)
+  capturing shed/failed events with monotonic IDs, RFC 8259 JSON inspection (`dlq_list_json`), and
+  single-item or batch replay extraction (`dlq_take_by_id`, `dlq_pop_oldest`).
+- **`ext/weir/dedup` (`Only: alloc`):** Bounded fixed-capacity TTL inbound idempotency guard
+  (`WeirDedup`) using dual 64-bit hashes (128-bit key fingerprint) with zero unbounded arena growth
+  to drop duplicate webhook/broker deliveries within a configurable window.
 - **`ext/weir/host` (`Only: alloc, async, clock, fs, io, net, rng`):** Headless, fault-isolated
   multi-source / multi-sink `WeirHost` service runtime combining pluggable background source
   workers (each on its own OS thread with independent `CircuitBreaker` + AWS full-jitter backoff),
@@ -61,6 +67,7 @@ Provides:
 - `std/core` (allow: `pure`)
 - `std/alloc` (allow: `alloc`)
 - `std/async` (allow: `alloc, async`)
+- `std/crypto` (allow: `alloc`)
 - `std/html` (allow: `alloc`)
 - `std/json` (allow: `alloc`)
 - `std/text` (allow: `alloc`)

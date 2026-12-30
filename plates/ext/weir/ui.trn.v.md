@@ -73,3 +73,11 @@ across `/`, `/simulate`, `/api/simulate`, `/partials/stocks`, `/api/snapshot`, `
 (`HTTP/1.1 200 OK ...` or `404 Not Found`).
 - Returns `len(result) >= 32`
 - Unchecked: `HTTP/1.1 control-plane dispatcher; covered by ext/weir unit tests`
+
+### `ui_ops_panel_html(workers_json: bytes, dlq_len: int, dedup_dropped: int) -> bytes`
+Renders an ops-grade Control-Plane HTML section (`<section id="weir-ops">...</section>`) showing
+live host readiness/degraded status, active DLQ depth with a Replay All action (`POST
+/api/dlq/replay-all`), deduplicated event count, and worker/sink circuit-breaker summary cards
+with inline Lucide SVG status icons.
+- Returns `len(result) >= 32`
+- Unchecked: `HTML ops panel fragment builder; covered by ext/weir unit tests`
