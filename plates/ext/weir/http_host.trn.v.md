@@ -18,6 +18,7 @@ the Weir Control-Plane UI (`/`, `/simulate`, `/api/snapshot`, `/api/topology`, `
 - `std/core` (allow: `pure`)
 - `std/alloc` (allow: `alloc`)
 - `std/async` (allow: `alloc, async`)
+- `std/crypto` (allow: `alloc`)
 - `std/json` (allow: `alloc`)
 - `std/text` (allow: `alloc`)
 - `std/time` (allow: `alloc, clock`)
@@ -29,7 +30,7 @@ the Weir Control-Plane UI (`/`, `/simulate`, `/api/snapshot`, `/api/topology`, `
 - `ext/weir/host` (allow: `alloc, async, clock, fs, io, net, rng`)
 
 ## Limits
-- Wasm size: <= 192 KB
+- Wasm size: <= 256 KB
 - Memory: <= 8 MB
 - Fuel: <= 20,000,000
 - Max fn params: <= 10
@@ -44,8 +45,21 @@ the Weir Control-Plane UI (`/`, `/simulate`, `/api/snapshot`, `/api/topology`, `
 
 ### `weir_http_noop_api() -> ApiHandlerFn`
 Returns a default no-op `ApiHandlerFn` that always returns `false` so all requests pass directly
-to Weir's built-in webhooks, health probes, `/api/workers`, `/metrics`, and control-plane UI.
+to Weir's built-in webhooks, health probes, `/api/workers`, `/api/dlq`, `/metrics`, and
+control-plane UI.
 - Unchecked: `constructs trivial no-op ApiHandlerFn closure`
+
+### `weir_verify_webhook_sig(secret: bytes, timestamp_hdr: bytes, sig_hdr: bytes, body: bytes, now_sec: int, max_skew_sec: int) -> bool`
+Verifies an HMAC-SHA256 webhook signature in constant time (`std/crypto/mac::hmac_sha256` over
+`"<timestamp>.<body>"` compared with `std/crypto/encoding::ct_eq`, accepting optional `"sha256="`
+prefix) and enforces timestamp replay window `|now_sec - timestamp| <= max_skew_sec`.
+- When `len(secret) == 0`, returns `result == false`
+
+| secret | timestamp_hdr | sig_hdr | body | now_sec | max_skew_sec | returns |
+| --- | --- | --- | --- | --- | --- | --- |
+| "whsec_test" | "1700000000" | "sha256=85876387ad9d6be57a04653bc0729da757049f58afb10ba6cac3bedaecf4fda3" | "{\"ok\":true}" | 1700000010 | 300 | true |
+| "whsec_test" | "1700000000" | "sha256=85876387ad9d6be57a04653bc0729da757049f58afb10ba6cac3bedaecf4fda3" | "{\"ok\":false}" | 1700000010 | 300 | false |
+| "whsec_test" | "1700000000" | "sha256=85876387ad9d6be57a04653bc0729da757049f58afb10ba6cac3bedaecf4fda3" | "{\"ok\":true}" | 1700000900 | 300 | false |
 
 ### `weir_http_handle(h: ext/weir/host::WeirHost, title: bytes, req: ext/http/app::Request, res: ext/http/app::Response, custom_api: ApiHandlerFn) -> unit`
 Unified HTTP request dispatcher for `ext/http/app`: tries `custom_api(req, res)` first, then
