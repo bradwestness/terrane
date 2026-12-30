@@ -58,9 +58,16 @@ Returns all notes ordered by `pinned DESC, id DESC` as a JSON array.
 
 - Unchecked: `example application I/O or stateful demo handler`
 
+### `list_notes(db: ext/sqlite/db::SqliteDb, query: bytes) -> notes/models::NoteItemList`
+
+Queries notes (optionally filtered by `query` across `title`, `body`, and `tag`) ordered by
+`pinned DESC, id DESC` into a typed `NoteItemList` synthesized from `## Models`.
+
+- Unchecked: `example application I/O or stateful demo handler`
+
 ### `render_notes_list(db: ext/sqlite/db::SqliteDb, query: bytes) -> bytes`
 
-Queries notes (optionally filtered by `query` across `title`, `body`, and `tag`) and renders the
-compiled `notes/views/notes_list` partial HTML.
+Queries notes via `list_notes` and renders the typed `notes/views/notes_list` Tarmac partial HTML
+using `@each (note in notes)`.
 
 - Unchecked: `example application I/O or stateful demo handler`

@@ -343,7 +343,7 @@
       (let w0 (select (le workers 0) (call xsrv::default_worker_count) workers))
       (let nw (select (lt w0 1) 1 (select (gt w0 64) 64 w0)))
       (let sig_fd (call http::signal_fd))
-      (let sh (new AppShared host port lfd0 sig_fd nw use_uring (call at::atomic_new 0) handler))
+      (let sh (new AppShared host port lfd0 sig_fd nw use_uring 0 (call at::atomic_new 0) handler))
       (let ths (alloc 64))
       (let_mut wi 1)
       (while (inv (and (ge wi 1) (le wi nw) (le nw 64))) (decreases (sub nw wi)) (lt wi nw)

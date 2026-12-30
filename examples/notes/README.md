@@ -36,7 +36,7 @@ examples/notes/
 ├── _plate.trn.v.md   # Permissions, ## Config, ## Services, ## Routes, ## Assets
 ├── store.trn.v.md    # SQLite 3.55.0 persistence & Pave list renderer (`Only: alloc, io, fs`)
 ├── main.trn.v.md     # Dual-mode CLI + HTTP/1.1 router + --selftest entrypoint
-├── views/            # Compile-time verified HTML5 templates (layout, notes_list, note_item)
+├── views/            # Compile-time verified typed Tarmac templates (layout, login, notes_list)
 ├── assets/           # app.css + inline Lucide SVG icons (notebook, plus, search, pin, trash)
 └── .trn/             # Agent-authored hidden Terrane implementations
 ```

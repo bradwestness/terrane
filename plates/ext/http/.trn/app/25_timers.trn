@@ -1,0 +1,180 @@
+; Opt-in per-connection idle timeout wheel & timed `serve_app_*` entrypoints (`ext/http/app`).
+; Kept separate from `serve_app` so callers not using idle timeouts tree-shake `ext/http/timer` completely.
+(module ext/http/app
+  (use std/async/atomic as at)
+  (use std/io/console as con)
+  (use std/http/serve as http)
+  (use ext/http/server as xsrv)
+  (use ext/http/timer as tm)
+
+  (const IDLE_CAP i64 1024)
+
+  (fn idle_touch_slot
+    (params (mut pool xsrv::ConnPool) (mut timers tm::TimerHeap) (mut last_act buf)
+            (val slot i64) (val now_ms i64) (val idle_ms i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (if (or (le idle_ms 0) (lt slot 0) (ge slot (len last_act)) (lt now_ms 0) (gt idle_ms 600000) (gt now_ms 4000000000000))
+        (then (ret unit)))
+      (let tok (call xsrv::pool_slot_token pool slot))
+      (if (lt tok 0)
+        (then (store last_act slot 0) (ret unit)))
+      (let prev (load last_act slot))
+      (store last_act slot now_ms)
+      (if (le prev 0)
+        (then (let _ok (call tm::timer_heap_push timers (add now_ms idle_ms) slot tok 0 0))))
+      (ret unit)))
+
+  (fn idle_arm_new_slots
+    (params (mut pool xsrv::ConnPool) (mut timers tm::TimerHeap) (mut last_act buf)
+            (val now_ms i64) (val idle_ms i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (if (or (le idle_ms 0) (lt now_ms 0) (gt idle_ms 600000) (gt now_ms 4000000000000))
+        (then (ret unit)))
+      (let fds (get pool fds))
+      (let n0 (select (lt (len fds) (len last_act)) (len fds) (len last_act)))
+      (let lim (select (gt n0 IDLE_CAP) IDLE_CAP n0))
+      (let_mut s 0)
+      (while (inv (and (ge s 0) (le s lim) (le lim (len fds)) (le lim (len last_act)))) (decreases (sub lim s)) (lt s lim)
+        (if (ge (load fds s) 0)
+          (then
+            (if (le (load last_act s) 0)
+              (then (do (call idle_touch_slot pool timers last_act s now_ms idle_ms)))))
+          (else
+            (if (gt (load last_act s) 0) (then (store last_act s 0)))))
+        (set s (add s 1)))
+      (ret unit)))
+
+  (fn idle_evict_expired
+    (params (mut pool xsrv::ConnPool) (mut timers tm::TimerHeap) (mut last_act buf)
+            (mut tmp5 buf) (val now_ms i64) (val idle_ms i64))
+    (eff alloc net)
+    (req (ge (len tmp5) 5))
+    (ret unit)
+    (body
+      (if (or (le idle_ms 0) (lt now_ms 0) (gt idle_ms 600000) (gt now_ms 4000000000000))
+        (then (ret unit)))
+      (let_mut steps 0)
+      (while (inv (and (ge steps 0) (le steps 256))) (decreases (sub 256 steps)) (lt steps 256)
+        (let dl (call tm::timer_heap_peek_deadline timers))
+        (if (or (lt dl 0) (gt dl now_ms)) (then (break)))
+        (if (not (call tm::timer_heap_pop_into timers tmp5)) (then (break)))
+        (let slot (load tmp5 1))
+        (let tok (load tmp5 2))
+        (if (and (ge slot 0) (lt slot (len last_act)) (call xsrv::pool_slot_valid pool slot tok))
+          (then
+            (let la (load last_act slot))
+            (if (or (le la 0) (ge (sub now_ms la) idle_ms))
+              (then
+                (store last_act slot 0)
+                (do (call xsrv::pool_close_slot pool slot)))
+              (else
+                (if (and (ge la 0) (le la 4000000000000))
+                  (then (let _re (call tm::timer_heap_push timers (add la idle_ms) slot tok 0 0))))))))
+        (set steps (add steps 1)))
+      (ret unit)))
+
+  (fn app_worker_run_timed
+    (params (ref host bytes) (val port i64) (val lfd0 i64) (val sig_fd i64)
+            (val worker_id i64) (val use_uring bool) (val idle_timeout_ms i64)
+            (ref stop_flag at::AtomicI64) (val handler AppHandler))
+    (eff alloc async clock fs io net rng)
+    (ret i64)
+    (body
+      (let_mut own_lfd false)
+      (let_mut lfd lfd0)
+      (if (gt worker_id 0)
+        (then
+          (let lst (call xsrv::bind_reuseport host port))
+          (if (get lst ok) (then (set lfd (get lst fd)) (set own_lfd true)))))
+      (let pool (select use_uring
+                  (call xsrv::pool_new_uring_sized lfd sig_fd 1024 16384 8192)
+                  (call xsrv::pool_new_sized lfd sig_fd 1024 16384 8192)))
+      (let rx_tmp (alloc_bytes 16384))
+      (let tx_buf (alloc_bytes 32768))
+      (let ls (new LargeScratch (alloc_bytes 0) (alloc_bytes 0) (alloc 0)))
+      (let wb (call make_worker_buffers))
+      (let idle_ms (select (le idle_timeout_ms 0) 0 (select (gt idle_timeout_ms 600000) 600000 idle_timeout_ms)))
+      (let timers (call tm::timer_heap_empty))
+      (let last_act (select (gt idle_ms 0) (alloc IDLE_CAP) (alloc 0)))
+      (let tmp5 (alloc 5))
+      (do (call refresh_dated_templates (get wb date_hdr) (get wb tpl_slab) (get wb tpl_offs) (host clock.now)))
+      (while (inv true) true
+        (if (ne (call at::atomic_load stop_flag) 0) (then (break)))
+        (let_mut wait_ms 100)
+        (if (gt idle_ms 0)
+          (then
+            (let now0 (host clock.now))
+            (do (call idle_evict_expired pool timers last_act tmp5 now0 idle_ms))
+            (set wait_ms (call tm::timer_heap_next_wait_ms timers now0 100))))
+        (let pr (call xsrv::pool_wait pool wait_ms))
+        (if (le pr 0) (then (continue)))
+        (let now1 (host clock.now))
+        (do (call refresh_dated_templates (get wb date_hdr) (get wb tpl_slab) (get wb tpl_offs) now1))
+        (let n_ev (select (gt pr 128) 128 pr))
+        (let_mut pi 0)
+        (while (inv (and (ge pi 0) (le pi n_ev) (le n_ev 128))) (decreases (sub n_ev pi)) (lt pi n_ev)
+          (let slot (call xsrv::pool_ready_slot pool pi))
+          (let rev (call xsrv::pool_ready_events pool pi))
+          (if (not (call dispatch_ready_event pool slot rev own_lfd stop_flag handler wb rx_tmp tx_buf ls)) (then (break)))
+          (if (gt idle_ms 0)
+            (then
+              (if (eq slot -1)
+                (then (do (call idle_arm_new_slots pool timers last_act now1 idle_ms)))
+                (elif (ge slot 0)
+                  (do (call idle_touch_slot pool timers last_act slot now1 idle_ms))))))
+          (set pi (add pi 1))))
+      (do (call xsrv::pool_close_all pool))
+      (if own_lfd (then (do (call http::close lfd))))
+      (ret 0)))
+
+  (fn app_worker_timed_entry
+    (params (ref arg WorkerArg))
+    (eff alloc async clock fs io net rng)
+    (ret i64)
+    (body
+      (let sh (get arg shared))
+      (ret (call app_worker_run_timed (get sh host) (get sh port) (get sh lfd0) (get sh sig_fd)
+                 (get arg worker_id) (get sh use_uring) (get sh idle_timeout_ms) (get sh stop_flag) (get sh handler)))))
+
+  (fn serve_app_listener_with_timeouts
+    (params (ref host bytes) (val lfd0 i64) (val port i64) (val workers i64) (val use_uring bool)
+            (val idle_timeout_ms i64) (val handler AppHandler))
+    (eff alloc async clock fs io net rng)
+    (ret i64)
+    (body
+      (let w0 (select (le workers 0) (call xsrv::default_worker_count) workers))
+      (let nw (select (lt w0 1) 1 (select (gt w0 64) 64 w0)))
+      (let sig_fd (call http::signal_fd))
+      (let sh (new AppShared host port lfd0 sig_fd nw use_uring idle_timeout_ms (call at::atomic_new 0) handler))
+      (let ths (alloc 64))
+      (let_mut wi 1)
+      (while (inv (and (ge wi 1) (le wi nw) (le nw 64))) (decreases (sub nw wi)) (lt wi nw)
+        (let wa (new WorkerArg sh wi))
+        (store ths wi (host thread.spawn app_worker_timed_entry wa))
+        (set wi (add wi 1)))
+      (let _m (call app_worker_timed_entry (new WorkerArg sh 0)))
+      (let_mut ji 1)
+      (while (inv (and (ge ji 1) (le ji nw) (le nw 64))) (decreases (sub nw ji)) (lt ji nw)
+        (let tid (load ths ji))
+        (if (gt tid 0) (then (let _j (host thread.join tid))))
+        (set ji (add ji 1)))
+      (if (ge sig_fd 0) (then (do (call http::close sig_fd))))
+      (ret 0)))
+
+  (fn serve_app_with_timeouts
+    (params (ref host bytes) (val port i64) (val workers i64) (val use_uring bool)
+            (val idle_timeout_ms i64) (val handler AppHandler))
+    (eff alloc async clock fs io net rng)
+    (ret i64)
+    (body
+      (let lst0 (call xsrv::bind_reuseport host port))
+      (if (not (get lst0 ok))
+        (then (do (call con::eprintln "error: failed to bind listener")) (ret 1)))
+      (let rc (call serve_app_listener_with_timeouts host (get lst0 fd) (get lst0 port) workers use_uring idle_timeout_ms handler))
+      (do (call http::close (get lst0 fd)))
+      (ret rc)))
+)
