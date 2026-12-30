@@ -25,7 +25,7 @@ chain message encoding (`parse_rsa_private_key_pem`, `parse_cert_chain_msg`,
 ### `parse_rsa_private_key_pem(pem: bytes) -> RsaPrivKey`
 
 Parses a PKCS#8 (`PRIVATE KEY`) or PKCS#1 (`RSA PRIVATE KEY`) PEM-encoded RSA private key
-(`1024..=4096` bits) and precomputes 24-bit Montgomery CRT parameters (`p_inv0`, `p_r2`, `q_inv0`,
+(`1024..=4096` bits) and precomputes 30-bit Montgomery CRT parameters (`p_inv0`, `p_r2`, `q_inv0`,
 `q_r2`, `qinv_m`). Returns `RsaPrivKey { ok: false, ... }` on empty or invalid input.
 
 - When `len(pem) == 0`, returns `result.ok == false`

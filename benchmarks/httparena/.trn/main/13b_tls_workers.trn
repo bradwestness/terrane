@@ -91,7 +91,7 @@
       (if (or (lt wr 0) (gt wr (len (get ls tx_buf)))) (then (ret 1)))
       (if (gt wr 0)
         (then
-          (if (and (le wr 16384) (ge (len (get tp wire_tmp)) 17000))
+          (if (and (le wr 32000) (ge (len (get tp wire_tmp)) 34000))
             (then
               (let wl (call tls_encrypt_into_wire tp slot (get ls tx_buf) 0 wr (get sc aead)))
               (if (or (lt wl 0) (gt wl (len (get tp wire_tmp))) (lt (len (get ls pf)) 1)) (then (ret 1)))
@@ -184,7 +184,7 @@
       (if (gt pos 0) (then (do (call tls_compact_pt tp slot pos))))
       (if (and (gt ow 0) (le ow (len (get ls tx_buf))))
         (then
-          (if (and (le ow 16384) (ge (len (get tp wire_tmp)) 17000))
+          (if (and (le ow 32000) (ge (len (get tp wire_tmp)) 34000))
             (then
               (let wl (call tls_encrypt_into_wire tp slot (get ls tx_buf) 0 ow (get sc aead)))
               (if (or (lt wl 0) (gt wl (len (get tp wire_tmp))) (lt (len (get ls pf)) 1)) (then (ret 1)))

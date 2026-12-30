@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **5.9x Faster Pure-Terrane RSA-2048 CRT Signing & Zero-Retention TLS/h2c Hot Paths (`plates/std/crypto/rsa_sign`, `benchmarks/httparena/`):**
+  - Upgraded **`std/crypto/rsa_sign`** (`531/531` Z3 proofs, `22.2 KB` Wasm) from 24-bit CIOS Montgomery multiplication to inline 30-bit limbs, dedicated 4x-unrolled SOS Montgomery squaring (`bn30_mont_sq`), and zero-copy 4-bit windowed table multiplication (`bn30_mont_mul_off`), accelerating RSA-2048 CRT `rsa_pss_sha256_sign_crt` **5.9x** (`45.45 ms -> 7.70 ms`, cutting full 64-handshakes/core `json-tls` burst time from `3.40 s` to `0.83 s`, well under `wrk`'s 2 s timeout).
+  - Scoped TLS 1.3 ClientHello handshake derivation (`tls_handle_client_hello_into`), `tls_step_cfin` kTLS key loads, and AES-GCM record fallbacks inside `arena_scope` in `benchmarks/httparena/`, eliminating `~161 KB`/handshake permanent bump-arena retention (3 waves of 128 handshakes: `+0.07 MB` warm delta) and widening the non-blocking TLS wire buffer to `34 KiB`.
+  - Upgraded `benchmarks/httparena/` `h2_hpack_is_static_slice` & `drain_h2c_slot` (`4,254/4,254` total proofs) to track peer `SETTINGS` ACK (`HEADER_TABLE_SIZE = 0`) and `0x20` table-size-0 updates so `0x40..0x7f` HPACK literal-with-incremental-indexing headers dispatch inside `arena_scope` with zero permanent retention (`+0.27 MB` vs `+10.5 MB` over 8,000 `json-h2c` requests).
+
 ### Added
 - **Reusable Epoll Timer Wheel (`plates/ext/http/timer`) & 25-Profile `v1.1.0` HttpArena Engine (`benchmarks/httparena/`):**
   - Promoted generic lazy-allocated `O(log N)` binary min-heap timer wheel into **`ext/http/timer`** (`137/137` Z3 proofs, `4.5 KB` Wasm, `timer_suite` unit tests) for non-blocking `epoll`/`poll` HTTP servers.

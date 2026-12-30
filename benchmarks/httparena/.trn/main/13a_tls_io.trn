@@ -113,12 +113,10 @@
                   (bor (shl (load_u8 (get tp ct_buf) (add roff 7)) 8) (load_u8 (get tp ct_buf) (add roff 8)))))
       (if (gt (add 4 hlen) rlen) (then (ret 1)))
       (let ch_len (add 4 hlen))
-      (if (or (lt ch_len 4) (gt ch_len 16645)) (then (ret 1)))
-      (let ch_msg (alloc_bytes ch_len))
-      (copy_bytes ch_msg 0 (get tp ct_buf) (add roff 5) ch_len)
-      (let wire (call tls_handle_client_hello tp slot ch_msg sh))
-      (if (eq (len wire) 0) (then (ret 1)))
-      (if (not (call tls_send_wire pool slot cfd wire (len wire) pf)) (then (ret 1)))
+      (if (or (lt ch_len 48) (gt ch_len 16645)) (then (ret 1)))
+      (let wlen (call tls_handle_client_hello_into tp slot (add roff 5) ch_len sh))
+      (if (or (le wlen 0) (gt wlen (len (get tp wire_tmp)))) (then (ret 1)))
+      (if (not (call tls_send_wire pool slot cfd (get tp wire_tmp) wlen pf)) (then (ret 1)))
       (ret 0)))
 
   (fn tls_step_cfin
@@ -162,25 +160,35 @@
                 (copy_bytes exp_vd 0 exp_cfin cfo cfl)
                 (if (call enc::ct_eq got_vd exp_vd) (then (set ok_cf true))))))))
       (if (not ok_cf) (then (ret 1)))
-      (let ak (call tls_load_slot_key (get tp app_ckey) slot cs))
-      (let aiv (call tls_load_slot_iv (get tp app_civ) slot))
-      (do (call tls_store_slot_key (get tp cli_key) (get tp cli_iv) slot ak aiv))
+      (let ko_c (mul slot 32))
+      (let io_c (mul slot 12))
+      (if (and (le (add ko_c 32) (len (get tp cli_key))) (le (add ko_c 32) (len (get tp app_ckey))))
+        (then (copy_bytes (get tp cli_key) ko_c (get tp app_ckey) ko_c 32)))
+      (if (and (le (add io_c 12) (len (get tp cli_iv))) (le (add io_c 12) (len (get tp app_civ))))
+        (then (copy_bytes (get tp cli_iv) io_c (get tp app_civ) io_c 12)))
       (store (get tp cli_seq) slot 0)
       (store (get tp state) slot TLS_ST_OPEN)
       ; Opportunistic Linux kTLS 1.3 offload (graceful -1 fallback to userspace AEAD when unavailable)
       (if (and (ge cfd 0) (lt slot (len (get tp ktls_flags))))
         (then
           (let_mut kf 0)
-          (if tx_empty
-            (then
-              (let sk (call tls_load_slot_key (get tp srv_key) slot cs))
-              (let siv (call tls_load_slot_iv (get tp srv_iv) slot))
-              (if (eq (call tcp::set_ktls cfd false cs sk siv 0) 0)
-                (then (set kf (bor kf 1))))))
-          (if no_more_ct
-            (then
-              (if (eq (call tcp::set_ktls cfd true cs ak aiv 0) 0)
-                (then (set kf (bor kf 2))))))
+          (let sk_b (get tp srv_key))
+          (let siv_b (get tp srv_iv))
+          (let ak_b (get tp app_ckey))
+          (let aiv_b (get tp app_civ))
+          (arena_scope
+            (if tx_empty
+              (then
+                (let sk (call tls_load_slot_key sk_b slot cs))
+                (let siv (call tls_load_slot_iv siv_b slot))
+                (if (eq (call tcp::set_ktls cfd false cs sk siv 0) 0)
+                  (then (set kf (bor kf 1))))))
+            (if no_more_ct
+              (then
+                (let ak (call tls_load_slot_key ak_b slot cs))
+                (let aiv (call tls_load_slot_iv aiv_b slot))
+                (if (eq (call tcp::set_ktls cfd true cs ak aiv 0) 0)
+                  (then (set kf (bor kf 2)))))))
           (store (get tp ktls_flags) slot kf)))
       (ret 0)))
 
@@ -222,28 +230,35 @@
                   (copy_bytes (get tp pt_buf) pbase (get aead_sc io_buf) 0 dlen)
                   (store (get tp pt_len) slot dlen)))))
           (ret 0)))
-      (let ck (call tls_load_slot_key (get tp cli_key) slot cs))
-      (let civ (call tls_load_slot_iv (get tp cli_iv) slot))
-      (let hdr5 (alloc_bytes 5))
-      (copy_bytes hdr5 0 (get tp ct_buf) roff 5)
-      (let rbody (alloc_bytes rlen))
-      (if (gt rlen 0) (then (copy_bytes rbody 0 (get tp ct_buf) (add roff 5) rlen)))
-      (let dec (call ks::decrypt_record cs ck civ seq hdr5 rbody))
-      (if (not (get dec ok)) (then (ret 1)))
-      (store (get tp cli_seq) slot (add seq 1))
-      (let ict (get dec content_type))
-      (if (eq ict 21) (then (ret 1)))
-      (if (eq ict 23)
-        (then
-          (let dpt (get dec plaintext))
-          (let dlen (len dpt))
-          (let pbase (mul slot TLS_PT_CAP))
-          (if (or (gt dlen TLS_PT_CAP) (gt (add pbase dlen) (len (get tp pt_buf)))) (then (ret 1)))
-          (if (gt dlen 0)
-            (then
-              (copy_bytes (get tp pt_buf) pbase dpt 0 dlen)
-              (store (get tp pt_len) slot dlen)))))
-      (ret 0)))
+      (let_mut rc_fb 1)
+      (arena_scope
+        (let ck (call tls_load_slot_key (get tp cli_key) slot cs))
+        (let civ (call tls_load_slot_iv (get tp cli_iv) slot))
+        (let hdr5 (alloc_bytes 5))
+        (copy_bytes hdr5 0 (get tp ct_buf) roff 5)
+        (let rbody (alloc_bytes rlen))
+        (if (gt rlen 0) (then (copy_bytes rbody 0 (get tp ct_buf) (add roff 5) rlen)))
+        (let dec (call ks::decrypt_record cs ck civ seq hdr5 rbody))
+        (if (get dec ok)
+          (then
+            (store (get tp cli_seq) slot (add seq 1))
+            (let ict (get dec content_type))
+            (if (ne ict 21)
+              (then
+                (if (eq ict 23)
+                  (then
+                    (let dpt (get dec plaintext))
+                    (let dlen (len dpt))
+                    (let pbase (mul slot TLS_PT_CAP))
+                    (if (and (le dlen TLS_PT_CAP) (le (add pbase dlen) (len (get tp pt_buf))))
+                      (then
+                        (if (gt dlen 0)
+                          (then
+                            (copy_bytes (get tp pt_buf) pbase dpt 0 dlen)
+                            (store (get tp pt_len) slot dlen)))
+                        (set rc_fb 0))))
+                  (else (set rc_fb 0))))))))
+      (ret rc_fb)))
 
   ; Drains complete TLS 1.3 records from `tp.ct_buf[slot]`.
   ; Returns: 0 = ok/keep-open, 1 = close connection (error or close_notify).
