@@ -788,7 +788,7 @@
       (ret (alloc_bytes 0))))
 
   ; Registers a synthesized virtual member: `mode=0` (`<plate>/app`), `mode=1` (`<plate>/grpc`),
-  ; or `mode=2` (`<plate>/grpc_server`).
+  ; `mode=2` (`<plate>/grpc_server`), or `mode=3` (`<plate>/models`).
   (fn load_virtual_app_or_grpc
     (params
       (val mode i64)
@@ -809,10 +809,11 @@
       (do (call std/alloc/str_buf::str_buf_push_bytes ns_sb cur_name))
       (if (eq mode 0)
         (then (do (call std/alloc/str_buf::str_buf_push_bytes ns_sb "/app")))
-        (else
-          (if (eq mode 1)
-            (then (do (call std/alloc/str_buf::str_buf_push_bytes ns_sb "/grpc")))
-            (else (do (call std/alloc/str_buf::str_buf_push_bytes ns_sb "/grpc_server"))))))
+        (elif (eq mode 1)
+          (do (call std/alloc/str_buf::str_buf_push_bytes ns_sb "/grpc")))
+        (elif (eq mode 2)
+          (do (call std/alloc/str_buf::str_buf_push_bytes ns_sb "/grpc_server")))
+        (else (do (call std/alloc/str_buf::str_buf_push_bytes ns_sb "/models"))))
       (let vns (call std/alloc/str_buf::str_buf_finish ns_sb))
       (let sp_sb (call std/alloc/str_buf::str_buf_new 128))
       (let mp_sb (call std/alloc/str_buf::str_buf_new 128))
@@ -822,18 +823,21 @@
           (do (call std/alloc/str_buf::str_buf_push_bytes sp_sb vns))
           (do (call std/alloc/str_buf::str_buf_push_bytes mp_sb "__app__:"))
           (do (call std/alloc/str_buf::str_buf_push_bytes mp_sb cur_name)))
+        (elif (eq mode 1)
+          (do (call std/alloc/str_buf::str_buf_push_bytes sp_sb "__grpc_spec__:"))
+          (do (call std/alloc/str_buf::str_buf_push_bytes sp_sb vns))
+          (do (call std/alloc/str_buf::str_buf_push_bytes mp_sb "__grpc__:"))
+          (do (call std/alloc/str_buf::str_buf_push_bytes mp_sb vns)))
+        (elif (eq mode 2)
+          (do (call std/alloc/str_buf::str_buf_push_bytes sp_sb "__grpcs_spec__:"))
+          (do (call std/alloc/str_buf::str_buf_push_bytes sp_sb cur_name))
+          (do (call std/alloc/str_buf::str_buf_push_bytes mp_sb "__grpcs__:"))
+          (do (call std/alloc/str_buf::str_buf_push_bytes mp_sb cur_name)))
         (else
-          (if (eq mode 1)
-            (then
-              (do (call std/alloc/str_buf::str_buf_push_bytes sp_sb "__grpc_spec__:"))
-              (do (call std/alloc/str_buf::str_buf_push_bytes sp_sb vns))
-              (do (call std/alloc/str_buf::str_buf_push_bytes mp_sb "__grpc__:"))
-              (do (call std/alloc/str_buf::str_buf_push_bytes mp_sb vns)))
-            (else
-              (do (call std/alloc/str_buf::str_buf_push_bytes sp_sb "__grpcs_spec__:"))
-              (do (call std/alloc/str_buf::str_buf_push_bytes sp_sb cur_name))
-              (do (call std/alloc/str_buf::str_buf_push_bytes mp_sb "__grpcs__:"))
-              (do (call std/alloc/str_buf::str_buf_push_bytes mp_sb cur_name))))))
+          (do (call std/alloc/str_buf::str_buf_push_bytes sp_sb "__models_spec__:"))
+          (do (call std/alloc/str_buf::str_buf_push_bytes sp_sb vns))
+          (do (call std/alloc/str_buf::str_buf_push_bytes mp_sb "__models__:"))
+          (do (call std/alloc/str_buf::str_buf_push_bytes mp_sb cur_name))))
       (do (call std/alloc/str_buf::str_buf_push_u8 sp_sb 124))
       (do (call std/alloc/str_buf::str_buf_push_bytes sp_sb plate_dir))
       (let spec_path (call std/alloc/str_buf::str_buf_finish sp_sb))
@@ -848,17 +852,19 @@
           (set vs_res (call cli/plate/app_synth::synthesize_app_spec vns mraw mbuf))
           (set vm_res (call cli/plate/app_synth::synthesize_app_module vns cur_name mraw mbuf))
           (set exp_list (call cli/plate/app_synth::app_synth_export_list mraw mbuf)))
+        (elif (eq mode 1)
+          (set vs_res (call cli/plate/grpc_synth::synthesize_grpc 0 vns cur_name plate_dir mraw mbuf))
+          (set vm_res (call cli/plate/grpc_synth::synthesize_grpc 1 vns cur_name plate_dir mraw mbuf))
+          (let el_res (call cli/plate/grpc_synth::synthesize_grpc 2 vns cur_name plate_dir mraw mbuf))
+          (if (eq (load_u8 el_res 0) 0) (then (set exp_list (call cli/plate/parts::copy_slice el_res 1 (sub (len el_res) 1))))))
+        (elif (eq mode 2)
+          (set vs_res (call cli/plate/grpc_synth::synthesize_grpc 3 vns cur_name plate_dir mraw mbuf))
+          (set vm_res (call cli/plate/grpc_synth::synthesize_grpc 4 vns cur_name plate_dir mraw mbuf))
+          (set exp_list "grpc_dispatch\x00"))
         (else
-          (if (eq mode 1)
-            (then
-              (set vs_res (call cli/plate/grpc_synth::synthesize_grpc 0 vns cur_name plate_dir mraw mbuf))
-              (set vm_res (call cli/plate/grpc_synth::synthesize_grpc 1 vns cur_name plate_dir mraw mbuf))
-              (let el_res (call cli/plate/grpc_synth::synthesize_grpc 2 vns cur_name plate_dir mraw mbuf))
-              (if (eq (load_u8 el_res 0) 0) (then (set exp_list (call cli/plate/parts::copy_slice el_res 1 (sub (len el_res) 1))))))
-            (else
-              (set vs_res (call cli/plate/grpc_synth::synthesize_grpc 3 vns cur_name plate_dir mraw mbuf))
-              (set vm_res (call cli/plate/grpc_synth::synthesize_grpc 4 vns cur_name plate_dir mraw mbuf))
-              (set exp_list "grpc_dispatch\x00")))))
+          (set vs_res (call cli/plate/model_synth::synthesize_models_spec vns mraw mbuf))
+          (set vm_res (call cli/plate/model_synth::synthesize_models_module vns mraw mbuf))
+          (set exp_list (call cli/plate/model_synth::model_synth_export_list mraw mbuf))))
       (if (ne (load_u8 vs_res 0) 0) (then (ret vs_res)))
       (let v_spec (call cli/plate/parts::copy_slice vs_res 1 (sub (len vs_res) 1)))
       (if (ne (load_u8 vm_res 0) 0) (then (ret vm_res)))
@@ -1392,6 +1398,7 @@
       (let_mut has_assets 0)
       (let_mut has_wasm 0)
       (let_mut has_app 0)
+      (let_mut has_models 0)
       (let_mut has_grpc 0)
       (let_mut cap_flags 0)
       (let local_inc_spans (alloc (mul MAX_INCLUDES 2)))
@@ -1432,6 +1439,8 @@
             (then (set has_wasm 1)))
           (if (call cli/plate/app_synth::manifest_has_app mbuf)
             (then (set has_app 1)))
+          (if (call cli/plate/model_synth::manifest_has_models mbuf)
+            (then (set has_models 1)))
           (set has_grpc (call cli/plate/grpc_synth::manifest_grpc_flags mraw mbuf))
           (if (eq is_top 1)
             (then
@@ -1575,6 +1584,12 @@
         (then
           (let aerr (call load_virtual_assets_member cur_name plate_dir manifest_path mem_meta mem_cnt_buf text_sb))
           (if (gt (len aerr) 0) (then (ret aerr)))))
+
+      ; 3b. Register synthesized `<plate>/models` virtual member from `## Models`
+      (if (eq has_models 1)
+        (then
+          (let moderr (call load_virtual_app_or_grpc 3 cur_name plate_dir manifest_path mem_meta mem_cnt_buf text_sb))
+          (if (gt (len moderr) 0) (then (ret moderr)))))
 
       ; 4. Register compiled `<plate>/views/<stem>` virtual members from `views/**/*.html`
       (let verr (call load_virtual_views cur_name plate_dir listing has_manifest manifest_path mem_meta mem_cnt_buf text_sb))

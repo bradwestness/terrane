@@ -1,4 +1,4 @@
-; Structured FormErrors validation (`422` HTML & RFC 9457 JSON) and zero-copy streaming RFC 7578 multipart/form-data parser (`ext/pave/forms`).
+; Structured FormErrors validation, per-field ARIA/HTML helpers & sticky form utilities (`ext/pave/forms`, part 00).
 (module ext/pave/forms
   (use std/core/cursor as cur)
   (use std/alloc/str_buf as sb)
@@ -112,6 +112,66 @@
         (set pos (add nl 1)))
       (ret false)))
 
+  (fn push_safe_id
+    (params (mut b sb::StrBuf) (ref field bytes))
+    (eff alloc)
+    (req (and (ge (get b count) 0) (le (get b count) (len (get b data)))))
+    (ens (and (ge (get b count) 0) (le (get b count) (len (get b data)))))
+    (ret unit)
+    (body
+      (let n (len field))
+      (let lim (select (gt n 64) 64 n))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i lim) (ge (get b count) 0) (le (get b count) (len (get b data))))) (decreases (sub lim i)) (lt i lim)
+        (let c (load_u8 field i))
+        (let ok_c (or (and (ge c 48) (le c 57)) (and (ge c 65) (le c 90)) (and (ge c 97) (le c 122)) (eq c 95) (eq c 45)))
+        (do (call sb::str_buf_push_u8 b (select ok_c c 45)))
+        (set i (add i 1)))
+      (ret unit)))
+
+  (fn errors_render_field_html
+    (params (ref e FormErrors) (ref field bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let msg (call errors_first e field))
+      (if (eq (len msg) 0) (then (ret "")))
+      (let idb (call sb::str_buf_new 32))
+      (do (call sb::str_buf_push_bytes idb "err-"))
+      (do (call push_safe_id idb field))
+      (let h (call hb::html_new 128))
+      (do (call hb::html_open h "small"))
+      (do (call hb::html_attr h "id" (call sb::str_buf_finish idb)))
+      (do (call hb::html_attr h "class" "pave-field-error"))
+      (do (call hb::html_attr h "role" "alert"))
+      (do (call hb::html_text h msg))
+      (do (call hb::html_close h "small"))
+      (ret (call hb::html_finish h))))
+
+  (fn field_invalid_attrs
+    (params (ref e FormErrors) (ref field bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (not (call errors_has_field e field)) (then (ret "")))
+      (let b (call sb::str_buf_new 64))
+      (do (call sb::str_buf_push_bytes b " aria-invalid=\"true\" aria-describedby=\"err-"))
+      (do (call push_safe_id b field))
+      (do (call sb::str_buf_push_u8 b 34))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn field_checked_attr
+    (params (val v bool))
+    (eff)
+    (ret bytes)
+    (body (ret (select v " checked" ""))))
+
+  (fn field_selected_attr
+    (params (val v bool))
+    (eff)
+    (ret bytes)
+    (body (ret (select v " selected" ""))))
+
   (fn errors_render_html
     (params (ref e FormErrors))
     (eff alloc)
@@ -189,6 +249,31 @@
     (ret bool)
     (body (ret (or (eq c 32) (eq c 9) (eq c 10) (eq c 13)))))
 
+  (fn trim_ascii
+    (params (ref s bytes))
+    (eff)
+    (ret bytes)
+    (body
+      (let n (len s))
+      (let_mut a 0)
+      (while (inv (and (ge a 0) (le a n))) (decreases (sub n a)) (and (lt a n) (call is_ws (load_u8 s a)))
+        (set a (add a 1)))
+      (let_mut b n)
+      (while (inv (and (ge b a) (le b n))) (decreases (sub b a)) (and (gt b a) (call is_ws (load_u8 s (sub b 1))))
+        (set b (sub b 1)))
+      (ret (subslice_bytes s a (sub b a)))))
+
+  (fn form_bool
+    (params (ref raw bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let t (call trim_ascii raw))
+      (if (or (call cur::bytes_eq_ci t "true") (call cur::bytes_eq_ci t "1")
+              (call cur::bytes_eq_ci t "on") (call cur::bytes_eq_ci t "yes"))
+        (then (ret true)))
+      (ret false)))
+
   (fn validate_required
     (params (mut e FormErrors) (ref field bytes) (ref val bytes) (ref msg bytes))
     (eff alloc)
@@ -243,6 +328,56 @@
         (then (do (call errors_add e field msg)) (ret false)))
       (ret true)))
 
+  (fn validate_url
+    (params (mut e FormErrors) (ref field bytes) (ref val bytes) (ref msg bytes))
+    (eff alloc)
+    (ret bool)
+    (body
+      (let n (len val))
+      (if (or (lt n 8) (gt n 2048))
+        (then (do (call errors_add e field msg)) (ret false)))
+      (let_mut host_s -1)
+      (if (and (ge n 8) (call cur::bytes_eq_ci (subslice_bytes val 0 8) "https://"))
+        (then (set host_s 8))
+        (elif (and (ge n 7) (call cur::bytes_eq_ci (subslice_bytes val 0 7) "http://"))
+          (set host_s 7)))
+      (if (or (lt host_s 0) (ge host_s n))
+        (then (do (call errors_add e field msg)) (ret false)))
+      (let first_h (load_u8 val host_s))
+      (if (or (le first_h 32) (ge first_h 127) (eq first_h 47) (eq first_h 63) (eq first_h 35))
+        (then (do (call errors_add e field msg)) (ret false)))
+      (let_mut i host_s)
+      (while (inv (and (ge i host_s) (le i n))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 val i))
+        (if (or (le c 32) (ge c 127))
+          (then (do (call errors_add e field msg)) (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  (fn validate_one_of
+    (params (mut e FormErrors) (ref field bytes) (ref val bytes) (ref allowed_csv bytes) (ref msg bytes))
+    (eff alloc)
+    (ret bool)
+    (body
+      (let n (len allowed_csv))
+      (let vlen (len val))
+      (let_mut pos 0)
+      (while (inv (and (ge pos 0) (le pos n))) (decreases (sub n pos)) (lt pos n)
+        (let cm (call cur::index_of_byte allowed_csv pos n 44))
+        (let seg_e (select (ge cm 0) cm n))
+        (let_mut s pos)
+        (while (inv (and (ge s pos) (le s seg_e))) (decreases (sub seg_e s)) (and (lt s seg_e) (call is_ws (load_u8 allowed_csv s)))
+          (set s (add s 1)))
+        (let_mut e_i seg_e)
+        (while (inv (and (ge e_i s) (le e_i seg_e))) (decreases (sub e_i s)) (and (gt e_i s) (call is_ws (load_u8 allowed_csv (sub e_i 1))))
+          (set e_i (sub e_i 1)))
+        (if (and (eq (sub e_i s) vlen) (call cur::slices_eq allowed_csv s vlen val 0 vlen))
+          (then (ret true)))
+        (if (lt cm 0) (then (break)))
+        (set pos (add cm 1)))
+      (do (call errors_add e field msg))
+      (ret false)))
+
   (fn validate_int_range
     (params (mut e FormErrors) (ref field bytes) (ref raw bytes) (val lo i64) (val hi i64) (ref msg bytes))
     (eff alloc)
@@ -271,172 +406,4 @@
       (if (and (ge v lo) (le v hi)) (then (ret true)))
       (do (call errors_add e field msg))
       (ret false)))
-
-  ; --- Streaming zero-copy RFC 7578 `multipart/form-data` parser ---
-
-  (fn form_multipart_boundary
-    (params (ref content_type bytes))
-    (eff)
-    (ret bytes)
-    (body
-      (let n (len content_type))
-      (if (lt (call cur::index_of_slice_ci content_type 0 "multipart/form-data") 0) (then (ret "")))
-      (let bi (call cur::index_of_slice_ci content_type 0 "boundary="))
-      (if (lt bi 0) (then (ret "")))
-      (let_mut s (add bi 9))
-      (if (ge s n) (then (ret "")))
-      (let quoted (eq (load_u8 content_type s) 34))
-      (if quoted (then (set s (add s 1))))
-      (if (ge s n) (then (ret "")))
-      (let_mut e s)
-      (while (inv (and (ge e s) (le e n))) (decreases (sub n e)) (lt e n)
-        (let c (load_u8 content_type e))
-        (if quoted
-          (then (if (eq c 34) (then (break))))
-          (else (if (or (eq c 59) (eq c 32) (eq c 9) (eq c 13) (eq c 10)) (then (break)))))
-        (set e (add e 1)))
-      (let bl (sub e s))
-      (if (or (le bl 0) (gt bl 128)) (then (ret "")))
-      (ret (subslice_bytes content_type s bl))))
-
-  ; Extracts `key="value"` or `key=value` from a `Content-Disposition` header line.
-  (fn parse_disp_param
-    (params (ref hdrs bytes) (val hs i64) (val he i64) (ref key bytes))
-    (eff)
-    (req (and (ge hs 0) (le hs he) (le he (len hdrs))))
-    (ret bytes)
-    (body
-      (let klen (len key))
-      (if (eq klen 0) (then (ret "")))
-      (let_mut p hs)
-      (while (inv (and (ge p hs) (le p he))) (decreases (sub he p)) (lt p he)
-        (let hit (call cur::index_of_slice_ci hdrs p key))
-        (if (or (lt hit 0) (ge hit he)) (then (ret "")))
-        (let before_ok (or (eq hit hs) (eq (load_u8 hdrs (sub hit 1)) 59) (eq (load_u8 hdrs (sub hit 1)) 32) (eq (load_u8 hdrs (sub hit 1)) 9)))
-        (let after (add hit klen))
-        (if (and before_ok (lt after he) (eq (load_u8 hdrs after) 61))
-          (then
-            (let_mut vs (add after 1))
-            (if (ge vs he) (then (ret "")))
-            (let q (eq (load_u8 hdrs vs) 34))
-            (if q (then (set vs (add vs 1))))
-            (let_mut ve vs)
-            (while (inv (and (ge ve vs) (le ve he))) (decreases (sub he ve)) (lt ve he)
-              (let c (load_u8 hdrs ve))
-              (if q
-                (then (if (eq c 34) (then (break))))
-                (else (if (or (eq c 59) (eq c 13) (eq c 10)) (then (break)))))
-              (set ve (add ve 1)))
-            (ret (subslice_bytes hdrs vs (sub ve vs)))))
-        (set p (add hit 1)))
-      (ret "")))
-
-  (fn parse_part_ct
-    (params (ref body bytes) (val hs i64) (val he i64))
-    (eff)
-    (req (and (ge hs 0) (le hs he) (le he (len body))))
-    (ret bytes)
-    (body
-      (let idx (call cur::index_of_slice_ci body hs "content-type:"))
-      (if (or (lt idx 0) (ge idx he)) (then (ret "")))
-      (let_mut s (add idx 13))
-      (if (gt s he) (then (ret "")))
-      (while (inv (and (ge s hs) (le s he))) (decreases (sub he s)) (lt s he)
-        (let c (load_u8 body s))
-        (if (or (eq c 32) (eq c 9)) (then (set s (add s 1))) (else (break))))
-      (let_mut e s)
-      (while (inv (and (ge e s) (le e he))) (decreases (sub he e)) (lt e he)
-        (let c (load_u8 body e))
-        (if (or (eq c 13) (eq c 10)) (then (break)))
-        (set e (add e 1)))
-      (ret (subslice_bytes body s (sub e s)))))
-
-  (fn empty_part
-    (params)
-    (eff alloc)
-    (ret MultipartPart)
-    (body (ret (new MultipartPart "" "" "" 0 0 false))))
-
-  (fn multipart_next
-    (params (ref body bytes) (ref boundary bytes) (mut cursor buf))
-    (eff alloc)
-    (req (ge (len cursor) 1))
-    (ret MultipartPart)
-    (body
-      (let blen (len boundary))
-      (let n (len body))
-      (if (or (le blen 0) (gt blen 128) (eq n 0)) (then (ret (call empty_part))))
-      (let db (call sb::str_buf_new (add blen 4)))
-      (do (call sb::str_buf_push_bytes db "--"))
-      (do (call sb::str_buf_push_bytes db boundary))
-      (let delim (call sb::str_buf_finish db))
-      (let dlen (len delim))
-      (let pos0 (load cursor 0))
-      (if (or (lt pos0 0) (ge pos0 n)) (then (ret (call empty_part))))
-      (let hit (call cur::index_of_slice body pos0 delim))
-      (if (lt hit 0) (then (store cursor 0 n) (ret (call empty_part))))
-      (let after_d (add hit dlen))
-      (if (and (le (add after_d 2) n) (eq (load_u8 body after_d) 45) (eq (load_u8 body (add after_d 1)) 45))
-        (then (store cursor 0 n) (ret (call empty_part))))
-      (let_mut hs after_d)
-      (if (and (lt (add hs 1) n) (eq (load_u8 body hs) 13) (eq (load_u8 body (add hs 1)) 10))
-        (then (set hs (add hs 2)))
-        (elif (and (lt hs n) (eq (load_u8 body hs) 10))
-          (set hs (add hs 1))))
-      (let_mut hend (call cur::index_of_slice body hs "\r\n\r\n"))
-      (let_mut sep_len 4)
-      (if (lt hend 0)
-        (then
-          (set hend (call cur::index_of_slice body hs "\n\n"))
-          (set sep_len 2)))
-      (if (or (lt hend hs) (gt (add hend sep_len) n))
-        (then (store cursor 0 n) (ret (call empty_part))))
-      (let data_s (add hend sep_len))
-      (let next_d (call cur::index_of_slice body data_s delim))
-      (if (lt next_d data_s)
-        (then (store cursor 0 n) (ret (call empty_part))))
-      (let_mut data_e next_d)
-      (if (and (ge data_e (add data_s 2)) (eq (load_u8 body (sub data_e 2)) 13) (eq (load_u8 body (sub data_e 1)) 10))
-        (then (set data_e (sub data_e 2)))
-        (elif (and (ge data_e (add data_s 1)) (eq (load_u8 body (sub data_e 1)) 10))
-          (set data_e (sub data_e 1))))
-      (store cursor 0 next_d)
-      (let pname (call parse_disp_param body hs hend "name"))
-      (let pfile (call parse_disp_param body hs hend "filename"))
-      (let pct (call parse_part_ct body hs hend))
-      (ret (new MultipartPart pname pfile pct data_s (sub data_e data_s) true))))
-
-  (fn multipart_part_bytes
-    (params (ref body bytes) (ref part MultipartPart))
-    (eff)
-    (ret bytes)
-    (body
-      (if (not (get part ok)) (then (ret "")))
-      (let o (get part data_off))
-      (let l (get part data_len))
-      (if (or (lt o 0) (lt l 0) (gt o (len body)) (gt l (sub (len body) o))) (then (ret "")))
-      (ret (subslice_bytes body o l))))
-
-  (fn multipart_file
-    (params (ref body bytes) (ref boundary bytes) (ref name bytes))
-    (eff alloc)
-    (ret MultipartPart)
-    (body
-      (let cur_b (alloc 1))
-      (store cur_b 0 0)
-      (let_mut g 0)
-      (while (inv (and (ge g 0) (le g 256))) (decreases (sub 256 g)) (lt g 256)
-        (let part (call multipart_next body boundary cur_b))
-        (if (not (get part ok)) (then (ret (call empty_part))))
-        (if (call cur::bytes_eq (get part name) name) (then (ret part)))
-        (set g (add g 1)))
-      (ret (call empty_part))))
-
-  (fn multipart_field
-    (params (ref body bytes) (ref boundary bytes) (ref name bytes))
-    (eff alloc)
-    (ret bytes)
-    (body
-      (let part (call multipart_file body boundary name))
-      (ret (call multipart_part_bytes body part))))
 )

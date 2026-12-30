@@ -158,6 +158,21 @@ HTML-escaped error page otherwise.
 
 - Unchecked: `negotiates RFC 9457 JSON vs HTML error response on ext/http/app::Response`
 
+### `req_query_raw(req: ext/http/app::Request) -> bytes`
+
+Returns the zero-copy raw query string slice after `'?'` from `req`'s target (or empty bytes if
+no query string is present), ready to pass directly to synthesized `## Models` `bind_<Model>_query`.
+
+- Unchecked: `slices raw query string after '?' on ext/http/app::Request`
+
+### `res_bind_error_or_html(res: ext/http/app::Response, req: ext/http/app::Request, errs: ext/pave/forms::FormErrors, html: bytes) -> unit`
+
+Emits a `422 Unprocessable Entity` RFC 9457 `application/problem+json` field-errors payload when
+`req_accepts_json(req)` holds, or `422` HTML (`html`, typically a sticky re-rendered form partial)
+with `Vary: Pave-Request` otherwise.
+
+- Unchecked: `negotiates 422 Problem JSON vs sticky HTML form response on ext/http/app::Response`
+
 ### `res_method_not_allowed(res: ext/http/app::Response, req: ext/http/app::Request, allowed_methods: bytes) -> unit`
 
 Emits `405 Method Not Allowed` carrying `Allow: <allowed_methods>` in RFC 9457 JSON or HTML

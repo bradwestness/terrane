@@ -149,3 +149,78 @@ Scans a `multipart/form-data` body for the first part matching `name` and return
 `MultipartPart` metadata (`filename`, `content_type`, `data_off`, `data_len`, `ok`).
 
 - Unchecked: `scans multipart/form-data body returning MultipartPart metadata struct`
+
+### `trim_ascii(s: bytes) -> bytes`
+
+Returns a zero-copy subslice of `s` with leading and trailing ASCII whitespace (` `, `\t`, `\r`,
+`\n`) stripped.
+
+| s | returns |
+| --- | --- |
+| "  hello  " | "hello" |
+| "\t\r\nhi\n" | "hi" |
+| "   " | "" |
+| "" | "" |
+
+### `form_bool(raw: bytes) -> bool`
+
+Parses an HTML form / query / JSON boolean value (`"true"`, `"1"`, `"on"`, `"yes"` case-insensitively
+after trimming ASCII whitespace -> `true`; everything else -> `false`).
+
+| raw | returns |
+| --- | --- |
+| "true" | true |
+| "ON" | true |
+| "1" | true |
+| "yes" | true |
+| "false" | false |
+| "0" | false |
+| "" | false |
+
+### `validate_url(e: FormErrors, field: bytes, val: bytes, msg: bytes) -> bool`
+
+Checks that `val` is a syntactically valid `http://` or `https://` URL with a non-empty host, no
+ASCII whitespace or control bytes, and length `<= 2048`; records `(field, msg)` in `e` and returns
+`false` otherwise.
+
+- Unchecked: `validates http/https URL syntax and appends error into FormErrors on failure`
+
+### `validate_one_of(e: FormErrors, field: bytes, val: bytes, allowed_csv: bytes, msg: bytes) -> bool`
+
+Checks that `val` matches one of the comma-separated tokens in `allowed_csv` (trimming ASCII spaces
+around each token); records `(field, msg)` in `e` and returns `false` otherwise.
+
+- Unchecked: `matches value against comma-separated allowlist and appends error on failure`
+
+### `errors_render_field_html(e: FormErrors, field: bytes) -> bytes`
+
+Renders the first error recorded for `field` as an XSS-escaped
+`<small id="err-<field>" class="pave-field-error" role="alert">...</small>` fragment, or empty
+bytes if `field` has no error.
+
+- Unchecked: `renders XSS-escaped per-field error HTML fragment from FormErrors`
+
+### `field_invalid_attrs(e: FormErrors, field: bytes) -> bytes`
+
+Returns ` aria-invalid="true" aria-describedby="err-<field>"` (sanitizing `field` to safe HTML id
+characters) when `field` has an error in `e`, or empty bytes when valid.
+
+- Unchecked: `renders ARIA invalid attribute fragment for form field from FormErrors`
+
+### `field_checked_attr(v: bool) -> bytes`
+
+Returns `" checked"` when `v` is `true` or `""` when `false`.
+
+| v | returns |
+| --- | --- |
+| true | " checked" |
+| false | "" |
+
+### `field_selected_attr(v: bool) -> bytes`
+
+Returns `" selected"` when `v` is `true` or `""` when `false`.
+
+| v | returns |
+| --- | --- |
+| true | " selected" |
+| false | "" |

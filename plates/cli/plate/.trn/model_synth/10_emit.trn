@@ -1,0 +1,455 @@
+; Compile-time `## Models` spec, struct, list & JSON codec emitter (`cli/plate/model_synth`, part 10).
+(module cli/plate/model_synth
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+
+  (fn m_wrap_ok
+    (params (ref body bytes))
+    (eff alloc)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let n (len body))
+      (if (ge n 67108864) (then (let e (alloc_bytes 1)) (store_u8 e 0 1) (ret e)))
+      (let out (alloc_bytes (add n 1)))
+      (store_u8 out 0 0)
+      (if (gt n 0) (then (copy_bytes out 1 body 0 n)))
+      (ret out)))
+
+  (fn m_wrap_err
+    (params (ref msg bytes))
+    (eff alloc)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let n (len msg))
+      (if (ge n 67108864) (then (let e (alloc_bytes 1)) (store_u8 e 0 1) (ret e)))
+      (let out (alloc_bytes (add n 1)))
+      (store_u8 out 0 1)
+      (if (gt n 0) (then (copy_bytes out 1 msg 0 n)))
+      (ret out)))
+
+  (fn push_m_name
+    (params (mut out sb::StrBuf) (ref mraw bytes) (ref p ModelPlan) (val mi i64))
+    (eff alloc)
+    (req (and (ge mi 0) (lt mi MAX_MODELS) (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ret unit)
+    (body
+      (if (or (ge mi (len (get p m_ns))) (ge mi (len (get p m_ne)))) (then (ret unit)))
+      (let s (load (get p m_ns) mi))
+      (let e (load (get p m_ne) mi))
+      (if (and (ge s 0) (le s e) (le e (len mraw)))
+        (then (do (call sb::str_buf_push_slice out mraw s (sub e s)))))
+      (ret unit)))
+
+  (fn push_f_name
+    (params (mut out sb::StrBuf) (ref mraw bytes) (ref p ModelPlan) (val fi i64))
+    (eff alloc)
+    (req (and (ge fi 0) (lt fi MAX_FIELDS) (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ret unit)
+    (body
+      (if (or (ge fi (len (get p f_ns))) (ge fi (len (get p f_ne)))) (then (ret unit)))
+      (let s (load (get p f_ns) fi))
+      (let e (load (get p f_ne) fi))
+      (if (and (ge s 0) (le s e) (le e (len mraw)))
+        (then (do (call sb::str_buf_push_slice out mraw s (sub e s)))))
+      (ret unit)))
+
+  (fn push_i64_c
+    (params (mut out sb::StrBuf) (val v i64))
+    (eff alloc)
+    (req (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ret unit)
+    (body
+      (let _n (call sb::str_buf_push_i64 out v))
+      (ret unit)))
+
+  (fn push_f_trn_ty
+    (params (mut out sb::StrBuf) (val ty i64))
+    (eff alloc)
+    (req (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ret unit)
+    (body
+      (do (call sb::str_buf_push_bytes out (select (eq ty FTY_INT) "i64" (select (eq ty FTY_BOOL) "bool" "bytes"))))
+      (ret unit)))
+
+  (fn push_f_default_expr
+    (params (mut out sb::StrBuf) (ref mraw bytes) (ref p ModelPlan) (val fi i64))
+    (eff alloc)
+    (req (and (ge fi 0) (lt fi MAX_FIELDS) (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ret unit)
+    (body
+      (if (or (ge fi (len (get p f_ty))) (ge fi (len (get p f_flags))) (ge fi (len (get p f_def_i)))
+              (ge fi (len (get p f_def_s))) (ge fi (len (get p f_def_e))))
+        (then (do (call sb::str_buf_push_bytes out "\"\"")) (ret unit)))
+      (let ty (load (get p f_ty) fi))
+      (let fl (load (get p f_flags) fi))
+      (let has_d (ne (band fl FF_DEFAULT) 0))
+      (if (eq ty FTY_BYTES)
+        (then
+          (if has_d
+            (then
+              (let ds (load (get p f_def_s) fi))
+              (let de (load (get p f_def_e) fi))
+              (if (and (ge ds 0) (le ds de) (le de (len mraw)))
+                (then (do (call sb::str_buf_push_json_str out (subslice_bytes mraw ds (sub de ds)))))
+                (else (do (call sb::str_buf_push_bytes out "\"\"")))))
+            (else (do (call sb::str_buf_push_bytes out "\"\"")))))
+        (elif (eq ty FTY_INT)
+          (do (call push_i64_c out (select has_d (load (get p f_def_i) fi) 0))))
+        (else
+          (do (call sb::str_buf_push_bytes out (select (and has_d (ne (load (get p f_def_i) fi) 0)) "true" "false")))))
+      (ret unit)))
+
+  (fn model_synth_export_list
+    (params (ref mraw bytes) (ref mbuf buf))
+    (eff alloc)
+    (ens (implies (lt (len mbuf) 16) (eq (len result) 0)))
+    (ret bytes)
+    (body
+      (let p (call parse_model_plan mraw mbuf))
+      (if (not (get p ok)) (then (ret "")))
+      (let out (call sb::str_buf_new 512))
+      (let mc (get p m_cnt))
+      (if (or (lt mc 0) (gt mc MAX_MODELS)) (then (ret "")))
+      (let_mut mi 0)
+      (while (inv (and (ge mi 0) (le mi mc) (ge (get out count) 0) (le (get out count) (len (get out data))))) (decreases (sub mc mi)) (lt mi mc)
+        (do (call sb::str_buf_push_bytes out "default_")) (do (call push_m_name out mraw p mi)) (do (call sb::str_buf_push_u8 out 0))
+        (do (call sb::str_buf_push_bytes out "validate_")) (do (call push_m_name out mraw p mi)) (do (call sb::str_buf_push_u8 out 0))
+        (do (call sb::str_buf_push_bytes out "bind_")) (do (call push_m_name out mraw p mi)) (do (call sb::str_buf_push_bytes out "_form")) (do (call sb::str_buf_push_u8 out 0))
+        (do (call sb::str_buf_push_bytes out "bind_")) (do (call push_m_name out mraw p mi)) (do (call sb::str_buf_push_bytes out "_query")) (do (call sb::str_buf_push_u8 out 0))
+        (do (call sb::str_buf_push_bytes out "bind_")) (do (call push_m_name out mraw p mi)) (do (call sb::str_buf_push_bytes out "_json")) (do (call sb::str_buf_push_u8 out 0))
+        (do (call sb::str_buf_push_bytes out "encode_")) (do (call push_m_name out mraw p mi)) (do (call sb::str_buf_push_bytes out "_json_into")) (do (call sb::str_buf_push_u8 out 0))
+        (do (call sb::str_buf_push_bytes out "list_new_")) (do (call push_m_name out mraw p mi)) (do (call sb::str_buf_push_u8 out 0))
+        (do (call sb::str_buf_push_bytes out "list_len_")) (do (call push_m_name out mraw p mi)) (do (call sb::str_buf_push_u8 out 0))
+        (do (call sb::str_buf_push_bytes out "list_push_")) (do (call push_m_name out mraw p mi)) (do (call sb::str_buf_push_u8 out 0))
+        (do (call sb::str_buf_push_bytes out "list_get_")) (do (call push_m_name out mraw p mi)) (do (call sb::str_buf_push_u8 out 0))
+        (set mi (add mi 1)))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn emit_one_model_spec
+    (params (mut out sb::StrBuf) (ref mraw bytes) (ref p ModelPlan) (val mi i64))
+    (eff alloc)
+    (req (and (ge mi 0) (lt mi MAX_MODELS) (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ret unit)
+    (body
+      (let err_ty (select (get p has_pave) "ext/pave/forms::FormErrors" "FormErrors"))
+      (do (call sb::str_buf_push_bytes out "\n### `default_")) (do (call push_m_name out mraw p mi)) (do (call sb::str_buf_push_bytes out "() -> ")) (do (call push_m_name out mraw p mi)) (do (call sb::str_buf_push_bytes out "`\n- Unchecked: `synthesized default constructor from ## Models`\n"))
+      (do (call sb::str_buf_push_bytes out "\n### `validate_")) (do (call push_m_name out mraw p mi)) (do (call sb::str_buf_push_bytes out "(v: ")) (do (call push_m_name out mraw p mi)) (do (call sb::str_buf_push_bytes out ") -> ")) (do (call sb::str_buf_push_bytes out err_ty)) (do (call sb::str_buf_push_bytes out "`\n- Unchecked: `synthesized model validator from ## Models`\n"))
+      (do (call sb::str_buf_push_bytes out "\n### `bind_")) (do (call push_m_name out mraw p mi)) (do (call sb::str_buf_push_bytes out "_form(raw: bytes) -> Bind")) (do (call push_m_name out mraw p mi)) (do (call sb::str_buf_push_bytes out "`\n- Unchecked: `synthesized form binder from ## Models`\n"))
+      (do (call sb::str_buf_push_bytes out "\n### `bind_")) (do (call push_m_name out mraw p mi)) (do (call sb::str_buf_push_bytes out "_query(raw: bytes) -> Bind")) (do (call push_m_name out mraw p mi)) (do (call sb::str_buf_push_bytes out "`\n- Unchecked: `synthesized query binder from ## Models`\n"))
+      (do (call sb::str_buf_push_bytes out "\n### `bind_")) (do (call push_m_name out mraw p mi)) (do (call sb::str_buf_push_bytes out "_json(raw: bytes) -> Bind")) (do (call push_m_name out mraw p mi)) (do (call sb::str_buf_push_bytes out "`\n- Unchecked: `synthesized JSON binder from ## Models`\n"))
+      (do (call sb::str_buf_push_bytes out "\n### `encode_")) (do (call push_m_name out mraw p mi)) (do (call sb::str_buf_push_bytes out "_json_into(v: ")) (do (call push_m_name out mraw p mi)) (do (call sb::str_buf_push_bytes out ", j: std/json/builder::JsonBuilder) -> unit`\n- Unchecked: `synthesized JSON encoder from ## Models`\n"))
+      (do (call sb::str_buf_push_bytes out "\n### `list_new_")) (do (call push_m_name out mraw p mi)) (do (call sb::str_buf_push_bytes out "(cap: int) -> ")) (do (call push_m_name out mraw p mi)) (do (call sb::str_buf_push_bytes out "List`\n- Unchecked: `synthesized typed list constructor from ## Models`\n"))
+      (do (call sb::str_buf_push_bytes out "\n### `list_len_")) (do (call push_m_name out mraw p mi)) (do (call sb::str_buf_push_bytes out "(xs: ")) (do (call push_m_name out mraw p mi)) (do (call sb::str_buf_push_bytes out "List) -> int`\n- Returns `result >= 0`\n"))
+      (do (call sb::str_buf_push_bytes out "\n### `list_push_")) (do (call push_m_name out mraw p mi)) (do (call sb::str_buf_push_bytes out "(xs: ")) (do (call push_m_name out mraw p mi)) (do (call sb::str_buf_push_bytes out "List, item: ")) (do (call push_m_name out mraw p mi)) (do (call sb::str_buf_push_bytes out ") -> unit`\n- Unchecked: `synthesized typed list push from ## Models`\n"))
+      (do (call sb::str_buf_push_bytes out "\n### `list_get_")) (do (call push_m_name out mraw p mi)) (do (call sb::str_buf_push_bytes out "(xs: ")) (do (call push_m_name out mraw p mi)) (do (call sb::str_buf_push_bytes out "List, idx: int) -> ")) (do (call push_m_name out mraw p mi)) (do (call sb::str_buf_push_bytes out "`\n- Unchecked: `synthesized typed list get from ## Models`\n"))
+      (ret unit)))
+
+  (fn synthesize_models_spec
+    (params (ref ns bytes) (ref mraw bytes) (ref mbuf buf))
+    (eff alloc)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let p (call parse_model_plan mraw mbuf))
+      (if (not (get p ok)) (then (ret (call m_wrap_err (get p err)))))
+      (let out (call sb::str_buf_new 2048))
+      (do (call sb::str_buf_push_bytes out "# "))
+      (do (call sb::str_buf_push_bytes out ns))
+      (do (call sb::str_buf_push_bytes out "\n\nSynthesized typed models, lists, and form/query/JSON binders from `## Models`.\n\n## Permissions\n- Only: `alloc`\n\n## Dependencies\n- `std` (allow: `alloc`)\n"))
+      (if (get p has_pave) (then (do (call sb::str_buf_push_bytes out "- `ext/pave` (allow: `alloc`)\n"))))
+      (do (call sb::str_buf_push_bytes out "\n## Limits\n- Wasm size: <= 256 KB\n- Memory: <= 8 MB\n- Fuel: <= 10,000,000\n- Max fn params: <= 12\n- Max fn branches: <= 64\n- Max file lines: <= 2,000\n- Overflow: checked\n\n## Behavior\n"))
+      (let mc (get p m_cnt))
+      (if (or (lt mc 0) (gt mc MAX_MODELS)) (then (ret (call m_wrap_err "invalid model count"))))
+      (let_mut mi 0)
+      (while (inv (and (ge mi 0) (le mi mc) (ge (get out count) 0) (le (get out count) (len (get out data))))) (decreases (sub mc mi)) (lt mi mc)
+        (do (call emit_one_model_spec out mraw p mi))
+        (set mi (add mi 1)))
+      (ret (call m_wrap_ok (call sb::str_buf_finish out)))))
+
+  ; Emits shared pure-alloc URL-encoded form/query parser, integer parser, and buf growth helper.
+  (fn emit_models_runtime_helpers
+    (params (mut out sb::StrBuf) (val has_pave bool))
+    (eff alloc)
+    (req (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ret unit)
+    (body
+      (do (call sb::str_buf_push_bytes out
+        "  (fn m_hex_val (params (val c i64)) (eff) (ret i64) (body (if (and (ge c 48) (le c 57)) (then (ret (sub c 48)))) (if (and (ge c 65) (le c 70)) (then (ret (sub c 55)))) (if (and (ge c 97) (le c 102)) (then (ret (sub c 87)))) (ret -1)))\n"
+      ))
+      (do (call sb::str_buf_push_bytes out
+        "  (fn m_url_dec (params (ref src bytes) (val s i64) (val n i64)) (eff alloc) (req (and (ge s 0) (ge n 0) (le s (len src)) (le n (sub (len src) s)))) (ret bytes) (body (let b (call sb::str_buf_new (add n 1))) (let end (add s n)) (let_mut i s) (while (inv (and (ge i s) (le i end))) (decreases (sub end i)) (lt i end) (let c (load_u8 src i)) (if (eq c 43) (then (do (call sb::str_buf_push_u8 b 32)) (set i (add i 1))) (elif (and (eq c 37) (le (add i 3) end)) (let h1 (call m_hex_val (load_u8 src (add i 1)))) (let h2 (call m_hex_val (load_u8 src (add i 2)))) (if (and (ge h1 0) (ge h2 0)) (then (do (call sb::str_buf_push_u8 b (bor (shl h1 4) h2))) (set i (add i 3))) (else (do (call sb::str_buf_push_u8 b 37)) (set i (add i 1))))) (else (do (call sb::str_buf_push_u8 b c)) (set i (add i 1))))) (ret (call sb::str_buf_finish b))))\n"
+      ))
+      (do (call sb::str_buf_push_bytes out
+        "  (fn m_form_find (params (ref raw bytes) (ref key bytes) (mut found buf)) (eff alloc) (req (ge (len found) 1)) (ret bytes) (body (store found 0 0) (let n (len raw)) (let kl (len key)) (let_mut pos 0) (while (inv (and (ge pos 0) (le pos n))) (decreases (sub n pos)) (lt pos n) (let amp (call cur::index_of_byte raw pos n 38)) (let seg_e (select (ge amp 0) amp n)) (let eqp (call cur::index_of_byte raw pos seg_e 61)) (let ke (select (ge eqp 0) eqp seg_e)) (if (and (eq (sub ke pos) kl) (call cur::slices_eq raw pos kl key 0 kl)) (then (store found 0 1) (if (and (ge eqp 0) (lt (add eqp 1) seg_e)) (then (ret (call m_url_dec raw (add eqp 1) (sub seg_e (add eqp 1)))))) (ret \"\"))) (if (lt amp 0) (then (break))) (set pos (add amp 1))) (ret \"\")))\n"
+      ))
+      (do (call sb::str_buf_push_bytes out
+        "  (fn m_parse_i64 (params (ref raw bytes) (mut ok_b buf)) (eff) (req (ge (len ok_b) 1)) (ret i64) (body (store ok_b 0 0) (let n (len raw)) (if (or (eq n 0) (gt n 19)) (then (ret 0))) (let_mut i 0) (let_mut neg false) (if (eq (load_u8 raw 0) 45) (then (if (eq n 1) (then (ret 0))) (set neg true) (set i 1))) (let_mut acc 0) (while (inv (and (ge i 0) (le i n) (ge acc 0) (le acc 900000000000000000))) (decreases (sub n i)) (lt i n) (let c (load_u8 raw i)) (if (or (lt c 48) (gt c 57) (ge acc 90000000000000000)) (then (ret 0))) (set acc (add (mul acc 10) (sub c 48))) (set i (add i 1))) (store ok_b 0 1) (ret (select neg (sub 0 acc) acc))))\n"
+      ))
+      (do (call sb::str_buf_push_bytes out
+        "  (fn m_buf_grow (params (ref src buf) (val used i64) (val new_cap i64)) (eff alloc) (req (and (ge used 0) (le used (len src)) (ge new_cap used) (le new_cap 1048576))) (ens (eq (len result) new_cap)) (ret buf) (body (let dst (alloc new_cap)) (let_mut i 0) (while (inv (and (ge i 0) (le i used))) (decreases (sub used i)) (lt i used) (store dst i (load src i)) (set i (add i 1))) (ret dst)))\n"
+      ))
+      (if (not has_pave)
+        (then
+          (do (call sb::str_buf_push_bytes out
+            "  (struct FormErrors (field count i64) (field buf sb::StrBuf))\n  (fn errors_new (params) (eff alloc) (ret FormErrors) (body (ret (new FormErrors 0 (call sb::str_buf_new 64)))))\n  (fn errors_add (params (mut e FormErrors) (ref f bytes) (ref m bytes)) (eff alloc) (ret unit) (body (do (call sb::str_buf_push_bytes (get e buf) f)) (do (call sb::str_buf_push_u8 (get e buf) 0)) (do (call sb::str_buf_push_bytes (get e buf) m)) (do (call sb::str_buf_push_u8 (get e buf) 10)) (if (lt (get e count) 1000000) (then (set_field e count (add (get e count) 1)))) (ret unit)))\n  (fn errors_has_any (params (ref e FormErrors)) (eff) (ret bool) (body (ret (gt (get e count) 0))))\n  (fn trim_ascii (params (ref s bytes)) (eff) (ret bytes) (body (let n (len s)) (let_mut a 0) (while (inv (and (ge a 0) (le a n))) (decreases (sub n a)) (and (lt a n) (or (eq (load_u8 s a) 32) (eq (load_u8 s a) 9) (eq (load_u8 s a) 10) (eq (load_u8 s a) 13))) (set a (add a 1))) (let_mut b n) (while (inv (and (ge b a) (le b n))) (decreases (sub b a)) (and (gt b a) (or (eq (load_u8 s (sub b 1)) 32) (eq (load_u8 s (sub b 1)) 9) (eq (load_u8 s (sub b 1)) 10) (eq (load_u8 s (sub b 1)) 13))) (set b (sub b 1))) (ret (subslice_bytes s a (sub b a)))))\n  (fn form_bool (params (ref r bytes)) (eff) (ret bool) (body (let t (call trim_ascii r)) (ret (or (call cur::bytes_eq_ci t \"true\") (call cur::bytes_eq_ci t \"1\") (call cur::bytes_eq_ci t \"on\") (call cur::bytes_eq_ci t \"yes\")))))\n"
+          ))
+          (do (call sb::str_buf_push_bytes out
+            "  (fn validate_required (params (mut e FormErrors) (ref f bytes) (ref v bytes) (ref m bytes)) (eff alloc) (ret bool) (body (if (gt (len (call trim_ascii v)) 0) (then (ret true))) (do (call errors_add e f m)) (ret false)))\n  (fn validate_len (params (mut e FormErrors) (ref f bytes) (ref v bytes) (val lo i64) (val hi i64) (ref m bytes)) (eff alloc) (ret bool) (body (if (and (ge (len v) lo) (le (len v) hi)) (then (ret true))) (do (call errors_add e f m)) (ret false)))\n  (fn validate_email (params (mut e FormErrors) (ref f bytes) (ref v bytes) (ref m bytes)) (eff alloc) (ret bool) (body (let at (call cur::index_of_byte v 0 (len v) 64)) (if (and (gt at 0) (lt (add at 2) (len v)) (ge (call cur::index_of_byte v (add at 2) (len v) 46) 0)) (then (ret true))) (do (call errors_add e f m)) (ret false)))\n  (fn validate_url (params (mut e FormErrors) (ref f bytes) (ref v bytes) (ref m bytes)) (eff alloc) (ret bool) (body (if (or (and (ge (len v) 9) (call cur::bytes_eq_ci (subslice_bytes v 0 8) \"https://\")) (and (ge (len v) 8) (call cur::bytes_eq_ci (subslice_bytes v 0 7) \"http://\"))) (then (ret true))) (do (call errors_add e f m)) (ret false)))\n  (fn validate_one_of (params (mut e FormErrors) (ref f bytes) (ref v bytes) (ref csv bytes) (ref m bytes)) (eff alloc) (ret bool) (body (let n (len csv)) (let_mut pos 0) (while (inv (and (ge pos 0) (le pos n))) (decreases (sub n pos)) (lt pos n) (let cm (call cur::index_of_byte csv pos n 44)) (let se (select (ge cm 0) cm n)) (let tok (call trim_ascii (subslice_bytes csv pos (sub se pos)))) (if (call cur::bytes_eq tok v) (then (ret true))) (if (lt cm 0) (then (break))) (set pos (add cm 1))) (do (call errors_add e f m)) (ret false)))\n"
+          ))))
+      (ret unit)))
+
+  (fn emit_model_structs_and_default
+    (params (mut out sb::StrBuf) (ref mraw bytes) (ref p ModelPlan) (val mi i64))
+    (eff alloc)
+    (req (and (ge mi 0) (lt mi MAX_MODELS) (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ret unit)
+    (body
+      (if (or (ge mi (len (get p m_f0))) (ge mi (len (get p m_fn)))) (then (ret unit)))
+      (let f0 (load (get p m_f0) mi))
+      (let fn_ (load (get p m_fn) mi))
+      (if (or (lt f0 0) (gt f0 MAX_FIELDS) (lt fn_ 0) (gt fn_ MAX_FIELDS_PER_MODEL)) (then (ret unit)))
+      (let err_ty (select (get p has_pave) "forms::FormErrors" "FormErrors"))
+      ; Struct M
+      (do (call sb::str_buf_push_bytes out "  (struct ")) (do (call push_m_name out mraw p mi)) (do (call sb::str_buf_push_u8 out 10))
+      (let_mut k 0)
+      (while (inv (and (ge k 0) (le k fn_) (ge (get out count) 0) (le (get out count) (len (get out data))))) (decreases (sub fn_ k)) (lt k fn_)
+        (let fi (add f0 k))
+        (if (and (ge fi 0) (lt fi MAX_FIELDS) (lt fi (len (get p f_ty))))
+          (then
+            (do (call sb::str_buf_push_bytes out "    (field "))
+            (do (call push_f_name out mraw p fi))
+            (do (call sb::str_buf_push_u8 out 32))
+            (do (call push_f_trn_ty out (load (get p f_ty) fi)))
+            (do (call sb::str_buf_push_bytes out ")\n"))))
+        (set k (add k 1)))
+      (do (call sb::str_buf_push_bytes out "  )\n"))
+      ; Struct BindM
+      (do (call sb::str_buf_push_bytes out "  (struct Bind")) (do (call push_m_name out mraw p mi))
+      (do (call sb::str_buf_push_bytes out " (field ok bool) (field value ")) (do (call push_m_name out mraw p mi))
+      (do (call sb::str_buf_push_bytes out ") (field errors ")) (do (call sb::str_buf_push_bytes out err_ty))
+      (do (call sb::str_buf_push_bytes out "))\n"))
+      ; Struct MList (SoA)
+      (do (call sb::str_buf_push_bytes out "  (struct ")) (do (call push_m_name out mraw p mi)) (do (call sb::str_buf_push_bytes out "List (field count i64) (field cap i64)\n"))
+      (set k 0)
+      (while (inv (and (ge k 0) (le k fn_) (ge (get out count) 0) (le (get out count) (len (get out data))))) (decreases (sub fn_ k)) (lt k fn_)
+        (let fi (add f0 k))
+        (if (and (ge fi 0) (lt fi MAX_FIELDS) (lt fi (len (get p f_ty))))
+          (then
+            (let ty (load (get p f_ty) fi))
+            (if (eq ty FTY_BYTES)
+              (then
+                (do (call sb::str_buf_push_bytes out "    (field ")) (do (call push_f_name out mraw p fi)) (do (call sb::str_buf_push_bytes out "_d sb::StrBuf) (field "))
+                (do (call push_f_name out mraw p fi)) (do (call sb::str_buf_push_bytes out "_o buf) (field "))
+                (do (call push_f_name out mraw p fi)) (do (call sb::str_buf_push_bytes out "_l buf)\n")))
+              (else
+                (do (call sb::str_buf_push_bytes out "    (field ")) (do (call push_f_name out mraw p fi)) (do (call sb::str_buf_push_bytes out "_v buf)\n"))))))
+        (set k (add k 1)))
+      (do (call sb::str_buf_push_bytes out "  )\n"))
+      ; default_M()
+      (do (call sb::str_buf_push_bytes out "  (fn default_")) (do (call push_m_name out mraw p mi))
+      (do (call sb::str_buf_push_bytes out " (params) (eff alloc) (ret ")) (do (call push_m_name out mraw p mi))
+      (do (call sb::str_buf_push_bytes out ") (body (ret (new ")) (do (call push_m_name out mraw p mi))
+      (set k 0)
+      (while (inv (and (ge k 0) (le k fn_) (ge (get out count) 0) (le (get out count) (len (get out data))))) (decreases (sub fn_ k)) (lt k fn_)
+        (let fi (add f0 k))
+        (if (and (ge fi 0) (lt fi MAX_FIELDS))
+          (then
+            (do (call sb::str_buf_push_u8 out 32))
+            (do (call push_f_default_expr out mraw p fi))))
+        (set k (add k 1)))
+      (do (call sb::str_buf_push_bytes out "))))\n"))
+      (ret unit)))
+
+  (fn emit_model_list_new_len
+    (params (mut out sb::StrBuf) (ref mraw bytes) (ref p ModelPlan) (val mi i64) (val f0 i64) (val fn_ i64))
+    (eff alloc)
+    (req (and (ge mi 0) (lt mi MAX_MODELS) (ge f0 0) (le f0 MAX_FIELDS) (ge fn_ 0) (le fn_ MAX_FIELDS_PER_MODEL) (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ret unit)
+    (body
+      (do (call sb::str_buf_push_bytes out "  (fn list_new_")) (do (call push_m_name out mraw p mi))
+      (do (call sb::str_buf_push_bytes out " (params (val cap0 i64)) (eff alloc) (ret ")) (do (call push_m_name out mraw p mi))
+      (do (call sb::str_buf_push_bytes out "List) (body (let c (select (lt cap0 4) 4 (select (gt cap0 65536) 65536 cap0))) (ret (new "))
+      (do (call push_m_name out mraw p mi)) (do (call sb::str_buf_push_bytes out "List 0 c"))
+      (let_mut k 0)
+      (while (inv (and (ge k 0) (le k fn_) (ge (get out count) 0) (le (get out count) (len (get out data))))) (decreases (sub fn_ k)) (lt k fn_)
+        (let fi (add f0 k))
+        (if (and (ge fi 0) (lt fi MAX_FIELDS) (lt fi (len (get p f_ty))))
+          (then
+            (if (eq (load (get p f_ty) fi) FTY_BYTES)
+              (then (do (call sb::str_buf_push_bytes out " (call sb::str_buf_new 128) (alloc c) (alloc c)")))
+              (else (do (call sb::str_buf_push_bytes out " (alloc c)"))))))
+        (set k (add k 1)))
+      (do (call sb::str_buf_push_bytes out "))))\n"))
+      (do (call sb::str_buf_push_bytes out "  (fn list_len_")) (do (call push_m_name out mraw p mi))
+      (do (call sb::str_buf_push_bytes out " (params (ref xs ")) (do (call push_m_name out mraw p mi))
+      (do (call sb::str_buf_push_bytes out "List)) (eff) (ens (ge result 0)) (ret i64) (body (let n (get xs count)) (ret (select (lt n 0) 0 n))))\n"))
+      (ret unit)))
+
+  (fn emit_model_list_push
+    (params (mut out sb::StrBuf) (ref mraw bytes) (ref p ModelPlan) (val mi i64) (val f0 i64) (val fn_ i64))
+    (eff alloc)
+    (req (and (ge mi 0) (lt mi MAX_MODELS) (ge f0 0) (le f0 MAX_FIELDS) (ge fn_ 0) (le fn_ MAX_FIELDS_PER_MODEL) (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ret unit)
+    (body
+      (do (call sb::str_buf_push_bytes out "  (fn list_push_")) (do (call push_m_name out mraw p mi))
+      (do (call sb::str_buf_push_bytes out " (params (mut xs ")) (do (call push_m_name out mraw p mi))
+      (do (call sb::str_buf_push_bytes out "List) (ref item ")) (do (call push_m_name out mraw p mi))
+      (do (call sb::str_buf_push_bytes out ")) (eff alloc) (ret unit) (body (let n (get xs count)) (let cap (get xs cap)) (if (or (lt n 0) (ge n 524288)) (then (ret unit))) (if (ge n cap) (then (let nc0 (select (lt cap 4) 8 (select (gt cap 524288) 1048576 (mul cap 2)))) (let nc (select (lt nc0 (add n 1)) (add n 1) nc0)) (if (gt nc 1048576) (then (ret unit)))"))
+      (let_mut k 0)
+      (while (inv (and (ge k 0) (le k fn_) (ge (get out count) 0) (le (get out count) (len (get out data))))) (decreases (sub fn_ k)) (lt k fn_)
+        (let fi (add f0 k))
+        (if (and (ge fi 0) (lt fi MAX_FIELDS) (lt fi (len (get p f_ty))))
+          (then
+            (if (eq (load (get p f_ty) fi) FTY_BYTES)
+              (then
+                (do (call sb::str_buf_push_bytes out " (if (le n (len (get xs ")) (do (call push_f_name out mraw p fi)) (do (call sb::str_buf_push_bytes out "_o))) (then (set_field xs ")) (do (call push_f_name out mraw p fi)) (do (call sb::str_buf_push_bytes out "_o (call m_buf_grow (get xs ")) (do (call push_f_name out mraw p fi)) (do (call sb::str_buf_push_bytes out "_o) n nc))))"))
+                (do (call sb::str_buf_push_bytes out " (if (le n (len (get xs ")) (do (call push_f_name out mraw p fi)) (do (call sb::str_buf_push_bytes out "_l))) (then (set_field xs ")) (do (call push_f_name out mraw p fi)) (do (call sb::str_buf_push_bytes out "_l (call m_buf_grow (get xs ")) (do (call push_f_name out mraw p fi)) (do (call sb::str_buf_push_bytes out "_l) n nc))))")))
+              (else
+                (do (call sb::str_buf_push_bytes out " (if (le n (len (get xs ")) (do (call push_f_name out mraw p fi)) (do (call sb::str_buf_push_bytes out "_v))) (then (set_field xs ")) (do (call push_f_name out mraw p fi)) (do (call sb::str_buf_push_bytes out "_v (call m_buf_grow (get xs ")) (do (call push_f_name out mraw p fi)) (do (call sb::str_buf_push_bytes out "_v) n nc))))"))))))
+        (set k (add k 1)))
+      (do (call sb::str_buf_push_bytes out " (set_field xs cap nc)))"))
+      (set k 0)
+      (while (inv (and (ge k 0) (le k fn_) (ge (get out count) 0) (le (get out count) (len (get out data))))) (decreases (sub fn_ k)) (lt k fn_)
+        (let fi (add f0 k))
+        (if (and (ge fi 0) (lt fi MAX_FIELDS) (lt fi (len (get p f_ty))))
+          (then
+            (let ty (load (get p f_ty) fi))
+            (if (eq ty FTY_BYTES)
+              (then
+                (do (call sb::str_buf_push_bytes out " (let _s")) (do (call push_i64_c out k))
+                (do (call sb::str_buf_push_bytes out " (get (get xs ")) (do (call push_f_name out mraw p fi)) (do (call sb::str_buf_push_bytes out "_d) count)) (do (call sb::str_buf_push_bytes (get xs "))
+                (do (call push_f_name out mraw p fi)) (do (call sb::str_buf_push_bytes out "_d) (get item ")) (do (call push_f_name out mraw p fi))
+                (do (call sb::str_buf_push_bytes out "))) (if (and (lt n (len (get xs ")) (do (call push_f_name out mraw p fi)) (do (call sb::str_buf_push_bytes out "_o))) (lt n (len (get xs "))
+                (do (call push_f_name out mraw p fi)) (do (call sb::str_buf_push_bytes out "_l)))) (then (store (get xs ")) (do (call push_f_name out mraw p fi))
+                (do (call sb::str_buf_push_bytes out "_o) n _s")) (do (call push_i64_c out k))
+                (do (call sb::str_buf_push_bytes out ") (store (get xs ")) (do (call push_f_name out mraw p fi))
+                (do (call sb::str_buf_push_bytes out "_l) n (len (get item ")) (do (call push_f_name out mraw p fi)) (do (call sb::str_buf_push_bytes out ")))))")))
+              (elif (eq ty FTY_INT)
+                (do (call sb::str_buf_push_bytes out " (if (lt n (len (get xs ")) (do (call push_f_name out mraw p fi))
+                (do (call sb::str_buf_push_bytes out "_v))) (then (store (get xs ")) (do (call push_f_name out mraw p fi))
+                (do (call sb::str_buf_push_bytes out "_v) n (get item ")) (do (call push_f_name out mraw p fi)) (do (call sb::str_buf_push_bytes out "))))")))
+              (else
+                (do (call sb::str_buf_push_bytes out " (if (lt n (len (get xs ")) (do (call push_f_name out mraw p fi))
+                (do (call sb::str_buf_push_bytes out "_v))) (then (store (get xs ")) (do (call push_f_name out mraw p fi))
+                (do (call sb::str_buf_push_bytes out "_v) n (select (get item ")) (do (call push_f_name out mraw p fi)) (do (call sb::str_buf_push_bytes out ") 1 0))))"))))))
+        (set k (add k 1)))
+      (do (call sb::str_buf_push_bytes out " (set_field xs count (add n 1)) (ret unit)))\n"))
+      (ret unit)))
+
+  (fn emit_model_list_get
+    (params (mut out sb::StrBuf) (ref mraw bytes) (ref p ModelPlan) (val mi i64) (val f0 i64) (val fn_ i64))
+    (eff alloc)
+    (req (and (ge mi 0) (lt mi MAX_MODELS) (ge f0 0) (le f0 MAX_FIELDS) (ge fn_ 0) (le fn_ MAX_FIELDS_PER_MODEL) (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ret unit)
+    (body
+      (do (call sb::str_buf_push_bytes out "  (fn list_get_")) (do (call push_m_name out mraw p mi))
+      (do (call sb::str_buf_push_bytes out " (params (ref xs ")) (do (call push_m_name out mraw p mi))
+      (do (call sb::str_buf_push_bytes out "List) (val idx i64)) (eff alloc) (ret ")) (do (call push_m_name out mraw p mi))
+      (do (call sb::str_buf_push_bytes out ") (body (if (or (lt idx 0) (ge idx (get xs count))) (then (ret (call default_"))
+      (do (call push_m_name out mraw p mi)) (do (call sb::str_buf_push_bytes out "))))"))
+      (let_mut k 0)
+      (while (inv (and (ge k 0) (le k fn_) (ge (get out count) 0) (le (get out count) (len (get out data))))) (decreases (sub fn_ k)) (lt k fn_)
+        (let fi (add f0 k))
+        (if (and (ge fi 0) (lt fi MAX_FIELDS) (lt fi (len (get p f_ty))))
+          (then
+            (let ty (load (get p f_ty) fi))
+            (if (eq ty FTY_BYTES)
+              (then
+                (do (call sb::str_buf_push_bytes out " (let _b")) (do (call push_i64_c out k))
+                (do (call sb::str_buf_push_bytes out " (call sb::str_buf_as_bytes (get xs ")) (do (call push_f_name out mraw p fi))
+                (do (call sb::str_buf_push_bytes out "_d))) (let _o")) (do (call push_i64_c out k))
+                (do (call sb::str_buf_push_bytes out " (select (lt idx (len (get xs ")) (do (call push_f_name out mraw p fi)) (do (call sb::str_buf_push_bytes out "_o))) (load (get xs ")) (do (call push_f_name out mraw p fi)) (do (call sb::str_buf_push_bytes out "_o) idx) 0))"))
+                (do (call sb::str_buf_push_bytes out " (let _l")) (do (call push_i64_c out k))
+                (do (call sb::str_buf_push_bytes out " (select (lt idx (len (get xs ")) (do (call push_f_name out mraw p fi)) (do (call sb::str_buf_push_bytes out "_l))) (load (get xs ")) (do (call push_f_name out mraw p fi)) (do (call sb::str_buf_push_bytes out "_l) idx) 0))"))
+                (do (call sb::str_buf_push_bytes out " (let _v")) (do (call push_i64_c out k))
+                (do (call sb::str_buf_push_bytes out " (select (and (ge _o")) (do (call push_i64_c out k)) (do (call sb::str_buf_push_bytes out " 0) (ge _l")) (do (call push_i64_c out k))
+                (do (call sb::str_buf_push_bytes out " 0) (le _o")) (do (call push_i64_c out k)) (do (call sb::str_buf_push_bytes out " (len _b")) (do (call push_i64_c out k))
+                (do (call sb::str_buf_push_bytes out ")) (le _l")) (do (call push_i64_c out k)) (do (call sb::str_buf_push_bytes out " (sub (len _b")) (do (call push_i64_c out k))
+                (do (call sb::str_buf_push_bytes out ") _o")) (do (call push_i64_c out k)) (do (call sb::str_buf_push_bytes out "))) (subslice_bytes _b")) (do (call push_i64_c out k))
+                (do (call sb::str_buf_push_bytes out " _o")) (do (call push_i64_c out k)) (do (call sb::str_buf_push_bytes out " _l")) (do (call push_i64_c out k)) (do (call sb::str_buf_push_bytes out ") \"\"))")))
+              (elif (eq ty FTY_INT)
+                (do (call sb::str_buf_push_bytes out " (let _v")) (do (call push_i64_c out k))
+                (do (call sb::str_buf_push_bytes out " (select (lt idx (len (get xs ")) (do (call push_f_name out mraw p fi)) (do (call sb::str_buf_push_bytes out "_v))) (load (get xs ")) (do (call push_f_name out mraw p fi)) (do (call sb::str_buf_push_bytes out "_v) idx) 0))")))
+              (else
+                (do (call sb::str_buf_push_bytes out " (let _v")) (do (call push_i64_c out k))
+                (do (call sb::str_buf_push_bytes out " (and (lt idx (len (get xs ")) (do (call push_f_name out mraw p fi)) (do (call sb::str_buf_push_bytes out "_v))) (ne (load (get xs ")) (do (call push_f_name out mraw p fi)) (do (call sb::str_buf_push_bytes out "_v) idx) 0)))"))))))
+        (set k (add k 1)))
+      (do (call sb::str_buf_push_bytes out " (ret (new ")) (do (call push_m_name out mraw p mi))
+      (set k 0)
+      (while (inv (and (ge k 0) (le k fn_) (ge (get out count) 0) (le (get out count) (len (get out data))))) (decreases (sub fn_ k)) (lt k fn_)
+        (do (call sb::str_buf_push_bytes out " _v")) (do (call push_i64_c out k))
+        (set k (add k 1)))
+      (do (call sb::str_buf_push_bytes out "))))\n"))
+      (ret unit)))
+
+  (fn emit_model_list_ops
+    (params (mut out sb::StrBuf) (ref mraw bytes) (ref p ModelPlan) (val mi i64))
+    (eff alloc)
+    (req (and (ge mi 0) (lt mi MAX_MODELS) (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ret unit)
+    (body
+      (if (or (ge mi (len (get p m_f0))) (ge mi (len (get p m_fn)))) (then (ret unit)))
+      (let f0 (load (get p m_f0) mi))
+      (let fn_ (load (get p m_fn) mi))
+      (if (or (lt f0 0) (gt f0 MAX_FIELDS) (lt fn_ 0) (gt fn_ MAX_FIELDS_PER_MODEL)) (then (ret unit)))
+      (do (call emit_model_list_new_len out mraw p mi f0 fn_))
+      (do (call emit_model_list_push out mraw p mi f0 fn_))
+      (do (call emit_model_list_get out mraw p mi f0 fn_))
+      (ret unit)))
+
+  (fn models_schema_summary
+    (params (ref mraw bytes) (ref mbuf buf))
+    (eff alloc)
+    (ens (implies (lt (len mbuf) 16) (eq (len result) 0)))
+    (ret bytes)
+    (body
+      (let p (call parse_model_plan mraw mbuf))
+      (if (not (get p ok)) (then (ret "")))
+      (let out (call sb::str_buf_new 512))
+      (let mc (get p m_cnt))
+      (if (or (lt mc 0) (gt mc MAX_MODELS)) (then (ret "")))
+      (let_mut mi 0)
+      (while (inv (and (ge mi 0) (le mi mc) (ge (get out count) 0) (le (get out count) (len (get out data))))) (decreases (sub mc mi)) (lt mi mc)
+        (if (or (ge mi (len (get p m_ns))) (ge mi (len (get p m_ne))) (ge mi (len (get p m_f0))) (ge mi (len (get p m_fn)))) (then (break)))
+        (let mns (load (get p m_ns) mi))
+        (let mne (load (get p m_ne) mi))
+        (if (and (ge mns 0) (le mns mne) (le mne (len mraw)))
+          (then
+            (do (call sb::str_buf_push_bytes out "M "))
+            (do (call sb::str_buf_push_slice out mraw mns (sub mne mns)))
+            (do (call sb::str_buf_push_u8 out 10))
+            (let f0 (load (get p m_f0) mi))
+            (let fn_ (load (get p m_fn) mi))
+            (if (and (ge f0 0) (le f0 MAX_FIELDS) (ge fn_ 0) (le fn_ MAX_FIELDS_PER_MODEL))
+              (then
+                (let_mut k 0)
+                (while (inv (and (ge k 0) (le k fn_) (ge (get out count) 0) (le (get out count) (len (get out data))))) (decreases (sub fn_ k)) (lt k fn_)
+                  (let fi (add f0 k))
+                  (if (and (ge fi 0) (lt fi MAX_FIELDS) (lt fi (len (get p f_ns))) (lt fi (len (get p f_ne))) (lt fi (len (get p f_ty))))
+                    (then
+                      (let fns (load (get p f_ns) fi))
+                      (let fne (load (get p f_ne) fi))
+                      (let ty (load (get p f_ty) fi))
+                      (if (and (ge fns 0) (le fns fne) (le fne (len mraw)))
+                        (then
+                          (do (call sb::str_buf_push_bytes out "F "))
+                          (do (call sb::str_buf_push_slice out mraw fns (sub fne fns)))
+                          (do (call sb::str_buf_push_bytes out (select (eq ty FTY_INT) " int\n" (select (eq ty FTY_BOOL) " bool\n" " bytes\n"))))))))
+                  (set k (add k 1)))))))
+        (set mi (add mi 1)))
+      (ret (call sb::str_buf_finish out))))
+)

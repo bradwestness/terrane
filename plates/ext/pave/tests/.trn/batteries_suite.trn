@@ -46,6 +46,31 @@
       (if (not (call cur::bytes_eq (call forms::multipart_part_bytes mp_body fp) "PNGDATA123")) (then (ret false)))
       (ret true)))
 
+  (fn test_field_errors_aria_and_validators
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let e (call forms::errors_new))
+      (if (call forms::validate_email e "email" "bad" "Invalid email") (then (ret false)))
+      (let fh (call forms::errors_render_field_html e "email"))
+      (if (lt (call cur::index_of_slice fh 0 "id=\"err-email\"") 0) (then (ret false)))
+      (if (lt (call cur::index_of_slice fh 0 "Invalid email") 0) (then (ret false)))
+      (if (ne (len (call forms::errors_render_field_html e "missing_field")) 0) (then (ret false)))
+      (let ia (call forms::field_invalid_attrs e "email"))
+      (if (lt (call cur::index_of_slice ia 0 "aria-invalid=\"true\"") 0) (then (ret false)))
+      (if (lt (call cur::index_of_slice ia 0 "aria-describedby=\"err-email\"") 0) (then (ret false)))
+      (if (ne (len (call forms::field_invalid_attrs e "missing_field")) 0) (then (ret false)))
+      (if (call forms::validate_url e "site" "javascript:alert(1)" "Bad URL") (then (ret false)))
+      (if (not (call forms::validate_url e "site" "https://terrane.westness.cc/docs" "Bad URL")) (then (ret false)))
+      (if (call forms::validate_one_of e "status" "bogus" "open, done, archived" "Invalid status") (then (ret false)))
+      (if (not (call forms::validate_one_of e "status" "done" "open, done, archived" "Invalid status")) (then (ret false)))
+      (if (not (call cur::bytes_eq (call forms::trim_ascii "  hi \r\n") "hi")) (then (ret false)))
+      (if (or (not (call forms::form_bool "ON")) (call forms::form_bool "off")) (then (ret false)))
+      (if (not (call cur::bytes_eq (call forms::field_checked_attr true) " checked")) (then (ret false)))
+      (if (not (call cur::bytes_eq (call forms::field_selected_attr true) " selected")) (then (ret false)))
+      (ret true)))
+
   (fn test_flash_cookies_csrf_tags_and_password_kdf
     (params)
     (eff alloc rng)

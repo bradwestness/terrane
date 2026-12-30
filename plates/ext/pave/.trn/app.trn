@@ -9,6 +9,7 @@
   (use ext/pave/hyper as hy)
   (use ext/pave/dev as pdev)
   (use ext/pave/router as rt)
+  (use ext/pave/forms as forms)
 
   (fn req_is_pave
     (params (ref req app::Request))
@@ -227,6 +228,30 @@
         (then (do (call res_problem res status title detail)) (ret unit)))
       (let acc (call app::req_header_bytes req "accept"))
       (do (call app::res_send_envelope res (call rt::problem_or_html acc status title detail)))
+      (ret unit)))
+
+  (fn req_query_raw
+    (params (ref req app::Request))
+    (eff)
+    (ret bytes)
+    (body
+      (let tgt (call app::req_target_bytes req))
+      (let n (len tgt))
+      (let qi (call cur::index_of_byte tgt 0 n 63))
+      (if (or (lt qi 0) (ge (add qi 1) n)) (then (ret "")))
+      (ret (subslice_bytes tgt (add qi 1) (sub n (add qi 1))))))
+
+  (fn res_bind_error_or_html
+    (params (mut res app::Response) (ref req app::Request) (ref errs forms::FormErrors) (ref html bytes))
+    (eff alloc net)
+    (ret unit)
+    (body
+      (if (call req_accepts_json req)
+        (then
+          (let pj (call forms::errors_render_problem_json errs "Validation Failed"))
+          (do (call app::res_bytes_slice res 422 "application/problem+json; charset=utf-8" pj 0 (len pj)))
+          (ret unit)))
+      (do (call res_html_422 res html))
       (ret unit)))
 
   (fn res_method_not_allowed
