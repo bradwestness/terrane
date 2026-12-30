@@ -13,7 +13,7 @@ Zero-dependency, Z3-verified pure-Terrane cryptography primitives:
 - `std/crypto/ulid` (`Only: alloc, clock, rng`) — Crockford Base32 ULIDs (`ulid`, `ulid_at`)
 - `std/crypto/mac` (`Only: alloc`) — RFC 2104 HMAC-SHA256/SHA384 & RFC 5869 HKDF-SHA256/SHA384
 - `std/crypto/sigv4` (`Only: alloc`) — AWS Signature Version 4 (`AWS4-HMAC-SHA256`) request signing, header authorization, and presigned URLs
-- `std/crypto/chacha20` (`Only: alloc`) — RFC 8439 ChaCha20-Poly1305 AEAD
+- `std/crypto/chacha20` (`Only: alloc`) — RFC 8439 ChaCha20-Poly1305 AEAD & zero-allocation RFC 8446 TLS 1.3 record seal/open
 - `std/crypto/aes_gcm` (`Only: alloc`) — NIST SP 800-38D AES-128-GCM & AES-256-GCM AEAD with
   branchless table-free GF(2^8) algebraic S-box
 - `std/crypto/kdf` (`Only: alloc`) — RFC 7693 BLAKE2b, RFC 2898 PBKDF2-HMAC-SHA256,
@@ -25,6 +25,8 @@ Zero-dependency, Z3-verified pure-Terrane cryptography primitives:
 - `std/crypto/p384` (`Only: alloc`) — FIPS 186-4 ECDSA P-384 (`secp384r1`) signature verification
 - `std/crypto/rsa` (`Only: alloc`) — RFC 8017 RSASSA-PKCS1-v1_5 (SHA-256/384/512) & RSASSA-PSS
   (SHA-256/384) verification
+- `std/crypto/rsa_sign` (`Only: alloc`) — RFC 8017 RSASSA-PSS-SHA256 CRT signing (`0x0804`),
+  PKCS#8/PKCS#1 RSA private key PEM parsing, and RFC 8446 `Certificate` message encoding
 - `std/crypto/x509` (`Only: alloc`) — Strict ASN.1 DER / PEM / X.509 v3 / PKCS#8 parser & RFC 6125 hostname matcher
 
 ## Permissions

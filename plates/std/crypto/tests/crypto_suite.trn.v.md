@@ -16,6 +16,7 @@ Native RFC/NIST/OpenSSL conformance test suite for all `std/crypto` modules:
 - Only: `alloc`
 
 ## Dependencies
+- `std/alloc` (allow: `alloc`)
 - `std/crypto` (allow: `alloc`)
 
 ## Limits
@@ -70,3 +71,9 @@ DER/PEM/PKCS#8 parsing, self-signature verification, and RFC 6125 wildcard/IP SA
 Verifies official AWS Signature Version 4 test vectors: IAM `GET /` `Authorization` header,
 S3 `GET /test.txt` signature, S3 query-authenticated presigned URL (`UNSIGNED-PAYLOAD`), and
 DynamoDB `sigv4_sign_headers` with STS session token & `X-Amz-Target`.
+
+### `test_chacha_tls_and_rsa_sign() -> bool`
+
+Verifies zero-allocation `chacha_tls_seal_buf` / `chacha_tls_open_buf` bit-exact equivalence with
+`chacha20_poly1305_seal` + tamper rejection, and `std/crypto/rsa_sign` PKCS#8 RSA-1024 CRT
+RSASSA-PSS-SHA256 signing cross-verified against `std/crypto/rsa::rsa_pss_sha256_verify`.

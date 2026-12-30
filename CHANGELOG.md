@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Pure-Terrane `std/crypto` TLS 1.3 Server & Zero-Alloc AEAD Primitives (`plates/std/crypto/{chacha20,x25519,rsa_sign}`):**
+  - Added **`std/crypto/rsa_sign`** (`471/471` Z3 proofs, `20.7 KB` Wasm, zero `Unchecked:` clauses): PKCS#8/PKCS#1 RSA private key PEM parsing (`parse_rsa_private_key_pem`), RFC 8446 Section 4.4.2 PEM certificate chain message encoding (`parse_cert_chain_msg`), and RFC 8017 24-bit CIOS Montgomery CRT RSASSA-PSS-SHA256 signing (`rsa_pss_sha256_sign_crt`, TLS 1.3 `0x0804`), cross-verified in `std/crypto/tests/crypto_suite` against `std/crypto/rsa::rsa_pss_sha256_verify`.
+  - Upgraded **`std/crypto/chacha20`** (`343/343` proofs, `15.7 KB` Wasm) with reusable scratch buffers internally (eliminating per-64B-block and `mac_in` heap churn in `chacha20_xor`, `poly1305_mac`, `chacha20_poly1305_seal`, and `chacha20_poly1305_open`) plus exported zero-allocation TLS 1.3 record APIs (`AeadScratch`, `aead_scratch_empty`, `aead_scratch_new`, `chacha_tls_seal_buf`, `chacha_tls_open_buf`).
+  - Upgraded **`std/crypto/x25519`** (`224/224` proofs, `4.4 KB` Wasm) to reuse field-multiply and squaring scratch buffers across all 255 Montgomery ladder steps and `gf_inv` (cutting per-scalarmult memory allocation ~15x with zero API change).
 - **HttpArena Tier 2 Pure-Terrane TLS 1.3 & Canonical JSON Engine (`benchmarks/httparena/`):**
   - Expanded `benchmarks/httparena` (`5,597/5,597` Z3 proofs across `core`, `rsa_sign`, `aead`, and `main`; `738 KB` standalone native AOT binary built on published `ghcr.io/bradwestness/terrane:1.0.0`) from 17 to **23 HttpArena profiles** (100% of non-H3/non-gateway profiles):
     - **Pure-Terrane RSA-2048/4096 CRT RSASSA-PSS-SHA256 signer (`httparena/rsa_sign`, `595/595` proofs):** PKCS#8/PKCS#1 ASN.1 DER private-key parser, X.509 PEM `Certificate` message builder, and 24-bit CIOS Montgomery CRT exponentiation under `Overflow: checked`.

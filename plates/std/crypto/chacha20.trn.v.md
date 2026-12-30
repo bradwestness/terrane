@@ -17,6 +17,33 @@ tag verification and Z3-proved memory safety.
 
 ## Behavior
 
+### `aead_scratch_empty() -> AeadScratch`
+
+Returns a zero-sized `AeadScratch` placeholder (for non-TLS workers that do not allocate AEAD scratch buffers).
+
+- Returns `len(result.io_buf) == 0`
+
+### `aead_scratch_new() -> AeadScratch`
+
+Allocates reusable scratch buffers (including a 17,000-byte `io_buf`) for zero-allocation RFC 8439 / RFC 8446 ChaCha20-Poly1305 TLS 1.3 record encryption and decryption.
+
+- Returns `len(result.io_buf) == 17000`
+
+### `chacha_tls_seal_buf(sc: AeadScratch, key: bytes, key_off: int, iv: bytes, iv_off: int, seq: int, ict: int, pt: bytes, pt_off: int, pt_len: int) -> int`
+
+Encrypts `pt[pt_off..pt_off+pt_len]` with RFC 8446 inner content type `ict` into a complete TLS 1.3 application record (5-byte header + ciphertext + 16-byte Poly1305 tag) at `sc.io_buf[0..result]` with zero heap allocations. Returns total wire bytes (`5 + pt_len + 17`) or `-1` if `sc.io_buf` is too small.
+
+- Given `key_off >= 0 and len(key) >= 32 and key_off <= len(key) - 32 and iv_off >= 0 and len(iv) >= 12 and iv_off <= len(iv) - 12 and pt_off >= 0 and pt_len >= 0 and pt_len <= 16384 and pt_off <= len(pt) and pt_len <= len(pt) - pt_off`
+- Returns `result == -1 or (result >= 22 and result <= len(sc.io_buf))`
+
+### `chacha_tls_open_buf(sc: AeadScratch, key: bytes, key_off: int, iv: bytes, iv_off: int, seq: int, rec: bytes, roff: int, rlen: int) -> int`
+
+Verifies the 16-byte Poly1305 tag in constant time and decrypts a TLS 1.3 record at `rec[roff..roff+5+rlen]` into `sc.io_buf[0..pt_len]` with zero heap allocations, stripping trailing RFC 8446 zero padding. Returns `(ict << 24) | pt_len` on success or `-1` on authentication or framing failure.
+
+- Given `key_off >= 0 and len(key) >= 32 and key_off <= len(key) - 32 and iv_off >= 0 and len(iv) >= 12 and iv_off <= len(iv) - 12 and roff >= 0 and rlen >= 0 and rlen <= 16645 and roff <= len(rec) and 5 + rlen <= len(rec) - roff`
+- When `rlen < 17`, returns `result == -1`
+- Returns `result == -1 or result >= 0`
+
 ### `chacha20_block(key: bytes, counter: int, nonce: bytes) -> bytes`
 
 Computes a single 64-byte RFC 8439 ChaCha20 keystream block for 32-byte `key`, 32-bit `counter`,
