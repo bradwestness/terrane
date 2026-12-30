@@ -24,6 +24,10 @@ Native test suite verifying Pave Phase 3 core web-app batteries (`ext/pave/{form
 
 Verifies `FormErrors` validators, `errors_first`/`errors_has_field`, XSS-safe `errors_render_html`, RFC 9457 `errors_render_problem_json`, and zero-copy streaming `multipart/form-data` text and binary file parts.
 
+### `test_field_errors_aria_and_validators() -> bool`
+
+Verifies `errors_render_field_html`, `field_invalid_attrs`, `validate_url`, `validate_one_of`, `trim_ascii`, `form_bool`, `field_checked_attr`, and `field_selected_attr`.
+
 ### `test_flash_cookies_csrf_tags_and_password_kdf() -> bool`
 
 Verifies `ext/pave/flash` roundtrip/tamper/expiry/consume/XSS-escaping, `csrf_meta_tag`/`csrf_hidden_input`, and `hash_password_pbkdf2` / `hash_password_argon2id` + `verify_password`.

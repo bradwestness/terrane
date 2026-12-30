@@ -3,7 +3,7 @@
 **Implements (Frozen for Terrane `1.x`):**
 - [VerifiedMark Core (`verifiedmark-core/0.5`)](https://github.com/bradwestness/verifiedmark/blob/main/SPEC.md)
 - [VerifiedMark WebAssembly Profile (`verifiedmark-wasm/0.5`)](https://github.com/bradwestness/verifiedmark/blob/main/profiles/wasm.md)
-- **Terrane `1.0` Declarative Binding** (9 additive Plate/app sections + source complexity `## Limits`, frozen for `1.x` via `scripts/check-api-compat.py` against `.terrane/api-compat-1.0-baseline.json`)
+- **Terrane `1.x` Declarative Binding** (10 additive Plate/app sections + source complexity `## Limits`, ratcheted for `1.x` compatibility via `scripts/check-api-compat.py` against `.terrane/api-compat-1.0-baseline.json`)
 
 The canonical `*.trn.v.md` specification grammar, WebAssembly resource ceilings (`## Limits`: `Profile`, `Wasm size`, `Memory`, `Fuel`, `Overflow: bv`), `buf` / cross-plate `ns::Type` types, Merkle-pinned & capability-attenuated `## Dependencies`, `## Includes`, `## Entrypoint`, `## Routes`, and `.wit` mapping are defined in the tool-agnostic **[VerifiedMark WebAssembly Profile](https://github.com/bradwestness/verifiedmark/blob/main/profiles/wasm.md)** (pinned at `v0.5.0` in Terrane CI). When upstream VerifiedMark publishes `1.0`, Terrane `1.x` will accept both `0.5` and `1.0` additively without breaking existing specs.
 
@@ -13,13 +13,14 @@ This page documents **Terrane's frozen `1.0` tool-specific bindings** (file layo
 
 ## 1. Frozen `1.0` Terrane Declarative Sections & Limits
 
-In addition to every `verifiedmark-core/0.5` and `verifiedmark-wasm/0.5` section (`## Permissions`, `## Dependencies`, `## Constants`, `## Limits`, `## Includes`, `## Invariants`, `## Entrypoint`, `## Behavior`, `## Tests`, `## Interface`, `## Bindings`, `## Implements`, `## Imports`, `## State Machine`, `## Expect Failure`, `## Routes`, `## Topology`, `## Sequence`), Terrane `1.0` freezes **9 declarative application/tooling sections** (strictly rejected in `--profile core`, accepted in default `--profile wasm` except `## Guidance` which is allowed in both):
+In addition to every `verifiedmark-core/0.5` and `verifiedmark-wasm/0.5` section (`## Permissions`, `## Dependencies`, `## Constants`, `## Limits`, `## Includes`, `## Invariants`, `## Entrypoint`, `## Behavior`, `## Tests`, `## Interface`, `## Bindings`, `## Implements`, `## Imports`, `## State Machine`, `## Expect Failure`, `## Routes`, `## Topology`, `## Sequence`), Terrane `1.x` provides **10 declarative application/tooling sections** (strictly rejected in `--profile core`, accepted in default `--profile wasm` except `## Guidance` which is allowed in both):
 
 | Section | Scope | Purpose |
 | :--- | :--- | :--- |
 | `## Assets` | `wasm` | Static asset manifest (`embed`, `disk`, `external`) with BLAKE3 fingerprinting for Pave & web servers |
 | `## Wasm` | `wasm` | BLAKE3-pinned polyglot Core Wasm 1.0 library imports (inferred `Only: alloc` when zero-import) |
 | `## Config` | `wasm` | Typed 12-factor configuration table (`int`, `string`, `bool`, `secret`, defaults, ranges) |
+| `## Models` | `wasm` | Declarative typed models (`### \`ModelName\`` + `- \`field: type\` (facets...)`) compiling to a verified `Only: alloc` `<plate>/models` module with structs, SoA `<Model>List`, `default_*`, `validate_*`, `bind_*_{form,query,json}`, and `encode_*_json_into` |
 | `## Services` | `wasm` | Singleton and request-scoped service declarations (`ext/host`) |
 | `## Grpc` | `wasm` | Compile-time `.proto` schema bindings and gRPC service dispatch codegen |
 | `## GraphQL` | `wasm` | Top-level `schema.graphql` SDL + `QueryPlan` / `ext/graphql` contract codegen (`terrane gen graphql`) |

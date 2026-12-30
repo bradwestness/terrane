@@ -32529,6 +32529,197 @@ Exercises lazy HWM zeroing and returns `0` on success.
                     except subprocess.TimeoutExpired:
                         proc.kill()
 
+    def test_declarative_models_binding_and_lists(self) -> None:
+        """End-to-end test for declarative `## Models` synthesis (structs, SoA lists, form/query/JSON bind, Pave & standalone)."""
+        with tempfile.TemporaryDirectory(prefix="terrane_models_") as td:
+            ws = Path(td)
+            plates_root = ws / "plates"
+            plates_root.mkdir()
+            # Symlink repo's std & ext plates into temp workspace
+            (plates_root / "std").symlink_to(self.repo_root / "plates" / "std")
+            (plates_root / "ext").symlink_to(self.repo_root / "plates" / "ext")
+
+            # 1. Plate WITH ext/pave dependency
+            app_dir = plates_root / "model_pave_demo"
+            (app_dir / ".trn").mkdir(parents=True)
+            (app_dir / "_plate.trn.v.md").write_text(
+                "# model_pave_demo\n\n"
+                "## Permissions\n- Only: `alloc, async, clock, fs, io, net, rng`\n\n"
+                "## Dependencies\n"
+                "- `std` (allow: `alloc, io`)\n"
+                "- `ext/http` (allow: `alloc, async, clock, fs, io, net, rng`)\n"
+                "- `ext/pave` (allow: `alloc, async, clock, fs, io, net, rng`)\n\n"
+                "## Entrypoint\n- `model_pave_demo/main::main`\n\n"
+                "## Limits\n- Wasm size: <= 256 KB\n- Memory: <= 8 MB\n- Fuel: <= 10,000,000\n- Overflow: checked\n\n"
+                "## Models\n\n"
+                "### `CreateNote`\n"
+                "- `title: string` (required, trim, len: 1..=80)\n"
+                "- `email: string` (optional, trim, email)\n"
+                "- `url: string` (optional, trim, url)\n"
+                "- `category: string` (one_of: \"work, personal, ideas\", default: \"work\")\n"
+                "- `priority: int` (range: 1..=5, default: 3)\n"
+                "- `pinned: bool` (default: false)\n\n"
+                "### `NoteItem`\n"
+                "- `id: int` (default: 0)\n"
+                "- `title: string` (required)\n"
+                "- `pinned: bool` (default: false)\n",
+                encoding="utf-8",
+            )
+            (app_dir / "main.trn.v.md").write_text(
+                "# model_pave_demo/main\n\n"
+                "## Permissions\n- Only: `alloc, async, clock, fs, io, net, rng`\n\n"
+                "## Dependencies\n"
+                "- `std` (allow: `alloc, io`)\n"
+                "- `ext/http` (allow: `alloc, async, clock, fs, io, net, rng`)\n"
+                "- `ext/pave` (allow: `alloc, async, clock, fs, io, net, rng`)\n\n"
+                "## Behavior\n\n"
+                "### `main() -> int`\n"
+                "- Returns `result == 0`\n",
+                encoding="utf-8",
+            )
+            (app_dir / ".trn" / "main.trn").write_text(
+                "(module model_pave_demo/main\n"
+                "  (use std/core/cursor as cur)\n"
+                "  (use std/io/console as io)\n"
+                "  (use std/json/builder as jb)\n"
+                "  (use ext/http/app as ha)\n"
+                "  (use ext/pave/forms as forms)\n"
+                "  (use ext/pave/app as app)\n"
+                "  (use ext/pave/testing as pt)\n"
+                "  (use model_pave_demo/models as m)\n"
+                "  (fn handle_create (params (val _env i64) (ref req ha::Request) (mut res ha::Response)) (eff alloc async clock fs io net rng) (ret unit) (body\n"
+                "    (let b (call m::bind_CreateNote_form (call ha::req_body_decoded req)))\n"
+                "    (if (not (get b ok)) (then (do (call app::res_bind_error_or_html res req (get b errors) \"<form>bad</form>\")) (ret unit)))\n"
+                "    (do (call ha::res_text res 201 (get (get b value) title)))\n"
+                "    (ret unit)))\n"
+                "  (fn main (params) (eff alloc async clock fs io net rng) (ens (eq result 0)) (ret i64) (body\n"
+                "    ; 1. Defaults\n"
+                "    (let d (call m::default_CreateNote))\n"
+                "    (if (or (not (call cur::bytes_eq (get d category) \"work\")) (ne (get d priority) 3) (get d pinned))\n"
+                "      (then (do (call io::print \"FAIL_DEFAULT\\n\")) (ret 0)))\n"
+                "    ; 2. Valid form bind\n"
+                "    (let b1 (call m::bind_CreateNote_form \"title=+Buy+milk+&email=alice%40example.com&url=https%3A%2F%2Fterrane.dev&category=ideas&priority=5&pinned=on\"))\n"
+                "    (if (or (not (get b1 ok)) (not (call cur::bytes_eq (get (get b1 value) title) \"Buy milk\")) (ne (get (get b1 value) priority) 5) (not (get (get b1 value) pinned)))\n"
+                "      (then (do (call io::print \"FAIL_FORM_OK\\n\")) (ret 0)))\n"
+                "    ; 3. Invalid form bind + per-field error HTML + ARIA + res_bind_error_or_html\n"
+                "    (let b2 (call m::bind_CreateNote_form \"title=+++&email=notanemail&url=javascript%3Aalert(1)&category=other&priority=99\"))\n"
+                "    (if (or (get b2 ok) (not (call forms::errors_has_field (get b2 errors) \"title\")) (not (call forms::errors_has_field (get b2 errors) \"email\")) (not (call forms::errors_has_field (get b2 errors) \"url\")) (not (call forms::errors_has_field (get b2 errors) \"category\")) (not (call forms::errors_has_field (get b2 errors) \"priority\")))\n"
+                "      (then (do (call io::print \"FAIL_FORM_ERR\\n\")) (ret 0)))\n"
+                "    (let eh (call forms::errors_render_field_html (get b2 errors) \"title\"))\n"
+                "    (let aria (call forms::field_invalid_attrs (get b2 errors) \"title\"))\n"
+                "    (if (or (lt (call cur::index_of_slice eh 0 \"role=\\\"alert\\\"\") 0) (lt (call cur::index_of_slice aria 0 \"aria-invalid=\\\"true\\\"\") 0))\n"
+                "      (then (do (call io::print \"FAIL_ARIA\\n\")) (ret 0)))\n"
+                "    (let _env0 0)\n"
+                "    (let h_cl (closure ha::AppHandler handle_create _env0))\n"
+                "    (let tr_j (call pt::test_request h_cl \"POST\" \"/notes\" \"Accept: application/json\\r\\n\" \"title=+++&priority=99\"))\n"
+                "    (let tr_h (call pt::test_request h_cl \"POST\" \"/notes\" \"Accept: text/html\\r\\n\" \"title=+++&priority=99\"))\n"
+                "    (if (or (ne (get tr_j status) 422) (not (call pt::test_resp_contains tr_j \"\\\"title\\\"\")) (ne (get tr_h status) 422) (not (call pt::test_resp_contains tr_h \"<form>bad</form>\")))\n"
+                "      (then (do (call io::print \"FAIL_422_NEGOTIATE\\n\")) (ret 0)))\n"
+                "    ; 4. Query bind\n"
+                "    (let bq (call m::bind_CreateNote_query \"?title=Query+Note&priority=2\"))\n"
+                "    (if (or (not (get bq ok)) (not (call cur::bytes_eq (get (get bq value) title) \"Query Note\")) (ne (get (get bq value) priority) 2))\n"
+                "      (then (do (call io::print \"FAIL_QUERY\\n\")) (ret 0)))\n"
+                "    ; 5. JSON bind + encode\n"
+                "    (let bj (call m::bind_CreateNote_json \"{\\\"title\\\":\\\"Json Note\\\",\\\"priority\\\":4,\\\"pinned\\\":true}\"))\n"
+                "    (if (or (not (get bj ok)) (not (call cur::bytes_eq (get (get bj value) title) \"Json Note\")) (ne (get (get bj value) priority) 4) (not (get (get bj value) pinned)))\n"
+                "      (then (do (call io::print \"FAIL_JSON_BIND\\n\")) (ret 0)))\n"
+                "    (let jb1 (call jb::json_new 128))\n"
+                "    (do (call m::encode_CreateNote_json_into (get bj value) jb1))\n"
+                "    (let jout (call jb::json_finish jb1))\n"
+                "    (if (or (lt (call cur::index_of_slice jout 0 \"\\\"title\\\":\\\"Json Note\\\"\") 0) (lt (call cur::index_of_slice jout 0 \"\\\"priority\\\":4\") 0))\n"
+                "      (then (do (call io::print \"FAIL_JSON_ENC\\n\")) (ret 0)))\n"
+                "    ; 6. SoA typed NoteItemList push (auto-grow past cap=4) & get\n"
+                "    (let xs (call m::list_new_NoteItem 4))\n"
+                "    (let_mut i 0)\n"
+                "    (while (inv (and (ge i 0) (le i 6))) (decreases (sub 6 i)) (lt i 6)\n"
+                "      (do (call m::list_push_NoteItem xs (new m::NoteItem (add i 10) (select (eq i 5) \"Fifth\" \"Item\") (eq (rem i 2) 1))))\n"
+                "      (set i (add i 1)))\n"
+                "    (let g5 (call m::list_get_NoteItem xs 5))\n"
+                "    (if (or (ne (call m::list_len_NoteItem xs) 6) (ne (get g5 id) 15) (not (call cur::bytes_eq (get g5 title) \"Fifth\")) (not (get g5 pinned)))\n"
+                "      (then (do (call io::print \"FAIL_LIST\\n\")) (ret 0)))\n"
+                "    (do (call io::print \"MODELS_PAVE_OK\\n\"))\n"
+                "    (ret 0))))\n",
+                encoding="utf-8",
+            )
+            run_cmd([self.terrane, "plate", "verify", "model_pave_demo"], cwd=ws)
+            bin_pave = ws / exe("model_pave_demo")
+            run_cmd([self.terrane, "build", "model_pave_demo", "--native", "-o", str(bin_pave)], cwd=ws)
+            r_pave = run_cmd([str(bin_pave)], cwd=ws)
+            assert r_pave.stdout.decode().strip() == "MODELS_PAVE_OK", r_pave.stdout
+
+            # 2. Standalone plate WITHOUT ext/pave (inline FormErrors fallback)
+            st_dir = plates_root / "model_standalone_demo"
+            (st_dir / ".trn").mkdir(parents=True)
+            (st_dir / "_plate.trn.v.md").write_text(
+                "# model_standalone_demo\n\n"
+                "## Permissions\n- Only: `alloc, io`\n\n"
+                "## Dependencies\n- `std` (allow: `alloc, io`)\n\n"
+                "## Entrypoint\n- `model_standalone_demo/main::main`\n\n"
+                "## Limits\n- Wasm size: <= 256 KB\n- Memory: <= 8 MB\n- Fuel: <= 10,000,000\n- Overflow: checked\n\n"
+                "## Models\n\n"
+                "### `TagForm`\n"
+                "- `name: string` (required, trim, len: 2..=20)\n"
+                "- `weight: int` (range: 0..=10, default: 1)\n",
+                encoding="utf-8",
+            )
+            (st_dir / "main.trn.v.md").write_text(
+                "# model_standalone_demo/main\n\n"
+                "## Permissions\n- Only: `alloc, io`\n\n"
+                "## Dependencies\n- `std` (allow: `alloc, io`)\n\n"
+                "## Behavior\n\n"
+                "### `main() -> int`\n"
+                "- Returns `result == 0`\n",
+                encoding="utf-8",
+            )
+            (st_dir / ".trn" / "main.trn").write_text(
+                "(module model_standalone_demo/main\n"
+                "  (use std/core/cursor as cur)\n"
+                "  (use std/io/console as io)\n"
+                "  (use model_standalone_demo/models as m)\n"
+                "  (fn main (params) (eff alloc io) (ens (eq result 0)) (ret i64) (body\n"
+                "    (let ok1 (call m::bind_TagForm_form \"name=+rust+&weight=7\"))\n"
+                "    (let bad1 (call m::bind_TagForm_form \"name=x&weight=99\"))\n"
+                "    (if (and (get ok1 ok) (call cur::bytes_eq (get (get ok1 value) name) \"rust\") (ne (get bad1 ok) true))\n"
+                "      (then (do (call io::print \"MODELS_STANDALONE_OK\\n\")))\n"
+                "      (else (do (call io::print \"FAIL_STANDALONE\\n\"))))\n"
+                "    (ret 0))))\n",
+                encoding="utf-8",
+            )
+            run_cmd([self.terrane, "plate", "verify", "model_standalone_demo"], cwd=ws)
+            bin_st = ws / exe("model_standalone_demo")
+            run_cmd([self.terrane, "build", "model_standalone_demo", "--native", "-o", str(bin_st)], cwd=ws)
+            r_st = run_cmd([str(bin_st)], cwd=ws)
+            assert r_st.stdout.decode().strip() == "MODELS_STANDALONE_OK", r_st.stdout
+
+            # 3. Compile-time rejections of invalid `## Models` definitions
+            bad_dir = plates_root / "model_bad_demo"
+            (bad_dir / ".trn").mkdir(parents=True)
+            (bad_dir / "main.trn.v.md").write_text(
+                "# model_bad_demo/main\n\n## Permissions\n- Only: `alloc`\n\n## Behavior\n\n### `id(x: int) -> int`\n- Returns `result == x`\n",
+                encoding="utf-8",
+            )
+            (bad_dir / ".trn" / "main.trn").write_text(
+                "(module model_bad_demo/main (fn id (params (val x i64)) (eff) (ens (eq result x)) (ret i64) (body (ret x))))\n",
+                encoding="utf-8",
+            )
+            for label, field_line, expected_err in [
+                ("bad_default_range", "- `priority: int` (range: 1..=5, default: 9)", "outside declared range"),
+                ("bad_facet", "- `title: string` (bogus_facet)", "unknown facet"),
+                ("dup_field", "- `title: string` (required)\n- `title: string` (optional)", "duplicate field"),
+            ]:
+                (bad_dir / "_plate.trn.v.md").write_text(
+                    "# model_bad_demo\n\n"
+                    "## Permissions\n- Only: `alloc`\n\n"
+                    "## Dependencies\n- `std` (allow: `alloc`)\n\n"
+                    "## Models\n\n"
+                    "### `BadModel`\n"
+                    f"{field_line}\n",
+                    encoding="utf-8",
+                )
+                r_bad = run_cmd([self.terrane, "build", "plates/model_bad_demo", "--native", "-o", str(ws / f"bad_{label}")], cwd=ws, expect_ok=False)
+                combined = (r_bad.stdout + r_bad.stderr).decode("utf-8", "replace")
+                assert r_bad.returncode != 0 and expected_err in combined, (label, r_bad.returncode, combined)
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -32681,6 +32872,7 @@ Exercises lazy HWM zeroing and returns `0` on success.
             self.test_declarative_graphql_odata_codegen_and_http_companions,
             self.test_ktls_and_dual_stack_udp_sockets,
             self.test_ext_quic_h3_server,
+            self.test_declarative_models_binding_and_lists,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

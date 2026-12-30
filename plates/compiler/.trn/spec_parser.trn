@@ -103,6 +103,8 @@
   (const REC_APP i64 55)
   (const REC_GRAPHQL i64 56)
   (const REC_ODATA i64 57)
+  (const REC_MODEL_HDR i64 58)
+  (const REC_MODEL_FIELD i64 59)
 
   ; Section IDs
   (const SEC_PREAMBLE i64 0)
@@ -1414,6 +1416,13 @@
           (store st ST_SEEN_SECS (bor seen 16777216))
           (store st ST_SECTION 27)
           (ret STATUS_OK)))
+      (if (call slice_eq_ci src a b "models")
+        (then
+          (if (ne (load st ST_CORE_ONLY) 0) (then (ret (call fail_at out ERR_BAD_SUBSECTION line_no))))
+          (if (ne (band seen 33554432) 0) (then (ret (call fail_at out ERR_DUP_SECTION line_no))))
+          (store st ST_SEEN_SECS (bor seen 33554432))
+          (store st ST_SECTION 28)
+          (ret STATUS_OK)))
       (if (call slice_eq_ci src a b "topology")
         (then
           (if (ne (band seen 32) 0) (then (ret (call fail_at out ERR_DUP_SECTION line_no))))
@@ -1532,6 +1541,18 @@
           (let rc (call handle_export_heading src a b line_no st out))
           (if (eq rc STATUS_OK) (then (store st ST_EXP_NESTED 1)))
           (ret rc)))
+      (if (eq sec 28)
+        (then
+          (let_mut a (call trim_left src s e))
+          (let_mut b (call trim_right src a e))
+          (if (and (ge (sub b a) 2) (eq (load_u8 src a) CH_BACKTICK) (eq (load_u8 src (sub b 1)) CH_BACKTICK))
+            (then
+              (set a (call trim_left src (add a 1) (sub b 1)))
+              (set b (call trim_right src a (sub b 1)))))
+          (if (or (ge a b) (not (call is_ident_slice src a b)))
+            (then (ret (call fail_at out ERR_BAD_SUBSECTION line_no))))
+          (do (call emit_rec out REC_MODEL_HDR a b line_no 0 0))
+          (ret STATUS_OK)))
       (ret (call fail_at out ERR_BAD_SUBSECTION line_no))))
 
   ; Handles a `#### <subsection>` heading inside a `### fn(...)` export under `## Functions`.
@@ -3153,6 +3174,10 @@
       (if (eq sec 27)
         (then
           (if is_bul (then (do (call emit_rec out REC_ODATA bs b line_no 0 0))))
+          (ret STATUS_OK)))
+      (if (eq sec 28)
+        (then
+          (if is_bul (then (do (call emit_rec out REC_MODEL_FIELD bs b line_no 0 0))))
           (ret STATUS_OK)))
       (if (eq sec SEC_SEQUENCE)
         (then

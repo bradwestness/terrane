@@ -1,6 +1,6 @@
 # compiler/spec_parser
 
-Parses VerifiedMark / Terrane (`.trn.v.md`) specifications, spec-only interfaces (`## Interface`), compile-time DI bindings (`## Bindings`), HTTP route tables (`## Routes`), compile-time static asset bundles (`## Assets`), compile-time WebAssembly library imports (`## Wasm`), declarative application wiring (`## Config`, `## Services`), compile-time gRPC/Protobuf wiring (`## Grpc`), agent & implementation steering (`## Guidance`), desktop application packaging manifests (`## App`), test suites (`## Tests`, `## Expect Failure`), and `_plate.trn.v.md` Plate manifests/ceilings directly from UTF-8 bytes in a single pass into a flat linear-memory AST buffer with zero-copy source spans (covering headers, docstrings, constants, invariants, contracts, inline example tables, `Case` bullets & fences, `Scenario` stateful host fixtures, `State Machine` metadata & transitions, `Sequence`, `Topology`, `Simulate`, and `Fuzz`).
+Parses VerifiedMark / Terrane (`.trn.v.md`) specifications, spec-only interfaces (`## Interface`), compile-time DI bindings (`## Bindings`), HTTP route tables (`## Routes`), compile-time static asset bundles (`## Assets`), compile-time WebAssembly library imports (`## Wasm`), declarative application wiring (`## Config`, `## Services`, `## Models`), compile-time gRPC/Protobuf wiring (`## Grpc`), agent & implementation steering (`## Guidance`), desktop application packaging manifests (`## App`), test suites (`## Tests`, `## Expect Failure`), and `_plate.trn.v.md` Plate manifests/ceilings directly from UTF-8 bytes in a single pass into a flat linear-memory AST buffer with zero-copy source spans (covering headers, docstrings, constants, invariants, contracts, inline example tables, `Case` bullets & fences, `Scenario` stateful host fixtures, `State Machine` metadata & transitions, `Sequence`, `Topology`, `Simulate`, and `Fuzz`).
 
 ## Constants
 - `HEADER_LEN = 16`
@@ -170,6 +170,9 @@ Parses `src` and returns `STATUS_OK` (`0`) on success or a structured parse erro
 | "# app\n## Wasm\n- `1bad` <- `wasm/a.wasm`\n" | ERR_BAD_DEP |
 | "# app\n## Wasm\n- `sqlite` <- `wasm/a.wasm` (blake3: `short`)\n" | ERR_BAD_DEP |
 | "# app\n## Wasm\n## Wasm\n" | ERR_DUP_SECTION |
+| "# app\n## Models\n### `CreateNote`\n- `title: string` (required, len: `3..=80`)\n" | STATUS_OK |
+| "# app\n## Models\n### `1bad`\n" | ERR_BAD_SUBSECTION |
+| "# app\n## Models\n## Models\n" | ERR_DUP_SECTION |
 
 #### Case: valid minimal executable spec
 - `src`:
