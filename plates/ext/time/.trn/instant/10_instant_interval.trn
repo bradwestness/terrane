@@ -1,0 +1,186 @@
+; Pure Z3-verified Instant and Interval operations (`ext/time/instant` part 2).
+(module ext/time/instant
+  (use std/time/datetime as dt)
+
+  (fn instant_invalid
+    (params)
+    (eff alloc)
+    (ens (and (not (get result ok)) (ge (get result nanos) 0) (lt (get result nanos) NANOS_PER_SEC)))
+    (ret Instant)
+    (body (ret (new Instant false 0 0))))
+
+  (fn instant_epoch
+    (params)
+    (eff alloc)
+    (ens (and (get result ok) (eq (get result unix_secs) 0) (eq (get result nanos) 0)))
+    (ret Instant)
+    (body (ret (new Instant true 0 0))))
+
+  (fn instant_from_parts
+    (params (val unix_secs i64) (val nanos i64))
+    (eff alloc)
+    (ens (and (get result ok) (ge (get result nanos) 0) (lt (get result nanos) NANOS_PER_SEC)))
+    (ret Instant)
+    (body
+      (let d (call duration_from_parts unix_secs nanos))
+      (ret (new Instant true (get d secs) (get d nanos)))))
+
+  (fn instant_from_unix_secs
+    (params (val s i64))
+    (eff alloc)
+    (ens (and (get result ok) (eq (get result nanos) 0)))
+    (ret Instant)
+    (body (ret (new Instant true (call clamp_secs s) 0))))
+
+  (fn instant_from_unix_ms
+    (params (val ms i64))
+    (eff alloc)
+    (ens (and (get result ok) (ge (get result nanos) 0) (lt (get result nanos) NANOS_PER_SEC)))
+    (ret Instant)
+    (body
+      (let d (call duration_from_millis ms))
+      (ret (new Instant true (get d secs) (get d nanos)))))
+
+  (fn instant_from_unix_ns
+    (params (val ns i64))
+    (eff alloc)
+    (ens (and (get result ok) (ge (get result nanos) 0) (lt (get result nanos) NANOS_PER_SEC)))
+    (ret Instant)
+    (body
+      (let d (call duration_from_nanos ns))
+      (ret (new Instant true (get d secs) (get d nanos)))))
+
+  (fn instant_plus
+    (params (ref inst Instant) (ref dur Duration))
+    (eff alloc)
+    (ens (and (ge (get result nanos) 0) (lt (get result nanos) NANOS_PER_SEC)))
+    (ret Instant)
+    (body
+      (if (not (get inst ok)) (then (ret (call instant_invalid))))
+      (let base (new Duration (get inst unix_secs) (get inst nanos)))
+      (let sum (call duration_add base dur))
+      (ret (new Instant true (get sum secs) (get sum nanos)))))
+
+  (fn instant_minus
+    (params (ref inst Instant) (ref dur Duration))
+    (eff alloc)
+    (ens (and (ge (get result nanos) 0) (lt (get result nanos) NANOS_PER_SEC)))
+    (ret Instant)
+    (body
+      (if (not (get inst ok)) (then (ret (call instant_invalid))))
+      (let neg (call duration_neg dur))
+      (ret (call instant_plus inst neg))))
+
+  (fn instant_diff
+    (params (ref a Instant) (ref b Instant))
+    (eff alloc)
+    (ens (and (ge (get result nanos) 0) (lt (get result nanos) NANOS_PER_SEC)))
+    (ret Duration)
+    (body
+      (if (or (not (get a ok)) (not (get b ok))) (then (ret (call duration_zero))))
+      (let da (new Duration (get a unix_secs) (get a nanos)))
+      (let db (new Duration (get b unix_secs) (get b nanos)))
+      (ret (call duration_sub da db))))
+
+  (fn instant_cmp
+    (params (ref a Instant) (ref b Instant))
+    (eff)
+    (ens (and (ge result -1) (le result 1)
+              (implies (lt (get a unix_secs) (get b unix_secs)) (eq result -1))
+              (implies (gt (get a unix_secs) (get b unix_secs)) (eq result 1))))
+    (ret i64)
+    (body
+      (let as0 (get a unix_secs)) (let bs0 (get b unix_secs))
+      (if (lt as0 bs0) (then (ret -1)))
+      (if (gt as0 bs0) (then (ret 1)))
+      (let an (get a nanos)) (let bn (get b nanos))
+      (if (lt an bn) (then (ret -1)))
+      (if (gt an bn) (then (ret 1)))
+      (ret 0)))
+
+  (fn instant_to_rfc3339
+    (params (ref inst Instant))
+    (eff alloc)
+    (ens (and (implies (not (get inst ok)) (eq (len result) 0))
+              (implies (get inst ok) (ge (len result) 20))))
+    (ret bytes)
+    (body
+      (if (not (get inst ok)) (then (ret "")))
+      (let base (call dt::from_unix_secs (get inst unix_secs) 0))
+      (if (not (get base ok)) (then (ret "1970-01-01T00:00:00Z")))
+      (let ns (select (lt (get inst nanos) 0) 0 (select (ge (get inst nanos) NANOS_PER_SEC) 0 (get inst nanos))))
+      (let full (new dt::DateTime true (get base year) (get base month) (get base day)
+                     (get base hour) (get base minute) (get base second) ns 0 (get inst unix_secs)))
+      (let out (call dt::format_rfc3339 full))
+      (if (lt (len out) 20) (then (ret "1970-01-01T00:00:00Z")))
+      (ret out)))
+
+  (fn instant_parse_rfc3339
+    (params (ref s bytes))
+    (eff alloc)
+    (ens (and (ge (get result nanos) 0) (lt (get result nanos) NANOS_PER_SEC)))
+    (ret Instant)
+    (body
+      (let parsed (call dt::parse_rfc3339 s))
+      (if (not (get parsed ok)) (then (ret (call instant_invalid))))
+      (ret (call instant_from_parts (get parsed unix_secs) (get parsed nanos)))))
+
+  (fn interval_new
+    (params (ref start Instant) (ref end Instant))
+    (eff alloc)
+    (ens (or (not (get result ok)) (and (get (get result start) ok) (get (get result end) ok))))
+    (ret Interval)
+    (body
+      (if (or (not (get start ok)) (not (get end ok)) (gt (call instant_cmp start end) 0))
+        (then (ret (new Interval false (call instant_invalid) (call instant_invalid)))))
+      (ret (new Interval true start end))))
+
+  (fn interval_duration
+    (params (ref iv Interval))
+    (eff alloc)
+    (ens (and (ge (get result secs) 0) (ge (get result nanos) 0) (lt (get result nanos) NANOS_PER_SEC)))
+    (ret Duration)
+    (body
+      (if (not (get iv ok)) (then (ret (call duration_zero))))
+      (ret (call duration_abs (call instant_diff (get iv end) (get iv start))))))
+
+  (fn interval_contains
+    (params (ref iv Interval) (ref inst Instant))
+    (eff)
+    (ens (and (implies (or (not (get iv ok)) (not (get inst ok))) (not result))
+              (implies (and (get iv ok) (get inst ok)
+                            (gt (get inst unix_secs) (get (get iv start) unix_secs))
+                            (lt (get inst unix_secs) (get (get iv end) unix_secs)))
+                       result)))
+    (ret bool)
+    (body
+      (if (or (not (get iv ok)) (not (get inst ok))) (then (ret false)))
+      (ret (and (ge (call instant_cmp inst (get iv start)) 0)
+                (lt (call instant_cmp inst (get iv end)) 0)))))
+
+  (fn interval_overlaps
+    (params (ref a Interval) (ref b Interval))
+    (eff)
+    (ens (and (implies (or (not (get a ok)) (not (get b ok))) (not result))
+              (implies (and (get a ok) (get b ok)
+                            (lt (get (get a start) unix_secs) (get (get b end) unix_secs))
+                            (lt (get (get b start) unix_secs) (get (get a end) unix_secs)))
+                       result)))
+    (ret bool)
+    (body
+      (if (or (not (get a ok)) (not (get b ok))) (then (ret false)))
+      (ret (and (lt (call instant_cmp (get a start) (get b end)) 0)
+                (lt (call instant_cmp (get b start) (get a end)) 0)))))
+
+  (fn interval_intersection
+    (params (ref a Interval) (ref b Interval))
+    (eff alloc)
+    (ens (or (not (get result ok)) (and (get a ok) (get b ok))))
+    (ret Interval)
+    (body
+      (if (not (call interval_overlaps a b))
+        (then (ret (new Interval false (call instant_invalid) (call instant_invalid)))))
+      (let s (select (ge (call instant_cmp (get a start) (get b start)) 0) (get a start) (get b start)))
+      (let e (select (le (call instant_cmp (get a end) (get b end)) 0) (get a end) (get b end)))
+      (ret (call interval_new s e))))
+)

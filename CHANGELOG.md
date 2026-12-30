@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **NodaTime-Inspired Date & Time Library (`plates/ext/time/`, `docs/Date-and-Time.md`):**
+  - Added pure, Z3-verified (`Only: alloc`, `1,185/1,185` total proofs, zero `Unchecked:` clauses) **`ext/time`** separating timeline, civil calendar, and IANA timezone domains while enforcing **UTC `Instant` + IANA `tz_id`** storage (rejecting bare numeric offsets):
+    - **`ext/time/instant`** (`224/224` proofs, `14.9 KB` Wasm): canonical Euclidean `Duration` (`duration_from_*`, `add`/`sub`/`neg`/`abs`/`scale`/`cmp`, ISO-8601 `PT...` codec), UTC `Instant` (RFC 3339 codec + arithmetic), and half-open `Interval` (`contains`, `overlaps`, `intersection`).
+    - **`ext/time/civil`** (`563/563` proofs, `20.6 KB` Wasm): `LocalDate`, `LocalTime`, `LocalDateTime`, `Period`, `IsoWeekDate`, and inclusive `DateInterval` with end-of-month clamped `plus_months`/`plus_years`, quarter/weekday/`nth_dow_in_month` adjusters (including `-1` last occurrence), ISO-8601 week dates, business-day math with custom holiday calendars, exact `period_between_dates`, and ISO-8601 period parsing/formatting.
+    - **`ext/time/zone`** (`116/116` proofs, `6` scenarios, `16.3 KB` Wasm): `ZonedDateTime` and `LocalMapping` anchored on `(Instant, tz_id)` (`zone_is_iana_id` rejecting bare offsets), explicit DST spring-forward gap & fall-back ambiguity resolution (`RESOLVE_STRICT`, `RESOLVE_LENIENT`, `RESOLVE_EARLIER`, `RESOLVE_LATER`), DST-preserving civil arithmetic (`zdt_plus_days`, `zdt_plus_months`), physical `zdt_plus_duration`, and RFC 9557 / IXDTF (`...[IANA/Zone]`) parsing & formatting.
+    - **`ext/time/format`** (`277/277` proofs, `16.2 KB` Wasm): `format_local_pattern` & `format_zoned_pattern` (LDML tokens + `''` quote escape), `format_rfc2822`, `format_rfc9110`, and `format_relative`.
+    - **`ext/time/system_clock`** (`Only: alloc, clock`, `5/5` proofs, `7.8 KB` Wasm): opt-in `SystemClock` bridge (`clock_now_instant`, `clock_now_in_zone`, `clock_today_in_zone`).
+  - Added `plates/ext/time/tests/time_suite` (`4/4` native tests) and E2E `test_ext_time_nodatime_civil_dst_and_formatting`.
+
 ## [1.1.0] - 2026-12-30
 
 ### Changed

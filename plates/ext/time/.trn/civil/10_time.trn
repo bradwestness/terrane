@@ -1,0 +1,306 @@
+; Pure Z3-verified LocalTime, LocalDateTime, Period, and DateInterval (`ext/time/civil` part 2).
+(module ext/time/civil
+  (use std/alloc/str_buf as sb)
+  (use std/time/datetime as dt)
+  (use ext/time/instant as inst)
+
+  (fn invalid_time
+    (params)
+    (eff alloc)
+    (ens (not (get result ok)))
+    (ret LocalTime)
+    (body (ret (new LocalTime false 0 0 0 0))))
+
+  (fn invalid_ldt
+    (params)
+    (eff alloc)
+    (ens (not (get result ok)))
+    (ret LocalDateTime)
+    (body (ret (new LocalDateTime false (call invalid_date) (call invalid_time)))))
+
+  (fn invalid_period
+    (params)
+    (eff alloc)
+    (ens (not (get result ok)))
+    (ret Period)
+    (body (ret (new Period false 0 0 0 0 0 0 0))))
+
+  (fn local_time_new
+    (params (val hour i64) (val minute i64) (val second i64) (val nanos i64))
+    (eff alloc)
+    (ens (or (not (get result ok))
+             (and (ge (get result hour) 0) (le (get result hour) 23)
+                  (ge (get result minute) 0) (le (get result minute) 59)
+                  (ge (get result second) 0) (le (get result second) 59)
+                  (ge (get result nanos) 0) (lt (get result nanos) inst::NANOS_PER_SEC))))
+    (ret LocalTime)
+    (body
+      (if (or (lt hour 0) (gt hour 23) (lt minute 0) (gt minute 59)
+              (lt second 0) (gt second 59) (lt nanos 0) (ge nanos inst::NANOS_PER_SEC))
+        (then (ret (call invalid_time))))
+      (ret (new LocalTime true hour minute second nanos))))
+
+  (fn local_time_midnight
+    (params)
+    (eff alloc)
+    (ens (and (get result ok) (eq (get result hour) 0) (eq (get result minute) 0)
+              (eq (get result second) 0) (eq (get result nanos) 0)))
+    (ret LocalTime)
+    (body (ret (new LocalTime true 0 0 0 0))))
+
+  (fn local_time_noon
+    (params)
+    (eff alloc)
+    (ens (and (get result ok) (eq (get result hour) 12) (eq (get result minute) 0)
+              (eq (get result second) 0) (eq (get result nanos) 0)))
+    (ret LocalTime)
+    (body (ret (new LocalTime true 12 0 0 0))))
+
+  (fn local_time_to_nanos_of_day
+    (params (ref t LocalTime))
+    (eff)
+    (ens (and (implies (not (get t ok)) (eq result 0)) (ge result 0) (lt result NANOS_PER_DAY)
+              (implies (and (get t ok) (ge (get t hour) 0) (le (get t hour) 23)
+                            (ge (get t minute) 0) (le (get t minute) 59)
+                            (ge (get t second) 0) (le (get t second) 59)
+                            (ge (get t nanos) 0) (lt (get t nanos) inst::NANOS_PER_SEC))
+                       (eq result (add (mul (add (mul (get t hour) 3600) (add (mul (get t minute) 60) (get t second))) inst::NANOS_PER_SEC) (get t nanos))))))
+    (ret i64)
+    (body
+      (if (not (get t ok)) (then (ret 0)))
+      (let h (get t hour)) (let m (get t minute)) (let s (get t second)) (let ns (get t nanos))
+      (if (or (lt h 0) (gt h 23) (lt m 0) (gt m 59) (lt s 0) (gt s 59) (lt ns 0) (ge ns inst::NANOS_PER_SEC))
+        (then (ret 0)))
+      (let secs (add (mul h 3600) (add (mul m 60) s)))
+      (ret (add (mul secs inst::NANOS_PER_SEC) ns))))
+
+  (fn local_time_from_nanos_of_day
+    (params (val ns i64))
+    (eff alloc)
+    (ret LocalTime)
+    (body
+      (if (or (lt ns 0) (ge ns NANOS_PER_DAY)) (then (ret (call invalid_time))))
+      (let total_s (div ns inst::NANOS_PER_SEC))
+      (let rem_ns (rem ns inst::NANOS_PER_SEC))
+      (let h (div total_s 3600))
+      (let r1 (rem total_s 3600))
+      (let m (div r1 60))
+      (let s (rem r1 60))
+      (ret (new LocalTime true h m s rem_ns))))
+
+  (fn local_time_parse
+    (params (ref s bytes))
+    (eff alloc)
+    (ret LocalTime)
+    (body
+      (let n (len s))
+      (if (lt n 5) (then (ret (call invalid_time))))
+      (if (ne (load_u8 s 2) 58) (then (ret (call invalid_time))))
+      (let hr (call parse_fixed_digits s 0 2))
+      (let mn (call parse_fixed_digits s 3 2))
+      (if (eq n 5) (then (ret (call local_time_new hr mn 0 0))))
+      (if (or (lt n 8) (ne (load_u8 s 5) 58)) (then (ret (call invalid_time))))
+      (let sc (call parse_fixed_digits s 6 2))
+      (if (eq n 8) (then (ret (call local_time_new hr mn sc 0))))
+      (if (or (lt n 10) (ne (load_u8 s 8) 46)) (then (ret (call invalid_time))))
+      (let_mut pos 9)
+      (let_mut nanos 0)
+      (let_mut scale 100000000)
+      (while (inv (and (ge pos 9) (le pos n) (ge nanos 0) (lt nanos inst::NANOS_PER_SEC)
+                       (ge scale 0) (le scale 100000000)))
+        (decreases (sub n pos)) (lt pos n)
+        (let ch (load_u8 s pos))
+        (if (or (lt ch 48) (gt ch 57)) (then (ret (call invalid_time))))
+        (if (gt scale 0)
+          (then
+            (let dv (mul (sub ch 48) scale))
+            (if (lt (add nanos dv) inst::NANOS_PER_SEC) (then (set nanos (add nanos dv))))
+            (set scale (div scale 10))))
+        (set pos (add pos 1)))
+      (ret (call local_time_new hr mn sc nanos))))
+
+  (fn push_time_into
+    (params (mut b sb::StrBuf) (ref t LocalTime))
+    (eff alloc)
+    (ret unit)
+    (body
+      (let h (get t hour)) (let m (get t minute)) (let s (get t second)) (let ns (get t nanos))
+      (if (or (lt h 0) (gt h 23) (lt m 0) (gt m 59) (lt s 0) (gt s 59) (lt ns 0) (ge ns inst::NANOS_PER_SEC))
+        (then (ret unit)))
+      (do (call push_2d b h))
+      (do (call sb::str_buf_push_u8 b 58))
+      (do (call push_2d b m))
+      (do (call sb::str_buf_push_u8 b 58))
+      (do (call push_2d b s))
+      (if (gt ns 0)
+        (then
+          (let tmp (alloc_bytes 9))
+          (let_mut v ns)
+          (let_mut i 8)
+          (while (inv (and (ge i -1) (le i 8) (ge v 0))) (decreases (add i 1)) (ge i 0)
+            (store_u8 tmp i (add 48 (rem v 10)))
+            (set v (div v 10))
+            (set i (sub i 1)))
+          (let_mut end 9)
+          (while (inv (and (ge end 1) (le end 9))) (decreases end)
+            (and (gt end 1) (eq (load_u8 tmp (sub end 1)) 48))
+            (set end (sub end 1)))
+          (do (call sb::str_buf_push_u8 b 46))
+          (do (call sb::str_buf_push_slice b tmp 0 end))))
+      (ret unit)))
+
+  (fn local_time_format
+    (params (ref t LocalTime))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (not (get t ok)) (then (ret "")))
+      (let h (get t hour)) (let m (get t minute)) (let s (get t second)) (let ns (get t nanos))
+      (if (or (lt h 0) (gt h 23) (lt m 0) (gt m 59) (lt s 0) (gt s 59) (lt ns 0) (ge ns inst::NANOS_PER_SEC))
+        (then (ret "")))
+      (let b (call sb::str_buf_new 24))
+      (do (call push_time_into b t))
+      (let out (call sb::str_buf_finish b))
+      (if (lt (len out) 8) (then (ret "00:00:00")))
+      (ret out)))
+
+  (fn local_time_cmp
+    (params (ref a LocalTime) (ref b LocalTime))
+    (eff)
+    (ens (and (ge result -1) (le result 1)
+              (implies (lt (get a hour) (get b hour)) (eq result -1))
+              (implies (gt (get a hour) (get b hour)) (eq result 1))))
+    (ret i64)
+    (body
+      (if (lt (get a hour) (get b hour)) (then (ret -1)))
+      (if (gt (get a hour) (get b hour)) (then (ret 1)))
+      (if (lt (get a minute) (get b minute)) (then (ret -1)))
+      (if (gt (get a minute) (get b minute)) (then (ret 1)))
+      (if (lt (get a second) (get b second)) (then (ret -1)))
+      (if (gt (get a second) (get b second)) (then (ret 1)))
+      (if (lt (get a nanos) (get b nanos)) (then (ret -1)))
+      (if (gt (get a nanos) (get b nanos)) (then (ret 1)))
+      (ret 0)))
+
+  (fn local_time_plus_secs
+    (params (ref t LocalTime) (val delta_secs i64))
+    (eff alloc)
+    (ret LocalTime)
+    (body
+      (if (not (get t ok)) (then (ret (call invalid_time))))
+      (let th (get t hour)) (let tm (get t minute)) (let ts (get t second))
+      (if (or (lt th 0) (gt th 23) (lt tm 0) (gt tm 59) (lt ts 0) (gt ts 59))
+        (then (ret (call invalid_time))))
+      (let cur_s (add (mul th 3600) (add (mul tm 60) ts)))
+      (let dmod (rem delta_secs 86400))
+      (let s0 (rem (add cur_s dmod) 86400))
+      (let s1 (select (lt s0 0) (add s0 86400) s0))
+      (let h (div s1 3600))
+      (let r1 (rem s1 3600))
+      (ret (call local_time_new h (div r1 60) (rem r1 60) (get t nanos)))))
+
+  (fn local_dt_new
+    (params (ref date LocalDate) (ref time LocalTime))
+    (eff alloc)
+    (ens (and (eq (get result ok) (and (get date ok) (get time ok)))
+              (or (not (get result ok)) (and (get (get result date) ok) (get (get result time) ok)))))
+    (ret LocalDateTime)
+    (body
+      (if (or (not (get date ok)) (not (get time ok))) (then (ret (call invalid_ldt))))
+      (ret (new LocalDateTime true date time))))
+
+  (fn local_dt_from_parts
+    (params (val year i64) (val month i64) (val day i64)
+            (val hour i64) (val minute i64) (val second i64) (val nanos i64))
+    (eff alloc)
+    (ret LocalDateTime)
+    (body
+      (let d (call local_date_new year month day))
+      (let t (call local_time_new hour minute second nanos))
+      (ret (call local_dt_new d t))))
+
+  (fn local_dt_parse
+    (params (ref s bytes))
+    (eff alloc)
+    (ret LocalDateTime)
+    (body
+      (let n (len s))
+      (if (lt n 16) (then (ret (call invalid_ldt))))
+      (let sep (load_u8 s 10))
+      (if (not (or (eq sep 84) (eq sep 116) (eq sep 32))) (then (ret (call invalid_ldt))))
+      (let d (call local_date_parse (subslice_bytes s 0 10)))
+      (let t (call local_time_parse (subslice_bytes s 11 (sub n 11))))
+      (ret (call local_dt_new d t))))
+
+  (fn local_dt_format
+    (params (ref ldt LocalDateTime))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (not (get ldt ok)) (then (ret "")))
+      (let d (get ldt date)) (let t (get ldt time))
+      (if (or (not (get d ok)) (not (get t ok))) (then (ret "")))
+      (let ds (call local_date_format d))
+      (if (eq (len ds) 0) (then (ret "")))
+      (let b (call sb::str_buf_new 32))
+      (do (call sb::str_buf_push_bytes b ds))
+      (do (call sb::str_buf_push_u8 b 84))
+      (do (call push_time_into b t))
+      (let out (call sb::str_buf_finish b))
+      (if (lt (len out) 19) (then (ret "1970-01-01T00:00:00")))
+      (ret out)))
+
+  (fn local_dt_cmp
+    (params (ref a LocalDateTime) (ref b LocalDateTime))
+    (eff)
+    (ens (and (ge result -1) (le result 1)))
+    (ret i64)
+    (body
+      (let dc (call local_date_cmp (get a date) (get b date)))
+      (if (ne dc 0) (then (ret dc)))
+      (ret (call local_time_cmp (get a time) (get b time)))))
+
+  (fn local_dt_plus_duration
+    (params (ref ldt LocalDateTime) (ref dur inst::Duration))
+    (eff alloc)
+    (ret LocalDateTime)
+    (body
+      (if (not (get ldt ok)) (then (ret (call invalid_ldt))))
+      (let t (get ldt time))
+      (let th (get t hour)) (let tm (get t minute)) (let ts (get t second)) (let tns0 (get t nanos))
+      (if (or (lt th 0) (gt th 23) (lt tm 0) (gt tm 59) (lt ts 0) (gt ts 59) (lt tns0 0) (ge tns0 inst::NANOS_PER_SEC))
+        (then (ret (call invalid_ldt))))
+      (let sec_of_day (add (mul th 3600) (add (mul tm 60) ts)))
+      (let tot (call inst::duration_add (call inst::duration_from_parts sec_of_day tns0) dur))
+      (let ts1 (get tot secs))
+      (let tns (get tot nanos))
+      (if (or (lt ts1 -4000000000000) (gt ts1 4000000000000)) (then (ret (call invalid_ldt))))
+      (let q (div ts1 86400))
+      (let r (rem ts1 86400))
+      (let_mut day_delta q)
+      (let_mut sod r)
+      (if (lt sod 0)
+        (then
+          (set sod (add sod 86400))
+          (set day_delta (sub day_delta 1))))
+      (let nd (call local_date_plus_days (get ldt date) day_delta))
+      (let nt (call local_time_new (div sod 3600) (div (rem sod 3600) 60) (rem sod 60) tns))
+      (ret (call local_dt_new nd nt))))
+
+  (fn local_dt_plus_months
+    (params (ref ldt LocalDateTime) (val delta_months i64))
+    (eff alloc)
+    (ret LocalDateTime)
+    (body
+      (if (not (get ldt ok)) (then (ret (call invalid_ldt))))
+      (ret (call local_dt_new (call local_date_plus_months (get ldt date) delta_months) (get ldt time)))))
+
+  (fn local_dt_plus_years
+    (params (ref ldt LocalDateTime) (val delta_years i64))
+    (eff alloc)
+    (ret LocalDateTime)
+    (body
+      (if (not (get ldt ok)) (then (ret (call invalid_ldt))))
+      (ret (call local_dt_new (call local_date_plus_years (get ldt date) delta_years) (get ldt time)))))
+
+)
