@@ -43,3 +43,8 @@ Verifies `ext/pave/forms` `FormErrors` validators, XSS-safe `errors_render_html`
 ### `test_pave_webview_bridge_and_swap() -> bool`
 
 Verifies `ext/pave/webview` runtime script tags, declarative `pave-action` bridge, safe JS-escaped partial DOM swaps (`webview_swap_js`, `webview_swap_outer_js`, `webview_set_text_js`), `webview_theme_js`, and `webview_action_name`/`webview_action_payload`.
+
+### `test_route_table_head_and_405() -> bool`
+
+Verifies `ext/pave/router` declarative `RouteTable` (`routes_new`, `routes_add`, `routes_add_group`,
+`routes_resolve`), automatic `HEAD`-on-`GET`, deduplicated `405 Allow` headers, and `404` fallback.

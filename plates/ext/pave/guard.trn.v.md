@@ -24,7 +24,7 @@ password KDF helpers (`Only: alloc, rng, net`) composing `ext/auth/{session,csrf
 - Overflow: checked
 
 ## Guidance
-- Default auth/security guard for `ext/http/app`: `req_session_rotated`, `csrf_meta_tag` + `require_csrf` (auto-sent by `ext/pave/client`), `csp_nonce` + `csp_header_with_nonce`, `require_session`, `require_cel_policy`, and `hash_password_argon2id` / `verify_password`.
+- Default auth/security guard for `ext/http/app`: `req_session_rotated`, `csrf_meta_tag` + `require_csrf` (auto-sent by `ext/pave/client`), `csp_nonce` + `csp_header_with_nonce`, `require_session`, `require_cel_policy`, `sign_purpose_token` / `verify_purpose_token`, `sign_url` / `verify_signed_url`, `req_client_ip` / `req_is_https`, `rate_limiter_new` / `require_rate_limit`, and `hash_password_argon2id` / `verify_password`.
 
 ## Behavior
 
@@ -146,3 +146,73 @@ Formats a strict Content-Security-Policy header value binding `'nonce-<nonce>'` 
 sanitizing any CR/LF characters from `nonce` and `extra_directives`.
 
 - Returns `len(result) >= 32`
+
+### `sign_purpose_token(key: bytes, purpose: bytes, payload: bytes, now_sec: int, ttl_sec: int) -> bytes`
+
+Signs `payload` bound to `purpose` (e.g. `"email-verify"`, `"password-reset"`, `"unsubscribe"`)
+with expiration `now_sec + ttl_sec` using HMAC-SHA256 (`<b64url(payload)>.<exp>.<b64url(mac)>`).
+
+- Given `len(key) >= 16 and len(purpose) >= 1 and ttl_sec > 0 and len(payload) <= 4096`
+- Returns `len(result) >= 16`
+
+### `verify_purpose_token(key: bytes, purpose: bytes, token: bytes, now_sec: int) -> bytes`
+
+Verifies constant-time HMAC-SHA256 signature, purpose binding, and expiration (`now_sec <= exp`)
+on `token`, returning the decoded payload on success or empty bytes on tampering, wrong purpose, or
+expiration.
+
+- Unchecked: `constant-time HMAC-SHA256 purpose-bound token verification`
+
+### `sign_url(key: bytes, path_and_query: bytes, now_sec: int, ttl_sec: int) -> bytes`
+
+Appends `&exp=<exp>&sig=<b64url_mac>` (or `?exp=...` when no query is present) to `path_and_query`
+bound to HMAC-SHA256 over `"url-sig\0<path_and_query>\0<exp>"`.
+
+- Given `len(key) >= 16 and 1 <= len(path_and_query) <= 65536 and ttl_sec > 0`
+- Returns `len(result) > len(path_and_query)`
+
+### `verify_signed_url(key: bytes, target: bytes, now_sec: int) -> bool`
+
+Verifies the `exp` and constant-time HMAC-SHA256 `sig` query parameters on an incoming URL `target`
+against `key` and `now_sec`.
+
+- Unchecked: `constant-time HMAC-SHA256 signed URL verification`
+
+### `req_client_ip(req: ext/http/app::Request, remote_ip: bytes, trust_proxy: bool) -> bytes`
+
+Extracts the effective client IP address. When `trust_proxy == true`, returns the first non-empty
+hop from `X-Forwarded-For` (falling back to `X-Real-IP`, then `remote_ip`); when `trust_proxy ==
+false`, ignores proxy headers and returns `remote_ip`.
+
+- Unchecked: `extracts trusted proxy client IP from Request headers`
+
+### `req_is_https(req: ext/http/app::Request, trust_proxy: bool) -> bool`
+
+Returns `true` when `trust_proxy == true` and `X-Forwarded-Proto` is `https` (case-insensitive) or
+`Forwarded` declares `proto=https`.
+
+- Unchecked: `inspects forwarded proto headers on Request`
+
+### `rate_limiter_new(max_keys: int, burst: int, refill_per_sec: int) -> RateLimiter`
+
+Allocates a bounded fixed-capacity per-key token-bucket `RateLimiter` (`1 <= max_keys <= 4096`,
+`1 <= burst <= 100000`, `1 <= refill_per_sec <= 100000`) with zero unbounded heap growth.
+
+- Given `1 <= max_keys <= 4096 and 1 <= burst <= 100000 and 1 <= refill_per_sec <= 100000`
+- Unchecked: `allocates bounded token-bucket RateLimiter state`
+
+### `rate_limiter_allow(rl: RateLimiter, key: bytes, now_sec: int) -> int`
+
+Refills `key`'s token bucket at `now_sec` and consumes 1 token if available, returning `0` when
+allowed or a positive `retry_after_sec >= 1` when rate-limited.
+
+- Returns `result >= 0`
+- Unchecked: `stateful per-key token bucket refill and consumption`
+
+### `require_rate_limit(res: ext/http/app::Response, req: ext/http/app::Request, rl: RateLimiter, key: bytes, now_sec: int) -> bool`
+
+Route guard enforcing per-key rate limiting: returns `true` when allowed; otherwise sets
+`Retry-After: <sec>` and emits `429 Too Many Requests` (RFC 9457 JSON or HTML according to
+`Accept`) and returns `false`.
+
+- Unchecked: `checks RateLimiter and writes 429 Too Many Requests on Response`

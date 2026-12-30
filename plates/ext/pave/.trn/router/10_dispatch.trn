@@ -1,0 +1,141 @@
+; Declarative `RouteTable` with group prefixes, automatic `HEAD`-on-`GET`, and `405 Allow` resolution (`ext/pave/router`, part 10).
+(module ext/pave/router
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+
+  (const MAX_ROUTES i64 64)
+
+  (struct RouteTable
+    (field count i64)
+    (field methods sb::StrBuf)
+    (field m_off buf)
+    (field m_len buf)
+    (field patterns sb::StrBuf)
+    (field p_off buf)
+    (field p_len buf)
+    (field ids buf))
+
+  (struct RouteMatch
+    (field found bool)
+    (field route_id i64)
+    (field method_allowed bool)
+    (field allowed_methods bytes))
+
+  (fn routes_new
+    (params)
+    (eff alloc)
+    (ret RouteTable)
+    (body
+      (ret (new RouteTable
+        0
+        (call sb::str_buf_new 128) (alloc MAX_ROUTES) (alloc MAX_ROUTES)
+        (call sb::str_buf_new 512) (alloc MAX_ROUTES) (alloc MAX_ROUTES)
+        (alloc MAX_ROUTES)))))
+
+  (fn routes_add
+    (params (mut rt RouteTable) (ref method bytes) (ref pattern bytes) (val route_id i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (let n (get rt count))
+      (if (or (lt n 0) (ge n MAX_ROUTES) (eq (len method) 0) (eq (len pattern) 0)) (then (ret unit)))
+      (let mo (get rt m_off)) (let ml (get rt m_len))
+      (let po (get rt p_off)) (let pl (get rt p_len))
+      (let ids (get rt ids))
+      (if (or (ge n (len mo)) (ge n (len ml)) (ge n (len po)) (ge n (len pl)) (ge n (len ids))) (then (ret unit)))
+      (let m_sb (get rt methods))
+      (let p_sb (get rt patterns))
+      (if (or (lt (get m_sb count) 0) (gt (get m_sb count) (len (get m_sb data)))
+              (lt (get p_sb count) 0) (gt (get p_sb count) (len (get p_sb data))))
+        (then (ret unit)))
+      (let ms (get m_sb count))
+      (do (call sb::str_buf_push_bytes m_sb method))
+      (let ps (get p_sb count))
+      (do (call sb::str_buf_push_bytes p_sb pattern))
+      (store mo n ms) (store ml n (len method))
+      (store po n ps) (store pl n (len pattern))
+      (store ids n route_id)
+      (set_field rt count (add n 1))
+      (ret unit)))
+
+  (fn routes_add_group
+    (params (mut rt RouteTable) (ref prefix bytes) (ref method bytes) (ref sub_pattern bytes) (val route_id i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (let full (call route_group_path prefix sub_pattern))
+      (do (call routes_add rt method full route_id))
+      (ret unit)))
+
+  (fn allow_append_unique
+    (params (mut out sb::StrBuf) (ref m bytes))
+    (eff alloc)
+    (req (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ret unit)
+    (body
+      (let cur_b (call sb::str_buf_as_bytes out))
+      (let cn (len cur_b))
+      (let mn (len m))
+      (let_mut pos 0)
+      (while (inv (and (ge pos 0) (le pos cn))) (decreases (sub cn pos)) (lt pos cn)
+        (let cm (call cur::index_of_byte cur_b pos cn 44))
+        (let ep (select (ge cm 0) cm cn))
+        (let_mut sp pos)
+        (while (inv (and (ge sp pos) (le sp ep))) (decreases (sub ep sp)) (and (lt sp ep) (eq (load_u8 cur_b sp) 32))
+          (set sp (add sp 1)))
+        (if (and (eq (sub ep sp) mn) (call cur::slices_eq cur_b sp mn m 0 mn)) (then (ret unit)))
+        (if (lt cm 0) (then (break)))
+        (set pos (add cm 1)))
+      (if (gt (get out count) 0) (then (do (call sb::str_buf_push_bytes out ", "))))
+      (do (call sb::str_buf_push_bytes out m))
+      (ret unit)))
+
+  (fn routes_resolve
+    (params (ref rt RouteTable) (ref method bytes) (ref target bytes))
+    (eff alloc)
+    (ret RouteMatch)
+    (body
+      (let n0 (get rt count))
+      (let n (select (lt n0 0) 0 (select (gt n0 MAX_ROUTES) MAX_ROUTES n0)))
+      (let mo (get rt m_off)) (let ml (get rt m_len))
+      (let po (get rt p_off)) (let pl (get rt p_len))
+      (let ids (get rt ids))
+      (let m_sb (get rt methods))
+      (let p_sb (get rt patterns))
+      (if (or (lt (get m_sb count) 0) (gt (get m_sb count) (len (get m_sb data)))
+              (lt (get p_sb count) 0) (gt (get p_sb count) (len (get p_sb data))))
+        (then (ret (new RouteMatch false 0 true ""))))
+      (let mb (call sb::str_buf_as_bytes m_sb))
+      (let pb (call sb::str_buf_as_bytes p_sb))
+      (let spans (alloc 16))
+      (let allow_sb (call sb::str_buf_new 64))
+      (let_mut any_path false)
+      (let_mut head_fallback 0)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n) (ge (get allow_sb count) 0) (le (get allow_sb count) (len (get allow_sb data)))))
+             (decreases (sub n i)) (lt i n)
+        (if (and (lt i (len mo)) (lt i (len ml)) (lt i (len po)) (lt i (len pl)) (lt i (len ids)))
+          (then
+            (let p_s (load po i)) (let p_n (load pl i))
+            (let m_s (load mo i)) (let m_n (load ml i))
+            (if (and (ge p_s 0) (ge p_n 0) (le p_s (len pb)) (le p_n (sub (len pb) p_s))
+                     (ge m_s 0) (ge m_n 0) (le m_s (len mb)) (le m_n (sub (len mb) m_s)))
+              (then
+                (let pat (subslice_bytes pb p_s p_n))
+                (if (call route_match pat target spans)
+                  (then
+                    (set any_path true)
+                    (let rm (subslice_bytes mb m_s m_n))
+                    (if (call cur::bytes_eq rm method)
+                      (then (ret (new RouteMatch true (load ids i) true ""))))
+                    (if (and (eq head_fallback 0) (call cur::bytes_eq method "HEAD") (call cur::bytes_eq rm "GET"))
+                      (then (set head_fallback (load ids i))))
+                    (do (call allow_append_unique allow_sb rm))
+                    (if (call cur::bytes_eq rm "GET")
+                      (then (do (call allow_append_unique allow_sb "HEAD"))))))))))
+        (set i (add i 1)))
+      (if (ne head_fallback 0) (then (ret (new RouteMatch true head_fallback true ""))))
+      (if any_path (then (ret (new RouteMatch false 0 false (call sb::str_buf_finish allow_sb)))))
+      (ret (new RouteMatch false 0 true ""))))
+)

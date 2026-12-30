@@ -21,9 +21,9 @@ group joining, verified reverse URL formatting (`url_for_*`), `Accept` content n
 - `MAX_PARAMS = 8`
 
 ## Limits
-- Wasm size: <= 48 KB
+- Wasm size: <= 64 KB
 - Memory: <= 1 MB
-- Fuel: <= 500,000
+- Fuel: <= 1,000,000
 - Overflow: checked
 
 ## Guidance
@@ -191,3 +191,31 @@ Encodes a `405 Method Not Allowed` response carrying `Allow: <allowed_methods>` 
 or HTML according to `accept_hdr`.
 
 - Returns `len(result) >= 8`
+
+### `routes_new() -> RouteTable`
+
+Allocates an empty declarative `RouteTable` (up to 64 registered routes) with automatic `HEAD`-on-`GET`
+and `405 Allow` resolution.
+
+- Unchecked: `allocates fixed-capacity RouteTable`
+
+### `routes_add(rt: RouteTable, method: bytes, pattern: bytes, route_id: int) -> unit`
+
+Registers `(method, pattern) -> route_id` (`route_id >= 1`) in `rt` (no-op if capacity 64 is full).
+
+- Unchecked: `appends route entry into RouteTable`
+
+### `routes_add_group(rt: RouteTable, prefix: bytes, method: bytes, sub_pattern: bytes, route_id: int) -> unit`
+
+Normalizes and joins `prefix` + `sub_pattern` via `route_group_path` and registers it in `rt`.
+
+- Unchecked: `joins group prefix and registers route entry in RouteTable`
+
+### `routes_resolve(rt: RouteTable, method: bytes, target: bytes) -> RouteMatch`
+
+Resolves `(method, target)` against `rt`: returns `found == true` and `route_id` on exact method
+match (or `HEAD` matching a `GET` route); returns `found == false, method_allowed == false` with
+deduplicated comma-separated `allowed_methods` (for `405 Method Not Allowed`) when the path matched
+other methods; or `found == false, method_allowed == true` for `404 Not Found`.
+
+- Unchecked: `matches target against RouteTable entries and builds Allow header`
