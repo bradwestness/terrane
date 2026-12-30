@@ -6,16 +6,32 @@
   (use std/http/serve as http)
   (use ext/http/server as xsrv)
   (use httparena/core as core)
-  (use httparena/aead as aead)
+  (use std/crypto/chacha20 as aead)
 
-  ; Reads available TLS ciphertext from `cfd` into `tp.ct_buf[slot]`.
-  ; Returns: 0 = ok, 1 = close (EOF or error or ct_buf full).
+  ; Reads available TLS ciphertext (or kTLS-decrypted plaintext directly into `pt_buf`) from `cfd`.
+  ; Returns: 0 = ok, 1 = close (EOF or error or buffer full).
   (fn tls_recv_ct
     (params (mut tp TlsPool) (val slot i64) (val cfd i64) (mut rx_tmp bytes))
     (eff net)
     (req (and (ge slot 0) (lt slot TLS_MAX_SLOTS) (ge (len rx_tmp) 16384)))
     (ret i64)
     (body
+      (if (and (lt slot (len (get tp ktls_flags))) (ne (band (load (get tp ktls_flags) slot) 2) 0))
+        (then
+          (if (ge slot (len (get tp pt_len))) (then (ret 1)))
+          (let pl (load (get tp pt_len) slot))
+          (if (or (lt pl 0) (gt pl TLS_PT_CAP)) (then (ret 1)))
+          (let pavail (sub TLS_PT_CAP pl))
+          (if (lt pavail (len rx_tmp)) (then (ret 0)))
+          (let nr0 (call http::recv_into cfd rx_tmp))
+          (if (eq nr0 RECV_EAGAIN) (then (ret 0)))
+          (if (le nr0 0) (then (ret 1)))
+          (if (or (gt nr0 (len rx_tmp)) (gt nr0 pavail)) (then (ret 1)))
+          (let pbase (mul slot TLS_PT_CAP))
+          (if (gt (add (add pbase pl) nr0) (len (get tp pt_buf))) (then (ret 1)))
+          (copy_bytes (get tp pt_buf) (add pbase pl) rx_tmp 0 nr0)
+          (store (get tp pt_len) slot (add pl nr0))
+          (ret 0)))
       (if (ge slot (len (get tp ct_len))) (then (ret 1)))
       (let cl (load (get tp ct_len) slot))
       (if (or (lt cl 0) (gt cl TLS_CT_CAP)) (then (ret 1)))

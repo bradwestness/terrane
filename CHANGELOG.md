@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Reusable Epoll Timer Wheel (`plates/ext/http/timer`) & 25-Profile `v1.1.0` HttpArena Engine (`benchmarks/httparena/`):**
+  - Promoted generic lazy-allocated `O(log N)` binary min-heap timer wheel into **`ext/http/timer`** (`137/137` Z3 proofs, `4.5 KB` Wasm, `timer_suite` unit tests) for non-blocking `epoll`/`poll` HTTP servers.
+  - Refactored **`benchmarks/httparena/`** (`4,202/4,202` Z3 proofs across `core` + `main`, removing duplicated `httparena/aead` and `httparena/rsa_sign` modules in favor of `std/crypto/{chacha20,x25519,rsa_sign}` and `ext/http/timer`), wired opportunistic Linux kTLS 1.3 TX/RX offload (`std/net/tcp::set_ktls`) with zero-alloc userspace ChaCha20-Poly1305 fallback, and added multi-core lazy-wait `SO_REUSEPORT` QUIC v1 / HTTP/3 workers on UDP `:8443` (`ext/quic/server`), unlocking **25/25** non-gateway HttpArena profiles (`+baseline-h3`, `+static-h3`).
 - **Pure-Terrane QUIC v1 & HTTP/3 Server (`plates/ext/quic/{codec,h3,server}`):**
   - Added **`ext/quic/codec`** (`540/540` Z3 proofs, `38.6 KB` Wasm): RFC 9000 variable-length integers, packet number reconstruction (`decode_pn`), server transport parameters encoding, RFC 9001 Initial/Handshake/1-RTT key derivation, AES-128/256-ECB & ChaCha20 header protection, and Long/Short packet sealing & opening.
   - Added **`ext/quic/h3`** (`155/155` Z3 proofs, `14.3 KB` Wasm): RFC 9204 QPACK static table (`0..98`) request decoder (with RFC 7541 Huffman decoding) & response encoder, plus RFC 9114 HTTP/3 `SETTINGS`/`HEADERS`/`DATA` stream framing.
