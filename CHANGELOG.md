@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-30
+
 ### Changed
 - **5.9x Faster Pure-Terrane RSA-2048 CRT Signing & Zero-Retention TLS/h2c Hot Paths (`plates/std/crypto/rsa_sign`, `benchmarks/httparena/`):**
   - Upgraded **`std/crypto/rsa_sign`** (`531/531` Z3 proofs, `22.2 KB` Wasm) from 24-bit CIOS Montgomery multiplication to inline 30-bit limbs, dedicated 4x-unrolled SOS Montgomery squaring (`bn30_mont_sq`), and zero-copy 4-bit windowed table multiplication (`bn30_mont_mul_off`), accelerating RSA-2048 CRT `rsa_pss_sha256_sign_crt` **5.9x** (`45.45 ms -> 7.70 ms`, cutting full 64-handshakes/core `json-tls` burst time from `3.40 s` to `0.83 s`, well under `wrk`'s 2 s timeout).
@@ -81,6 +83,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Converted `index.html`, `pave.html`, `weir.html`, `videos.html`, and `sitemap.xml` into compile-time verified Tarmac views under `site/builder/views/` sharing `layouts/site.trn.html` (`@theme(...)`) and `partials/footer.trn.html`.
 
 ### Fixed
+- **Weir Durable SQLite Outbox Contention Retry (`plates/ext/weir/conn_jobs`):** Added bounded 6-attempt retry with 15 ms backoff in `sqlite_outbox_sink_once` (`7/7` proofs) to handle transient Windows/concurrent SQLite file-lock contention when durable jobs polling and outbox/DLQ writes share the same database file.
 - **HttpArena HTTP/2 `json-h2c` & `static-h2` Scoped Dispatch (`benchmarks/httparena/.trn/main/{09a_h2c_codec,09b_h2c_drain}.trn`):** Routed `/json/{count}?m=` and `/static/{file}` inside `h2_handle_headers_static_scoped`'s `arena_scope` (and recognized HPACK dynamic-table-size-0 updates `0x20`), eliminating ~1–2 KiB/req arena retention on sustained `json-h2c` and `static-h2` load (`+0.00 MiB` RSS delta across 24,576 streams).
 - **Browser Wasm Stateless Arena Zero-on-Reset (`plates/ext/browser/.trn/bridge.trn`):** Zero-fill `[base, __terrane_heap_ptr)` when `TerraneWasm.load` resets the linear-memory arena between calls on stateless `Only: alloc` Wasm modules, matching native `arena_scope` zeroing semantics and preventing stale bytes across consecutive calls (caught while dogfooding `std/compress/deflate` in `workbench_core.wasm`).
 
