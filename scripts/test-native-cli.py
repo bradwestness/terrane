@@ -32863,6 +32863,120 @@ Exercises lazy HWM zeroing and returns `0` on success.
                 assert rb.returncode != 0 and expected_err in combined, (label, rb.returncode, combined)
                 (app_dir / "views" / "bad.trn.html").unlink()
 
+    def test_pave_v1_1_guard_router_and_dom_assertions(self) -> None:
+        """End-to-end test for PR C Pave batteries: signed tokens/URLs, trusted proxy, rate limiter 429, RouteTable, and CSS selector DOM assertions."""
+        with tempfile.TemporaryDirectory(prefix="terrane_pave_c_") as td:
+            ws = Path(td)
+            plates_root = ws / "plates"
+            plates_root.mkdir()
+            (plates_root / "std").symlink_to(self.repo_root / "plates" / "std")
+            (plates_root / "ext").symlink_to(self.repo_root / "plates" / "ext")
+
+            app_dir = plates_root / "pave_c_demo"
+            (app_dir / ".trn").mkdir(parents=True)
+            (app_dir / "_plate.trn.v.md").write_text(
+                "# pave_c_demo\n\n"
+                "## Permissions\n- Only: `alloc, async, clock, fs, io, net, rng`\n\n"
+                "## Dependencies\n"
+                "- `std` (allow: `alloc, io`)\n"
+                "- `ext/http` (allow: `alloc, async, clock, fs, io, net, rng`)\n"
+                "- `ext/pave` (allow: `alloc, async, clock, fs, io, net, rng`)\n\n"
+                "## Entrypoint\n- `pave_c_demo/main::main`\n\n"
+                "## Limits\n- Wasm size: <= 320 KB\n- Memory: <= 8 MB\n- Fuel: <= 10,000,000\n- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (app_dir / "main.trn.v.md").write_text(
+                "# pave_c_demo/main\n\n"
+                "## Permissions\n- Only: `alloc, async, clock, fs, io, net, rng`\n\n"
+                "## Dependencies\n"
+                "- `std` (allow: `alloc, io`)\n"
+                "- `ext/http` (allow: `alloc, async, clock, fs, io, net, rng`)\n"
+                "- `ext/pave` (allow: `alloc, async, clock, fs, io, net, rng`)\n\n"
+                "## Behavior\n\n"
+                "### `main() -> int`\n"
+                "- Returns `result == 0`\n",
+                encoding="utf-8",
+            )
+            (app_dir / ".trn" / "main.trn").write_text(
+                "(module pave_c_demo/main\n"
+                "  (use std/core/cursor as cur)\n"
+                "  (use std/io/console as io)\n"
+                "  (use ext/http/app as ha)\n"
+                "  (use ext/pave/app as papp)\n"
+                "  (use ext/pave/guard as guard)\n"
+                "  (use ext/pave/router as router)\n"
+                "  (use ext/pave/testing as pt)\n"
+                "  (struct DemoEnv (field rl guard::RateLimiter) (field rt router::RouteTable))\n"
+                "  (fn handle (params (mut env DemoEnv) (ref req ha::Request) (mut res ha::Response)) (eff alloc async clock fs io net rng) (ret unit) (body\n"
+                "    (let ip (call guard::req_client_ip req \"10.0.0.1\" true))\n"
+                "    (let ip_u (call guard::req_client_ip req \"10.0.0.1\" false))\n"
+                "    (let tls (call guard::req_is_https req true))\n"
+                "    (if (not (call guard::require_rate_limit res req (get env rl) ip 1000)) (then (ret unit)))\n"
+                "    (let m (call router::routes_resolve (get env rt) (call ha::req_method_bytes req) (call ha::req_target_bytes req)))\n"
+                "    (if (not (get m found))\n"
+                "      (then\n"
+                "        (if (not (get m method_allowed))\n"
+                "          (then (do (call papp::res_method_not_allowed res req (get m allowed_methods))) (ret unit)))\n"
+                "        (do (call ha::res_empty res 404))\n"
+                "        (ret unit)))\n"
+                "    (do (call ha::res_header res \"X-Client-IP\" ip))\n"
+                "    (do (call ha::res_header res \"X-Untrusted-IP\" ip_u))\n"
+                "    (do (call ha::res_header res \"X-Is-Https\" (select tls \"yes\" \"no\")))\n"
+                "    (do (call ha::res_html res 200 \"<main><ul id=\\\"items\\\"><li class=\\\"row active\\\" data-id=\\\"7\\\">Hello &amp; <b>Pave</b></li><li class=\\\"row\\\">Second</li></ul></main>\"))\n"
+                "    (ret unit)))\n"
+                "  (fn main (params) (eff alloc async clock fs io net rng) (ens (eq result 0)) (ret i64) (body\n"
+                "    (let key \"0123456789abcdef0123456789abcdef\")\n"
+                "    ; 1. Purpose-scoped signed expiring tokens\n"
+                "    (let tok (call guard::sign_purpose_token key \"email-verify\" \"user:42\" 1000 300))\n"
+                "    (if (not (call cur::bytes_eq (call guard::verify_purpose_token key \"email-verify\" tok 1200) \"user:42\"))\n"
+                "      (then (do (call io::print \"FAIL_TOK_OK\\n\")) (ret 0)))\n"
+                "    (if (ne (len (call guard::verify_purpose_token key \"password-reset\" tok 1200)) 0)\n"
+                "      (then (do (call io::print \"FAIL_TOK_PURPOSE\\n\")) (ret 0)))\n"
+                "    (if (ne (len (call guard::verify_purpose_token key \"email-verify\" tok 1301)) 0)\n"
+                "      (then (do (call io::print \"FAIL_TOK_EXP\\n\")) (ret 0)))\n"
+                "    ; 2. Signed expiring URLs\n"
+                "    (let su (call guard::sign_url key \"/downloads/report.pdf?fmt=v1\" 1000 60))\n"
+                "    (if (not (call guard::verify_signed_url key su 1050))\n"
+                "      (then (do (call io::print \"FAIL_URL_OK\\n\")) (ret 0)))\n"
+                "    (if (call guard::verify_signed_url key su 1061)\n"
+                "      (then (do (call io::print \"FAIL_URL_EXP\\n\")) (ret 0)))\n"
+                "    (if (call guard::verify_signed_url key \"/downloads/other.pdf?fmt=v1&exp=1060&sig=AAAA\" 1050)\n"
+                "      (then (do (call io::print \"FAIL_URL_TAMPER\\n\")) (ret 0)))\n"
+                "    ; 3. Controller harness: TrustedProxy + RateLimiter (burst=2) + RouteTable + DOM selectors\n"
+                "    (let rl (call guard::rate_limiter_new 64 2 1))\n"
+                "    (let rt (call router::routes_new))\n"
+                "    (do (call router::routes_add_group rt \"/app\" \"GET\" \"/items\" 1))\n"
+                "    (let env (new DemoEnv rl rt))\n"
+                "    (let h (closure ha::AppHandler handle env))\n"
+                "    (let r1 (call pt::test_request h \"GET\" \"/app/items\" \"X-Forwarded-For: 203.0.113.9, 10.0.0.2\\nX-Forwarded-Proto: https\\n\" \"\"))\n"
+                "    (if (or (not (call pt::test_assert_status r1 200))\n"
+                "            (not (call cur::bytes_eq (call pt::test_resp_header r1 \"x-client-ip\") \"203.0.113.9\"))\n"
+                "            (not (call cur::bytes_eq (call pt::test_resp_header r1 \"x-untrusted-ip\") \"10.0.0.1\"))\n"
+                "            (not (call cur::bytes_eq (call pt::test_resp_header r1 \"x-is-https\") \"yes\")))\n"
+                "      (then (do (call io::print \"FAIL_PROXY\\n\")) (ret 0)))\n"
+                "    (if (or (ne (call pt::test_select_count r1 \"main #items li.row\") 2)\n"
+                "            (ne (call pt::test_select_count r1 \"li.row.active[data-id=\\\"7\\\"]\") 1)\n"
+                "            (not (call cur::bytes_eq (call pt::test_select_text r1 \"#items li.active\") \"Hello & Pave\"))\n"
+                "            (not (call cur::bytes_eq (call pt::test_select_attr r1 \"#items li.active\" \"data-id\") \"7\")))\n"
+                "      (then (do (call io::print \"FAIL_DOM\\n\")) (ret 0)))\n"
+                "    ; 2nd request consumes 2nd token -> 405 Method Not Allowed with Allow: GET, HEAD\n"
+                "    (let r2 (call pt::test_request h \"POST\" \"/app/items\" \"X-Forwarded-For: 203.0.113.9\\nAccept: application/json\\n\" \"\"))\n"
+                "    (if (or (not (call pt::test_assert_status r2 405)) (not (call cur::bytes_eq (call pt::test_resp_header r2 \"allow\") \"GET, HEAD\")))\n"
+                "      (then (do (call io::print \"FAIL_405\\n\")) (ret 0)))\n"
+                "    ; 3rd request hits rate limit -> 429 Too Many Requests + Retry-After\n"
+                "    (let r3 (call pt::test_request h \"GET\" \"/app/items\" \"X-Forwarded-For: 203.0.113.9\\nAccept: application/json\\n\" \"\"))\n"
+                "    (if (or (not (call pt::test_assert_status r3 429)) (not (call cur::bytes_eq (call pt::test_resp_header r3 \"retry-after\") \"1\")))\n"
+                "      (then (do (call io::print \"FAIL_429\\n\")) (ret 0)))\n"
+                "    (do (call io::print \"PAVE_C_OK\\n\"))\n"
+                "    (ret 0))))\n",
+                encoding="utf-8",
+            )
+            run_cmd([self.terrane, "plate", "verify", "pave_c_demo"], cwd=ws)
+            bin_p = ws / exe("pave_c_demo")
+            run_cmd([self.terrane, "build", "pave_c_demo", "--native", "-o", str(bin_p)], cwd=ws)
+            r_ok = run_cmd([str(bin_p)], cwd=ws)
+            assert r_ok.stdout.decode().strip() == "PAVE_C_OK", r_ok.stdout
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -33017,6 +33131,7 @@ Exercises lazy HWM zeroing and returns `0` on success.
             self.test_ext_quic_h3_server,
             self.test_declarative_models_binding_and_lists,
             self.test_typed_tarmac_views_and_components,
+            self.test_pave_v1_1_guard_router_and_dom_assertions,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:
