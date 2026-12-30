@@ -1,4 +1,4 @@
-<!-- @params query: bytes, list_html: bytes, pave_client: raw, has_dev: bool, dev_script: raw, csrf_meta: raw, csrf_input: raw, flash_html: raw, has_user: bool, user_label: bytes -->
+<!-- @params query: bytes, list_html: bytes, pave_client: raw, has_dev: bool, dev_script: raw, csrf_meta: raw, csrf_input: raw, flash_html: raw, has_user: bool, user_label: bytes, form: CreateNote, errors: FormErrors -->
 <!doctype html>
 <html lang="en">
 <head>
@@ -31,10 +31,13 @@
         @raw(csrf_input)
         <div id="notes-error" class="form-error" role="alert"></div>
         <div class="compose-row">
-          <input type="text" name="title" placeholder="Note title" required maxlength="120">
-          <input type="text" name="tag" placeholder="tag (e.g. work)" maxlength="32">
+          <input type="text" name="title" value="{{ form.title }}" placeholder="Note title" required maxlength="120" @invalid(errors, 'title')>
+          <input type="text" name="tag" value="{{ form.tag }}" placeholder="tag (e.g. work)" maxlength="32" @invalid(errors, 'tag')>
         </div>
-        <textarea name="body" rows="3" placeholder="Write a note stored in embedded SQLite..." maxlength="2000"></textarea>
+        @error(errors, 'title')
+        @error(errors, 'tag')
+        <textarea name="body" rows="3" placeholder="Write a note stored in embedded SQLite..." maxlength="2000" @invalid(errors, 'body')>{{ form.body }}</textarea>
+        @error(errors, 'body')
         <div>
           <button type="submit" class="btn btn-primary">@svg('icons/plus.svg')<span>Save Note</span></button>
           <span id="save-indicator" class="pave-indicator" aria-live="polite">Saving...</span>

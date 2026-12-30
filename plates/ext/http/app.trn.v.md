@@ -262,6 +262,29 @@ Emits a `text/html; charset=utf-8` response with `body` directly into the connec
 
 - Unchecked: `delegates to res_html_slice over full body`
 
+### `res_bytes_auto_gzip_slice(res: Response, req: Request, status: int, content_type: bytes, body: bytes, off: int, length: int) -> unit`
+
+Emits `body[off..off + length)` with `content_type`, transparently gzip-compressing with the
+worker's reusable `DeflateScratch` (`Content-Encoding: gzip`, `Vary: Accept-Encoding`) when
+`status == 200`, `length >= 512`, `req` accepts `gzip`, and compression strictly reduces payload
+size; falls back to uncompressed `res_bytes_slice` otherwise.
+
+- Given `0 <= off and 0 <= length and off <= len(body) and length <= len(body) - off`
+- Unchecked: `negotiates gzip via req_accepts_encoding and compresses with reusable DeflateScratch`
+
+### `res_bytes_auto_gzip(res: Response, req: Request, status: int, content_type: bytes, body: bytes) -> unit`
+
+Convenience wrapper delegating full `body` to `res_bytes_auto_gzip_slice`.
+
+- Unchecked: `delegates to res_bytes_auto_gzip_slice over full body`
+
+### `res_html_auto_gzip(res: Response, req: Request, status: int, body: bytes) -> unit`
+
+Emits `body` as `text/html; charset=utf-8` with negotiated reusable-scratch `gzip` compression
+(skipping `< 512`-byte or incompressible payloads).
+
+- Unchecked: `delegates text/html; charset=utf-8 payload to res_bytes_auto_gzip_slice`
+
 ### `res_bytes_slice(res: Response, status: int, content_type: bytes, body: bytes, off: int, length: int) -> unit`
 
 Zero-copy writer emitting `body[off..off + length)` with arbitrary `content_type` (fast-pathing
@@ -402,3 +425,26 @@ buffers, and automatic per-request `arena_scope` reclamation. Returns `0` on cle
 `1` on bind failure.
 
 - Unchecked: `long-running multi-core HTTP/1.1 server entrypoint`
+
+### `app_worker_run_timed(host: bytes, port: int, lfd0: int, sig_fd: int, worker_id: int, use_uring: bool, idle_timeout_ms: int, stop_flag: std/async/atomic::AtomicI64, handler: AppHandler) -> int`
+
+Like `app_worker_run`, with optional per-connection idle/slow-client timeout enforcement backed by
+`ext/http/timer::TimerHeap`. When `idle_timeout_ms > 0`, accepted connections with no I/O activity
+for `idle_timeout_ms` milliseconds are evicted automatically via ABA-safe `(slot, token)` checks.
+When `idle_timeout_ms <= 0`, zero timer storage is allocated.
+
+- Unchecked: `long-running multi-core HTTP/1.1 worker with TimerHeap idle timeout enforcement`
+
+### `serve_app_listener_with_timeouts(host: bytes, lfd0: int, port: int, workers: int, use_uring: bool, idle_timeout_ms: int, handler: AppHandler) -> int`
+
+Like `serve_app_listener`, configuring per-connection idle timeout enforcement (`idle_timeout_ms`
+in milliseconds; `<= 0` disables idle eviction).
+
+- Unchecked: `long-running multi-core HTTP/1.1 server entrypoint with idle timeouts over caller-owned listener`
+
+### `serve_app_with_timeouts(host: bytes, port: int, workers: int, use_uring: bool, idle_timeout_ms: int, handler: AppHandler) -> int`
+
+One-call multi-core HTTP/1.1 server entrypoint with per-connection idle/slow-client timeout
+enforcement (`idle_timeout_ms` in milliseconds; `<= 0` disables idle eviction).
+
+- Unchecked: `long-running multi-core HTTP/1.1 server entrypoint with idle timeouts`

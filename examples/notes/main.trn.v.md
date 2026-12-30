@@ -23,7 +23,7 @@ authentication with encrypted AEAD sessions, automatic CSRF, strict CSP nonces, 
 - `ext/host` (allow: `alloc`)
 
 ## Limits
-- Wasm size: <= 768 KB
+- Wasm size: <= 896 KB
 - Memory: <= 8 MB
 - Fuel: <= 50,000,000
 - Overflow: checked

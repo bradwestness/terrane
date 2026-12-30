@@ -1,11 +1,11 @@
-; SQLite 3.55.0 persistence & Pave view renderer for `examples/notes` (`notes/store`).
+; SQLite 3.55.0 persistence & typed Pave/Tarmac view renderer for `examples/notes` (`notes/store`).
 (module notes/store
   (use std/alloc/str_buf as sb)
   (use std/text/str as str)
   (use ext/pave/router as rt)
   (use ext/sqlite/db as sq)
   (use ext/sqlite/migrate as mig)
-  (use notes/views/note_item as v_item)
+  (use notes/models as models)
   (use notes/views/notes_list as v_list)
 
   (fn open_notes_db
@@ -84,11 +84,12 @@
       (do (call sb::str_buf_push_u8 b 37))
       (ret (call sb::str_buf_finish b))))
 
-  (fn render_notes_list
+  (fn list_notes
     (params (mut db sq::SqliteDb) (ref query_in bytes))
     (eff alloc io fs)
-    (ret bytes)
+    (ret models::NoteItemList)
     (body
+      (let items (call models::list_new_NoteItem 16))
       (let q (call str::trim query_in))
       (let_mut st 0)
       (if (gt (len q) 0)
@@ -100,12 +101,9 @@
               (let _b (call sq::bind_text db st 1 pat)))))
         (else
           (set st (call sq::prepare db "SELECT id, title, body, tag, pinned FROM notes ORDER BY pinned DESC, id DESC"))))
-      (if (le st 0)
-        (then (ret (call v_list::render 0 "" true))))
-      (let items (call sb::str_buf_new 512))
-      (let_mut cnt 0)
+      (if (le st 0) (then (ret items)))
       (let_mut guard 0)
-      (while (inv (and (ge cnt 0) (ge guard 0) (le guard 500) (le cnt guard))) (decreases (sub 500 guard)) (lt guard 500)
+      (while (inv (and (ge guard 0) (le guard 500))) (decreases (sub 500 guard)) (lt guard 500)
         (let rc (call sq::step db st))
         (if (ne rc sq::SQLITE_ROW) (then (break)))
         (let nid (call sq::col_int db st 0))
@@ -115,10 +113,17 @@
         (let npin (ne (call sq::col_int db st 4) 0))
         (let pin_u (call rt::url_for_1_i64 "/notes/:id:int/pin" nid))
         (let del_u (call rt::url_for_1_i64 "/notes/:id:int/delete" nid))
-        (let card (call v_item::render nid ntitle nbody ntag npin pin_u del_u))
-        (do (call sb::str_buf_push_bytes items card))
-        (set cnt (add cnt 1))
+        (do (call models::list_push_NoteItem items (new models::NoteItem nid ntitle nbody ntag npin pin_u del_u)))
         (set guard (add guard 1)))
       (let _fin (call sq::finalize db st))
-      (ret (call v_list::render cnt (call sb::str_buf_finish items) (eq cnt 0)))))
+      (ret items)))
+
+  (fn render_notes_list
+    (params (mut db sq::SqliteDb) (ref query_in bytes))
+    (eff alloc io fs)
+    (ret bytes)
+    (body
+      (let items (call list_notes db query_in))
+      (let cnt (call models::list_len_NoteItem items))
+      (ret (call v_list::render cnt items))))
 )

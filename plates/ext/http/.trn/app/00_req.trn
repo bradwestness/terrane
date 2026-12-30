@@ -74,6 +74,7 @@
     (field sig_fd i64)
     (field workers i64)
     (field use_uring bool)
+    (field idle_timeout_ms i64)
     (field stop_flag at::AtomicI64)
     (field handler AppHandler))
 

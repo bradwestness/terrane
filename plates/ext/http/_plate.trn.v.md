@@ -35,6 +35,11 @@ built strictly on `std/http`, `std/compress`, `std/json`, and `ext/resilience`:
 - `ext/http/timer` (`Only: alloc`) — lazy-allocated binary min-heap timer wheel (`TimerHeap`)
   with ABA-safe `(slot, token)` correlation and `epoll_wait`/`poll` next-timeout calculation for
   non-blocking delayed responses and per-connection idle/read deadlines
+- `ext/http/tls_app` (`Only: alloc, async, clock, fs, io, net, rng`) — opt-in Kestrel-grade
+  TLS 1.3 (`ext/tls/conn`) + HTTP/2 (`ALPN: h2`) + HTTP/1.1 keep-alive multi-core `AppHandler`
+  server (`serve_app_tls`, `serve_app_tls_listener`, `serve_app_tls_conn`) with optional
+  `Alt-Svc: h3` advertisement and per-connection I/O timeouts (zero TLS overhead for cleartext
+  `ext/http/app` binaries that do not import it)
 
 ## Permissions
 - Only: `alloc, async, io, clock, rng, fs, http, net`

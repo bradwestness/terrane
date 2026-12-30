@@ -32977,6 +32977,264 @@ Exercises lazy HWM zeroing and returns `0` on success.
             r_ok = run_cmd([str(bin_p)], cwd=ws)
             assert r_ok.stdout.decode().strip() == "PAVE_C_OK", r_ok.stdout
 
+    def test_ext_http_tls_app_and_auto_gzip(self) -> None:
+        """Suite #160: Kestrel-grade ext/http/tls_app (TLS 1.3 ALPN h2 + http/1.1 + Alt-Svc h3),
+        ext/http/app res_html_auto_gzip, serve_app_listener_with_timeouts idle eviction, and
+        examples/notes typed models/Tarmac views/CSS-selector DOM tests."""
+        import gzip
+        import ssl
+
+        # 1. Verify ext/http/{app,tls_app}, ext/pave/dom, and examples/notes + native test suites
+        run_cmd([self.terrane, "verify", "plates/ext/http/app.trn.v.md"], cwd=self.repo_root)
+        run_cmd([self.terrane, "verify", "plates/ext/http/tls_app.trn.v.md"], cwd=self.repo_root)
+        run_cmd([self.terrane, "verify", "plates/ext/pave/dom.trn.v.md"], cwd=self.repo_root)
+        run_cmd([self.terrane, "test", "examples/notes"], cwd=self.repo_root)
+
+        openssl_bin = shutil.which("openssl")
+        with tempfile.TemporaryDirectory(prefix="trn_tls_app_") as td:
+            ws = Path(td)
+            plates = ws / "plates"
+            (plates / "std").mkdir(parents=True)
+            (plates / "ext").mkdir(parents=True)
+            for sub in ("core", "alloc", "async", "cli", "compress", "crypto", "fs", "html", "http", "io", "json", "net", "text", "time"):
+                shutil.copytree(self.repo_root / "plates" / "std" / sub, plates / "std" / sub)
+            for sub in ("http", "tls", "resilience", "brotli"):
+                shutil.copytree(self.repo_root / "plates" / "ext" / sub, plates / "ext" / sub)
+            shutil.copy2(self.repo_root / "plates" / "std" / "_plate.trn.v.md", plates / "std" / "_plate.trn.v.md")
+            shutil.copy2(self.repo_root / "plates" / "ext" / "_plate.trn.v.md", plates / "ext" / "_plate.trn.v.md")
+
+            app_dir = plates / "kestrel_demo"
+            (app_dir / ".trn").mkdir(parents=True)
+            (app_dir / "_plate.trn.v.md").write_text(
+                "# kestrel_demo\n\nKestrel-grade TLS 1.3 + HTTP/2 + auto-gzip + idle-timeout demo.\n\n"
+                "## Permissions\n- Only: `alloc, async, clock, fs, io, net, rng`\n\n"
+                "## Dependencies\n"
+                "- `std/core` (allow: `pure`)\n"
+                "- `std/alloc` (allow: `alloc`)\n"
+                "- `std/cli` (allow: `alloc`)\n"
+                "- `std/compress` (allow: `alloc`)\n"
+                "- `std/io` (allow: `alloc, io`)\n"
+                "- `std/http` (allow: `alloc, net`)\n"
+                "- `ext/http` (allow: `alloc, async, clock, fs, io, net, rng`)\n"
+                "- `ext/tls` (allow: `alloc, clock, fs, net, rng`)\n\n"
+                "## Limits\n- Wasm size: <= 512 KB\n- Memory: <= 4 MB\n- Fuel: <= 10,000,000\n- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (app_dir / "main.trn.v.md").write_text(
+                "# kestrel_demo/main\n\nKestrel demo server & H2 client checker.\n\n"
+                "## Permissions\n- Only: `alloc, async, clock, fs, io, net, rng`\n\n"
+                "## Dependencies\n"
+                "- `std/core` (allow: `pure`)\n"
+                "- `std/alloc` (allow: `alloc`)\n"
+                "- `std/cli` (allow: `alloc`)\n"
+                "- `std/compress` (allow: `alloc`)\n"
+                "- `std/io` (allow: `alloc, io`)\n"
+                "- `std/http` (allow: `alloc, net`)\n"
+                "- `ext/http` (allow: `alloc, async, clock, fs, io, net, rng`)\n"
+                "- `ext/tls` (allow: `alloc, clock, fs, net, rng`)\n\n"
+                "## Limits\n- Wasm size: <= 512 KB\n- Memory: <= 4 MB\n- Fuel: <= 10,000,000\n- Overflow: checked\n\n"
+                "## Behavior\n\n### `main(args: string) -> int`\nRuns tls, idle, or h2check mode.\n- Unchecked: `process entrypoint`\n",
+                encoding="utf-8",
+            )
+            (app_dir / ".trn" / "main.trn").write_text(
+                "(module kestrel_demo/main\n"
+                "  (use std/core/cursor as cur)\n"
+                "  (use std/core/parse as prs)\n"
+                "  (use std/alloc/str_buf as sb)\n"
+                "  (use std/cli/args as cli)\n"
+                "  (use std/compress/gzip as gz)\n"
+                "  (use std/io/console as con)\n"
+                "  (use std/http/server as hs)\n"
+                "  (use ext/http/server as xsrv)\n"
+                "  (use ext/http/app as app)\n"
+                "  (use ext/http/tls_app as tapp)\n"
+                "  (use ext/http/h2_client as h2c)\n"
+                "  (use ext/tls/conn as tls)\n\n"
+                "  (fn make_big_html\n"
+                "    (params)\n"
+                "    (eff alloc)\n"
+                "    (ret bytes)\n"
+                "    (body\n"
+                "      (let b (call sb::str_buf_new 2048))\n"
+                "      (do (call sb::str_buf_push_bytes b \"<!doctype html><main>\"))\n"
+                "      (let_mut i 0)\n"
+                "      (while (inv (and (ge i 0) (le i 40))) (decreases (sub 40 i)) (lt i 40)\n"
+                "        (do (call sb::str_buf_push_bytes b \"<p>Terrane Kestrel auto-gzip HTML line.</p>\"))\n"
+                "        (set i (add i 1)))\n"
+                "      (do (call sb::str_buf_push_bytes b \"</main>\"))\n"
+                "      (ret (call sb::str_buf_finish b))))\n\n"
+                "  (struct DemoCtx (field tag i64))\n\n"
+                "  (fn handle\n"
+                "    (params (ref _ctx DemoCtx) (ref req app::Request) (mut res app::Response))\n"
+                "    (eff alloc async clock fs io net rng)\n"
+                "    (ret unit)\n"
+                "    (body\n"
+                "      (if (call app::req_is req \"GET\" \"/big\")\n"
+                "        (then (do (call app::res_html_auto_gzip res req 200 (call make_big_html))) (ret unit)))\n"
+                "      (if (call app::req_is req \"GET\" \"/small\")\n"
+                "        (then (do (call app::res_html_auto_gzip res req 200 \"<p>tiny</p>\")) (ret unit)))\n"
+                "      (if (call app::req_is req \"GET\" \"/ping\")\n"
+                "        (then (do (call app::res_text res 200 \"pong\")) (ret unit)))\n"
+                "      (do (call app::res_empty res 404))\n"
+                "      (ret unit)))\n\n"
+                "  (fn main\n"
+                "    (params (ref args bytes))\n"
+                "    (eff alloc async clock fs io net rng)\n"
+                "    (ret i64)\n"
+                "    (body\n"
+                "      (let raw (host io.args))\n"
+                "      (let mode (call cli::positional_at raw 0 \"--cert\\0--key\\0--ca\\0--port\"))\n"
+                "      (let h (closure app::AppHandler handle (new DemoCtx 0)))\n"
+                "      (if (call cur::bytes_eq mode \"idle\")\n"
+                "        (then\n"
+                "          (let lis (call xsrv::bind_reuseport \"127.0.0.1\" 0))\n"
+                "          (if (not (get lis ok)) (then (ret 1)))\n"
+                "          (do (call con::print \"PORT=\"))\n"
+                "          (do (host io.write_i64 (get lis port)))\n"
+                "          (do (call con::println \"\"))\n"
+                "          (let rc (call app::serve_app_listener_with_timeouts \"127.0.0.1\" (get lis fd) (get lis port) 1 false 250 h))\n"
+                "          (do (call xsrv::close_server lis))\n"
+                "          (ret rc)))\n"
+                "      (if (call cur::bytes_eq mode \"tls\")\n"
+                "        (then\n"
+                "          (let cert (host fs.read_bytes (call cli::option_str raw \"--cert\" \"\" \"srv.crt\")))\n"
+                "          (let key (host fs.read_bytes (call cli::option_str raw \"--key\" \"\" \"srv.key\")))\n"
+                "          (let cfg0 (call tapp::tls_app_config cert key))\n"
+                "          (let cfg1 (call tapp::tls_app_config_with_alt_svc_h3 cfg0 8443))\n"
+                "          (let cfg (call tapp::tls_app_config_with_timeout cfg1 5000))\n"
+                "          (let lis (call xsrv::bind_reuseport \"127.0.0.1\" 0))\n"
+                "          (if (not (get lis ok)) (then (ret 1)))\n"
+                "          (do (call con::print \"PORT=\"))\n"
+                "          (do (host io.write_i64 (get lis port)))\n"
+                "          (do (call con::println \"\"))\n"
+                "          (let rc (call tapp::serve_app_tls_listener \"127.0.0.1\" (get lis fd) (get lis port) 2 cfg h))\n"
+                "          (do (call xsrv::close_server lis))\n"
+                "          (ret rc)))\n"
+                "      (if (call cur::bytes_eq mode \"h2check\")\n"
+                "        (then\n"
+                "          (let ca (host fs.read_bytes (call cli::option_str raw \"--ca\" \"\" \"srv.crt\")))\n"
+                "          (let p (call prs::parse_i64_at (call cli::option_str raw \"--port\" \"\" \"0\") 0 0))\n"
+                "          (let tcfg0 (call tls::tls_config_with_ca_pem (call tls::tls_config_default) ca))\n"
+                "          (let tcfg (call tls::tls_config_with_alpn tcfg0 \"h2,http/1.1\"))\n"
+                "          (let c (call h2c::h2_connect_tls \"localhost\" p tcfg))\n"
+                "          (if (or (not (get c ok)) (not (get c is_h2))) (then (ret 11)))\n"
+                "          (let r (call h2c::h2_request c \"GET\" \"/big\" \"accept-encoding: gzip\" \"\"))\n"
+                "          (do (call h2c::h2_close c))\n"
+                "          (if (or (not (get r ok)) (ne (get r status) 200)) (then (ret 12)))\n"
+                "          (let alt (call hs::header_value (get r headers) \"alt-svc\"))\n"
+                "          (if (not (call cur::bytes_eq alt \"h3=\\\":8443\\\"; ma=86400\")) (then (ret 13)))\n"
+                "          (let ce (call hs::header_value (get r headers) \"content-encoding\"))\n"
+                "          (if (not (call cur::bytes_eq ce \"gzip\")) (then (ret 14)))\n"
+                "          (let dec (call gz::gzip_decompress (get r body) 65536))\n"
+                "          (if (or (not (get dec ok)) (not (call cur::bytes_eq (get dec data) (call make_big_html)))) (then (ret 15)))\n"
+                "          (do (call con::println \"H2_OK\"))\n"
+                "          (ret 0)))\n"
+                "      (ret 2)))\n"
+                ")\n",
+                encoding="utf-8",
+            )
+
+            demo_bin = ws / exe("kestrel_demo")
+            run_cmd([self.terrane, "build", str(app_dir), "--native", "-o", str(demo_bin)], cwd=ws)
+
+            # A. Test serve_app_listener_with_timeouts idle eviction + res_html_auto_gzip
+            p_idle = subprocess.Popen([str(demo_bin), "idle"], cwd=ws, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            try:
+                assert p_idle.stdout is not None
+                m = re.search(r"PORT=(\d+)", p_idle.stdout.readline().decode("utf-8", "replace"))
+                assert m, "failed to read idle server port"
+                idle_port = int(m.group(1))
+
+                # Active request succeeds with auto-gzip on /big and uncompressed on /small
+                conn = http.client.HTTPConnection("127.0.0.1", idle_port, timeout=5)
+                try:
+                    conn.request("GET", "/big", headers={"Accept-Encoding": "gzip"})
+                    r_big = conn.getresponse()
+                    raw_big = r_big.read()
+                    assert r_big.status == 200
+                    assert r_big.getheader("Content-Encoding") == "gzip"
+                    assert "Accept-Encoding" in (r_big.getheader("Vary") or "")
+                    assert b"Terrane Kestrel auto-gzip HTML line." in gzip.decompress(raw_big)
+
+                    conn.request("GET", "/small", headers={"Accept-Encoding": "gzip"})
+                    r_sm = conn.getresponse()
+                    raw_sm = r_sm.read()
+                    assert r_sm.status == 200 and r_sm.getheader("Content-Encoding") is None
+                    assert raw_sm == b"<p>tiny</p>"
+                finally:
+                    conn.close()
+
+                # Silent slowloris socket must be evicted by TimerHeap after ~250 ms
+                s_idle = socket.create_connection(("127.0.0.1", idle_port), timeout=5)
+                try:
+                    s_idle.settimeout(3.0)
+                    evicted = s_idle.recv(16)
+                    assert evicted == b"", f"expected EOF from idle eviction, got {evicted!r}"
+                finally:
+                    s_idle.close()
+            finally:
+                p_idle.terminate()
+                try:
+                    p_idle.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    p_idle.kill()
+
+            # B. Test serve_app_tls_listener (TLS 1.3 ALPN h2 + http/1.1 + Alt-Svc h3 + auto-gzip)
+            if openssl_bin:
+                crt_p, key_p = ws / "srv.crt", ws / "srv.key"
+                run_cmd([openssl_bin, "genpkey", "-algorithm", "ED25519", "-out", str(key_p)], cwd=ws)
+                run_cmd([
+                    openssl_bin, "req", "-x509", "-new", "-key", str(key_p), "-subj", "/CN=localhost",
+                    "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1", "-days", "2", "-out", str(crt_p),
+                ], cwd=ws)
+
+                p_tls = subprocess.Popen(
+                    [str(demo_bin), "tls", "--cert", str(crt_p), "--key", str(key_p)],
+                    cwd=ws, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                )
+                try:
+                    assert p_tls.stdout is not None
+                    m2 = re.search(r"PORT=(\d+)", p_tls.stdout.readline().decode("utf-8", "replace"))
+                    assert m2, "failed to read tls server port"
+                    tls_port = int(m2.group(1))
+
+                    # (1) Pure-Terrane HTTP/2 ALPN "h2" client
+                    h2_out = run_cmd(
+                        [str(demo_bin), "h2check", "--ca", str(crt_p), "--port", str(tls_port)],
+                        cwd=ws,
+                    ).stdout.decode("utf-8")
+                    assert "H2_OK" in h2_out, f"unexpected h2check output: {h2_out!r}"
+
+                    # (2) Python TLS 1.3 HTTP/1.1 client (ALPN http/1.1)
+                    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+                    ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+                    ctx.load_verify_locations(cafile=str(crt_p))
+                    ctx.set_alpn_protocols(["http/1.1"])
+                    hconn = http.client.HTTPSConnection("localhost", tls_port, context=ctx, timeout=5)
+                    try:
+                        hconn.request("GET", "/big", headers={"Accept-Encoding": "gzip"})
+                        r1 = hconn.getresponse()
+                        b1 = r1.read()
+                        assert r1.status == 200
+                        assert r1.getheader("Alt-Svc") == 'h3=":8443"; ma=86400'
+                        assert r1.getheader("Content-Encoding") == "gzip"
+                        assert b"Terrane Kestrel auto-gzip HTML line." in gzip.decompress(b1)
+
+                        hconn.request("GET", "/small", headers={"Accept-Encoding": "gzip"})
+                        r2 = hconn.getresponse()
+                        b2 = r2.read()
+                        assert r2.status == 200 and r2.getheader("Content-Encoding") is None
+                        assert r2.getheader("Alt-Svc") == 'h3=":8443"; ma=86400'
+                        assert b2 == b"<p>tiny</p>"
+                    finally:
+                        hconn.close()
+                finally:
+                    p_tls.terminate()
+                    try:
+                        p_tls.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        p_tls.kill()
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -33132,6 +33390,7 @@ Exercises lazy HWM zeroing and returns `0` on success.
             self.test_declarative_models_binding_and_lists,
             self.test_typed_tarmac_views_and_components,
             self.test_pave_v1_1_guard_router_and_dom_assertions,
+            self.test_ext_http_tls_app_and_auto_gzip,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

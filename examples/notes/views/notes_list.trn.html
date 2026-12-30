@@ -1,9 +1,30 @@
-<!-- @params count: int, items_html: bytes, is_empty: bool -->
+<!-- @params count: int, notes: NoteItem[] -->
 <section id="notes-list">
   <div class="meta">Showing {{ count }} note(s) from SQLite</div>
-  @if (is_empty)
+  @if (len(notes) == 0)
     <div class="card empty">No notes match yet. Add one above!</div>
   @else
-    @raw(items_html)
+    @each (note in notes)
+      <article class="card" data-note-id="{{ note.id }}">
+        <div class="note-head">
+          <div>
+            <h3 class="note-title">{{ note.title }}</h3>
+            <span class="pill">{{ note.tag }}</span>
+          </div>
+          <div class="note-actions">
+            <pave-copy value="{{ note.body }}">
+              <button type="button" class="btn"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg><span>Copy</span></button>
+            </pave-copy>
+            @if (note.pinned)
+              <button type="button" class="btn btn-pin-on" pave-post="{{ note.pin_url }}" pave-target="#notes-list" pave-swap="outerHTML">@svg('icons/pin.svg')<span>Pinned</span></button>
+            @else
+              <button type="button" class="btn" pave-post="{{ note.pin_url }}" pave-target="#notes-list" pave-swap="outerHTML">@svg('icons/pin.svg')<span>Pin</span></button>
+            @endif
+            <button type="button" class="btn btn-danger" pave-post="{{ note.del_url }}" pave-target="#notes-list" pave-swap="outerHTML">@svg('icons/trash.svg')<span>Delete</span></button>
+          </div>
+        </div>
+        <p class="note-body">{{ note.body }}</p>
+      </article>
+    @endeach
   @endif
 </section>

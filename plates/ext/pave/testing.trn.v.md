@@ -73,61 +73,24 @@ Returns `true` iff `needle` occurs as a byte substring in `r.body`.
 - Returns `len(needle) > 0 or result == true`
 - Returns `len(needle) <= len(r.body) or result == false`
 
-### `html_select_count(html: bytes, selector: bytes) -> int`
-
-Pure-Terrane HTML/CSS selector matcher counting all elements in `html` matching `selector`
-(supports tag, `#id`, `.class`, `[attr]`, `[attr="val"]`, compound selectors like
-`input.err[name="title"]`, and descendant combinators like `section.card ul li`).
-
-- Returns `result >= 0`
-
-| html | selector | returns |
-| --- | --- | --- |
-| "<ul id=\"notes\"><li class=\"item\">A</li><li class=\"item pinned\">B</li></ul>" | "#notes li.item" | 2 |
-| "<ul id=\"notes\"><li class=\"item\">A</li><li class=\"item pinned\">B</li></ul>" | "li.pinned" | 1 |
-| "<form><input name=\"title\" aria-invalid=\"true\"><small role=\"alert\">Err</small></form>" | "input[name=\"title\"][aria-invalid=\"true\"]" | 1 |
-| "<div><span>ok</span></div>" | "section span" | 0 |
-
-### `html_select_text(html: bytes, selector: bytes) -> bytes`
-
-Returns the inner plain text (nested HTML tags stripped, common HTML entities decoded) of the first
-element in `html` matching `selector`, or empty bytes if unmatched.
-
-| html | selector | returns |
-| --- | --- | --- |
-| "<section class=\"card\"><h2>Hello &amp; <em>World</em></h2></section>" | "section.card h2" | "Hello & World" |
-| "<small role=\"alert\">Title &lt;required&gt;</small>" | "[role=\"alert\"]" | "Title <required>" |
-| "<p>Hi</p>" | "h1" | "" |
-
-### `html_select_attr(html: bytes, selector: bytes, attr: bytes) -> bytes`
-
-Returns the HTML-entity-decoded value of attribute `attr` on the first element in `html` matching
-`selector` (or `""` if unmatched or absent).
-
-| html | selector | attr | returns |
-| --- | --- | --- | --- |
-| "<a class=\"cta\" href=\"/notes?a=1&amp;b=2\">Go</a>" | "a.cta" | "href" | "/notes?a=1&b=2" |
-| "<input name=\"title\" aria-describedby=\"err-title\">" | "input[name=\"title\"]" | "aria-describedby" | "err-title" |
-| "<p>No attr</p>" | "p" | "id" | "" |
-
 ### `test_select_count(r: TestResponse, selector: bytes) -> int`
 
-Counts elements in `r.body` matching CSS `selector`.
+Counts elements in `r.body` matching CSS `selector` (delegating to `ext/pave/dom::html_select_count`).
 
 - Returns `result >= 0`
-- Unchecked: `delegates CSS selector count on TestResponse.body to html_select_count`
+- Unchecked: `delegates CSS selector count on TestResponse.body to ext/pave/dom::html_select_count`
 
 ### `test_select_text(r: TestResponse, selector: bytes) -> bytes`
 
-Returns the inner plain text of the first element in `r.body` matching CSS `selector`.
+Returns the inner plain text of the first element in `r.body` matching CSS `selector` (delegating to `ext/pave/dom::html_select_text`).
 
-- Unchecked: `delegates CSS selector text extraction on TestResponse.body to html_select_text`
+- Unchecked: `delegates CSS selector text extraction on TestResponse.body to ext/pave/dom::html_select_text`
 
 ### `test_select_attr(r: TestResponse, selector: bytes, attr: bytes) -> bytes`
 
-Returns attribute `attr` of the first element in `r.body` matching CSS `selector`.
+Returns attribute `attr` of the first element in `r.body` matching CSS `selector` (delegating to `ext/pave/dom::html_select_attr`).
 
-- Unchecked: `delegates CSS selector attribute extraction on TestResponse.body to html_select_attr`
+- Unchecked: `delegates CSS selector attribute extraction on TestResponse.body to ext/pave/dom::html_select_attr`
 
 ### `test_assert_status(r: TestResponse, expected_status: int) -> bool`
 

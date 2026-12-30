@@ -1,0 +1,55 @@
+; Pure Only: alloc test suite for `examples/notes` models & typed Tarmac views (`notes/tests/notes_suite`).
+(module notes/tests/notes_suite
+  (use std/core/cursor as cur)
+  (use ext/pave/forms as pf)
+  (use ext/pave/dom as dom)
+  (use notes/models as models)
+  (use notes/views/layout as v_layout)
+  (use notes/views/notes_list as v_list)
+
+  (fn test_notes_models_and_sticky_form
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      ; 1. Empty title fails validation while preserving sticky tag & body
+      (let bad (call models::bind_CreateNote_form "title=+++&tag=work&body=Draft+body"))
+      (if (get bad ok) (then (ret false)))
+      (if (not (call pf::errors_has_field (get bad errors) "title")) (then (ret false)))
+      (let err_html (call v_layout::render "" "" "" false "" "" "" "" false "" (get bad value) (get bad errors)))
+      (if (ne (call dom::html_select_count err_html "input[name=\"title\"][aria-invalid=\"true\"]") 1) (then (ret false)))
+      (if (not (call cur::bytes_eq (call dom::html_select_attr err_html "input[name=\"tag\"]" "value") "work")) (then (ret false)))
+      (if (eq (len (call dom::html_select_text err_html "small[role=\"alert\"]")) 0) (then (ret false)))
+
+      ; 2. Valid form trims whitespace and passes with 0 errors
+      (let good (call models::bind_CreateNote_form "title=+Ship+v1.1+&tag=+release+&body=+Ready+"))
+      (if (not (get good ok)) (then (ret false)))
+      (let gv (get good value))
+      (if (not (call cur::bytes_eq (get gv title) "Ship v1.1")) (then (ret false)))
+      (if (not (call cur::bytes_eq (get gv tag) "release")) (then (ret false)))
+      (if (not (call cur::bytes_eq (get gv body) "Ready")) (then (ret false)))
+      (ret true)))
+
+  (fn test_notes_typed_list_and_xss_escaping
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      ; 1. Empty NoteItem[] renders empty state
+      (let empty (call models::list_new_NoteItem 4))
+      (let e_html (call v_list::render 0 empty))
+      (if (ne (call dom::html_select_count e_html "#notes-list .empty") 1) (then (ret false)))
+      (if (ne (call dom::html_select_count e_html "article.card") 0) (then (ret false)))
+
+      ; 2. Typed NoteItem[] renders via @each with XSS escaping and pinned class
+      (let list (call models::list_new_NoteItem 8))
+      (do (call models::list_push_NoteItem list (new models::NoteItem 7 "<b>Hello</b>" "Body & more" "sec" true "/notes/7/pin" "/notes/7/delete")))
+      (do (call models::list_push_NoteItem list (new models::NoteItem 8 "Second" "Plain" "ops" false "/notes/8/pin" "/notes/8/delete")))
+      (let html (call v_list::render (call models::list_len_NoteItem list) list))
+      (if (ne (call dom::html_select_count html "article.card") 2) (then (ret false)))
+      (if (ne (call dom::html_select_count html "button.btn-pin-on") 1) (then (ret false)))
+      (if (not (call cur::bytes_eq (call dom::html_select_attr html "article.card" "data-note-id") "7")) (then (ret false)))
+      (if (not (call cur::bytes_eq (call dom::html_select_text html "h3.note-title") "<b>Hello</b>")) (then (ret false)))
+      (if (not (call cur::bytes_eq (call dom::html_select_attr html "button.btn-danger" "pave-post") "/notes/7/delete")) (then (ret false)))
+      (ret true)))
+)

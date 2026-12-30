@@ -1,0 +1,76 @@
+; Per-connection idle timeout wheel helpers backed by `ext/http/timer::TimerHeap` (`ext/http/app`).
+(module ext/http/app
+  (use ext/http/server as xsrv)
+  (use ext/http/timer as tm)
+
+  (const IDLE_CAP i64 1024)
+
+  (fn idle_touch_slot
+    (params (mut pool xsrv::ConnPool) (mut timers tm::TimerHeap) (mut last_act buf)
+            (val slot i64) (val now_ms i64) (val idle_ms i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (if (or (le idle_ms 0) (lt slot 0) (ge slot (len last_act)) (lt now_ms 0) (gt idle_ms 600000) (gt now_ms 4000000000000))
+        (then (ret unit)))
+      (let tok (call xsrv::pool_slot_token pool slot))
+      (if (lt tok 0)
+        (then (store last_act slot 0) (ret unit)))
+      (let prev (load last_act slot))
+      (store last_act slot now_ms)
+      ; Only push a fresh timer entry when the slot had no active entry yet.
+      (if (le prev 0)
+        (then (let _ok (call tm::timer_heap_push timers (add now_ms idle_ms) slot tok 0 0))))
+      (ret unit)))
+
+  (fn idle_arm_new_slots
+    (params (mut pool xsrv::ConnPool) (mut timers tm::TimerHeap) (mut last_act buf)
+            (val now_ms i64) (val idle_ms i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (if (or (le idle_ms 0) (lt now_ms 0) (gt idle_ms 600000) (gt now_ms 4000000000000))
+        (then (ret unit)))
+      (let fds (get pool fds))
+      (let n0 (select (lt (len fds) (len last_act)) (len fds) (len last_act)))
+      (let lim (select (gt n0 IDLE_CAP) IDLE_CAP n0))
+      (let_mut s 0)
+      (while (inv (and (ge s 0) (le s lim) (le lim (len fds)) (le lim (len last_act)))) (decreases (sub lim s)) (lt s lim)
+        (if (ge (load fds s) 0)
+          (then
+            (if (le (load last_act s) 0)
+              (then (do (call idle_touch_slot pool timers last_act s now_ms idle_ms)))))
+          (else
+            (if (gt (load last_act s) 0) (then (store last_act s 0)))))
+        (set s (add s 1)))
+      (ret unit)))
+
+  (fn idle_evict_expired
+    (params (mut pool xsrv::ConnPool) (mut timers tm::TimerHeap) (mut last_act buf)
+            (mut tmp5 buf) (val now_ms i64) (val idle_ms i64))
+    (eff alloc net)
+    (req (ge (len tmp5) 5))
+    (ret unit)
+    (body
+      (if (or (le idle_ms 0) (lt now_ms 0) (gt idle_ms 600000) (gt now_ms 4000000000000))
+        (then (ret unit)))
+      (let_mut steps 0)
+      (while (inv (and (ge steps 0) (le steps 256))) (decreases (sub 256 steps)) (lt steps 256)
+        (let dl (call tm::timer_heap_peek_deadline timers))
+        (if (or (lt dl 0) (gt dl now_ms)) (then (break)))
+        (if (not (call tm::timer_heap_pop_into timers tmp5)) (then (break)))
+        (let slot (load tmp5 1))
+        (let tok (load tmp5 2))
+        (if (and (ge slot 0) (lt slot (len last_act)) (call xsrv::pool_slot_valid pool slot tok))
+          (then
+            (let la (load last_act slot))
+            (if (or (le la 0) (ge (sub now_ms la) idle_ms))
+              (then
+                (store last_act slot 0)
+                (do (call xsrv::pool_close_slot pool slot)))
+              (else
+                (if (and (ge la 0) (le la 4000000000000))
+                  (then (let _re (call tm::timer_heap_push timers (add la idle_ms) slot tok 0 0))))))))
+        (set steps (add steps 1)))
+      (ret unit)))
+)

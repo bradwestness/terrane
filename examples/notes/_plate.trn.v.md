@@ -12,7 +12,7 @@ file-backed SQLite 3.55.0 (`ext/sqlite/db`) compiled into a single self-containe
 
 ## Dependencies
 - `std` (allow: `alloc, async, io, fs, clock, net, rng`)
-- `ext/pave` (allow: `alloc, clock, rng, fs, net`)
+- `ext/pave` (allow: `alloc, async, clock, fs, io, net, rng`)
 - `ext/http` (allow: `alloc, async, io, clock, fs, net, rng`)
 - `ext/auth` (allow: `alloc, clock, rng, fs, net`)
 - `ext/sqlite` (allow: `alloc, io, fs`)
@@ -64,6 +64,22 @@ file-backed SQLite 3.55.0 (`ext/sqlite/db`) compiled into a single self-containe
 ## Assets
 - `/static/` <- `assets/`
 
+## Models
+
+### `CreateNote`
+- `title: string` (required, trim, len: 1..=120)
+- `body: string` (trim, len: 0..=2000)
+- `tag: string` (trim, len: 0..=32)
+
+### `NoteItem`
+- `id: int`
+- `title: string`
+- `body: string`
+- `tag: string` (default: "general")
+- `pinned: bool`
+- `pin_url: string`
+- `del_url: string`
+
 ## GraphQL
 - Schema: `schema.graphql`
 - Endpoint: `/graphql`
@@ -75,7 +91,7 @@ file-backed SQLite 3.55.0 (`ext/sqlite/db`) compiled into a single self-containe
 - `main`
 
 ## Limits
-- Wasm size: <= 768 KB
+- Wasm size: <= 896 KB
 - Memory: <= 8 MB
 - Fuel: <= 50,000,000
 - Overflow: checked
