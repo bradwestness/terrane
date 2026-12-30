@@ -7,7 +7,7 @@
   (use std/crypto/p256 as p256)
   (use std/crypto/encoding as enc)
   (use ext/tls/keyschedule as ks)
-  (use httparena/rsa_sign as rsas)
+  (use std/crypto/rsa_sign as rsas)
 
   (const TLS_MAX_SLOTS i64 512)
   (const TLS_CT_CAP i64 49152)
@@ -54,6 +54,7 @@
     (field ct_len buf)
     (field pt_buf bytes)
     (field pt_len buf)
+    (field ktls_flags buf)
     (field wire_tmp bytes))
 
   (fn tls_pool_new
@@ -71,6 +72,7 @@
         (alloc_bytes (mul TLS_MAX_SLOTS 48)) (alloc_bytes (mul TLS_MAX_SLOTS 48))
         (alloc_bytes (mul TLS_MAX_SLOTS TLS_CT_CAP)) (alloc TLS_MAX_SLOTS)
         (alloc_bytes (mul TLS_MAX_SLOTS TLS_PT_CAP)) (alloc TLS_MAX_SLOTS)
+        (alloc TLS_MAX_SLOTS)
         (alloc_bytes 17408)))))
 
   (fn tls_slot_reset_if_needed
@@ -82,7 +84,7 @@
       (if (or (ge slot (len (get tp tok))) (ge slot (len (get tp state)))
               (ge slot (len (get tp cli_seq))) (ge slot (len (get tp srv_seq)))
               (ge slot (len (get tp ct_len))) (ge slot (len (get tp pt_len)))
-              (ge slot (len (get tp hrr_hlen))))
+              (ge slot (len (get tp hrr_hlen))) (ge slot (len (get tp ktls_flags))))
         (then (ret unit)))
       (if (ne (load (get tp tok) slot) tok)
         (then
@@ -92,7 +94,8 @@
           (store (get tp srv_seq) slot 0)
           (store (get tp ct_len) slot 0)
           (store (get tp pt_len) slot 0)
-          (store (get tp hrr_hlen) slot 0)))
+          (store (get tp hrr_hlen) slot 0)
+          (store (get tp ktls_flags) slot 0)))
       (ret unit)))
 
   (fn tls_get_u16

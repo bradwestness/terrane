@@ -2,21 +2,19 @@
 # Reproducible Docker entry for `http-arena/HttpArena` (`frameworks/terrane/`).
 # Default builder uses the published multi-arch GHCR Terrane toolchain image;
 # override `--build-arg TERRANE_IMAGE=terrane-local:dev` for local container tests.
-ARG TERRANE_IMAGE=ghcr.io/bradwestness/terrane:1.0.0
+ARG TERRANE_IMAGE=ghcr.io/bradwestness/terrane:1.1.0
 FROM ${TERRANE_IMAGE} AS build
 
 WORKDIR /app
-COPY _plate.trn.v.md core.trn.v.md rsa_sign.trn.v.md aead.trn.v.md main.trn.v.md ./
+COPY _plate.trn.v.md core.trn.v.md main.trn.v.md ./
 COPY .trn ./.trn
 
 RUN terrane verify core.trn.v.md \
- && terrane verify rsa_sign.trn.v.md \
- && terrane verify aead.trn.v.md \
  && terrane build . --native -o /app/server
 
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=build /app/server /server
-EXPOSE 8080 8081 8082 8443
+EXPOSE 8080 8081 8082 8443/tcp 8443/udp
 CMD ["/server", "--host", "0.0.0.0", "--port", "8080", "--h2c-port", "8082", "--tls-port", "8081", "--h2-tls-port", "8443", "--cert", "/certs/server.crt", "--key", "/certs/server.key"]

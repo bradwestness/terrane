@@ -21,10 +21,12 @@ Multi-core `SO_REUSEPORT` HTTP/1.1, WebSocket, cleartext HTTP/2 (`h2c`), gRPC, a
 - `std/compress` (allow: `alloc`)
 - `std/json` (allow: `alloc`)
 - `std/crypto` (allow: `alloc, rng`)
+- `std/net` (allow: `alloc, net`)
 - `ext/http` (allow: `alloc, io, clock, fs, net, rng`)
 - `ext/brotli` (allow: `alloc`)
 - `ext/postgres` (allow: `alloc, clock, fs, net, rng`)
 - `ext/tls` (allow: `alloc`)
+- `ext/quic` (allow: `alloc, clock, fs, io, net, rng`)
 
 ## Limits
 - Wasm size: <= 1024 KB

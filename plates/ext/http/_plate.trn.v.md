@@ -32,6 +32,9 @@ built strictly on `std/http`, `std/compress`, `std/json`, and `ext/resilience`:
 - `ext/http/ws` (`Only: alloc, clock, fs, net, rng`) — full-duplex RFC 6455 WebSocket client &
   server over cleartext `ws://` and pure-Terrane TLS 1.3 `wss://` with SHA-1 handshake, masking,
   fragmentation reassembly, and `PING`/`PONG`/`CLOSE` control frames
+- `ext/http/timer` (`Only: alloc`) — lazy-allocated binary min-heap timer wheel (`TimerHeap`)
+  with ABA-safe `(slot, token)` correlation and `epoll_wait`/`poll` next-timeout calculation for
+  non-blocking delayed responses and per-connection idle/read deadlines
 
 ## Permissions
 - Only: `alloc, async, io, clock, rng, fs, http, net`

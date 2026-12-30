@@ -5,8 +5,8 @@
   (use std/crypto/x25519 as x25519)
   (use std/crypto/p256 as p256)
   (use ext/tls/keyschedule as ks)
-  (use httparena/rsa_sign as rsas)
-  (use httparena/aead as aead)
+  (use std/crypto/rsa_sign as rsas)
+  (use std/crypto/chacha20 as aead)
 
   (fn tls_store_slot_key
     (params (mut kbuf bytes) (mut ivbuf bytes) (val slot i64) (ref key bytes) (ref iv bytes))
@@ -91,8 +91,8 @@
       (if (eq (get pch group) 29)
         (then
           (if (ne (len (get pch peer_pub)) 32) (then (ret (alloc_bytes 0))))
-          (set srv_pub (call aead::x25519_pubkey_fast srv_priv))
-          (set shared (call aead::x25519_dh_fast srv_priv (get pch peer_pub))))
+          (set srv_pub (call x25519::x25519_pubkey srv_priv))
+          (set shared (call x25519::x25519_dh srv_priv (get pch peer_pub))))
         (else
           (if (ne (len (get pch peer_pub)) 65) (then (ret (alloc_bytes 0))))
           (set srv_pub (call p256::p256_pubkey srv_priv))
@@ -197,6 +197,12 @@
     (body
       (let out_lim (len (get tp wire_tmp)))
       (if (or (ge slot (len (get tp cipher))) (ge slot (len (get tp srv_seq)))) (then (ret -1)))
+      ; Linux kTLS TX fast path: kernel encrypts plaintext directly on socket write
+      (if (and (lt slot (len (get tp ktls_flags))) (ne (band (load (get tp ktls_flags) slot) 1) 0))
+        (then
+          (if (gt plen out_lim) (then (ret -1)))
+          (if (gt plen 0) (then (copy_bytes (get tp wire_tmp) 0 pt poff plen)))
+          (ret plen)))
       (let cs (load (get tp cipher) slot))
       (let koff (mul slot 32))
       (let ioff (mul slot 12))
@@ -241,6 +247,9 @@
     (ret bool)
     (body
       (if (or (ge slot (len (get tp cipher))) (ge slot (len (get tp srv_seq)))) (then (ret false)))
+      ; Linux kTLS TX fast path: kernel encrypts plaintext directly on socket write
+      (if (and (lt slot (len (get tp ktls_flags))) (ne (band (load (get tp ktls_flags) slot) 1) 0))
+        (then (ret (call write_all_slice cfd pt poff plen pf))))
       (let cs (load (get tp cipher) slot))
       (let koff (mul slot 32))
       (let ioff (mul slot 12))

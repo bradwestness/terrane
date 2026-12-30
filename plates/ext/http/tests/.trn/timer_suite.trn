@@ -1,0 +1,37 @@
+; Unit tests for `ext/http/timer`.
+(module ext/http/tests/timer_suite
+  (use ext/http/timer as tm)
+
+  (fn test_timer_heap_ordering_and_waits
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let h (call tm::timer_heap_empty))
+      (if (or (ne (get h count) 0) (ne (get h cap) 0)) (then (ret false)))
+      (if (ne (call tm::timer_heap_peek_deadline h) -1) (then (ret false)))
+      (if (ne (call tm::timer_heap_next_wait_ms h 1000 100) 100) (then (ret false)))
+      ; Reject invalid slot/token
+      (if (call tm::timer_heap_push h 1050 -1 1 10 1) (then (ret false)))
+      (if (call tm::timer_heap_push h 1050 1 -1 10 1) (then (ret false)))
+      ; Push out-of-order deadlines
+      (if (not (call tm::timer_heap_push h 1500 3 30 500 1)) (then (ret false)))
+      (if (not (call tm::timer_heap_push h 1020 1 10 20 1)) (then (ret false)))
+      (if (not (call tm::timer_heap_push h 1200 2 20 200 0)) (then (ret false)))
+      (if (not (call tm::timer_heap_push h 1005 4 40 5 1)) (then (ret false)))
+      (if (ne (get h count) 4) (then (ret false)))
+      (if (ne (call tm::timer_heap_peek_deadline h) 1005) (then (ret false)))
+      (if (ne (call tm::timer_heap_next_wait_ms h 1000 100) 5) (then (ret false)))
+      (if (ne (call tm::timer_heap_next_wait_ms h 1010 100) 0) (then (ret false)))
+      (let out (alloc 5))
+      (if (not (call tm::timer_heap_pop_into h out)) (then (ret false)))
+      (if (or (ne (load out 0) 1005) (ne (load out 1) 4) (ne (load out 2) 40) (ne (load out 3) 5) (ne (load out 4) 1)) (then (ret false)))
+      (if (not (call tm::timer_heap_pop_into h out)) (then (ret false)))
+      (if (or (ne (load out 0) 1020) (ne (load out 1) 1) (ne (load out 2) 10)) (then (ret false)))
+      (if (not (call tm::timer_heap_pop_into h out)) (then (ret false)))
+      (if (or (ne (load out 0) 1200) (ne (load out 1) 2) (ne (load out 4) 0)) (then (ret false)))
+      (if (not (call tm::timer_heap_pop_into h out)) (then (ret false)))
+      (if (or (ne (load out 0) 1500) (ne (load out 1) 3)) (then (ret false)))
+      (if (call tm::timer_heap_pop_into h out) (then (ret false)))
+      (ret true)))
+)
