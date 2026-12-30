@@ -9,13 +9,16 @@
 
   ; Zero-allocation fast-path HPACK check over `src[poff..poff+plen)`: returns `true` iff the block
   ; contains only static indices (<= 61) and literal headers (no dynamic index >= 62).
+  ; When `allow_inc` is true (peer ACKed our SETTINGS_HEADER_TABLE_SIZE=0 or sent a 0x20 size=0 update),
+  ; 0x40..0x7f literal-with-incremental-indexing headers with static/literal names are also stateless (RFC 7541 §4.4).
   (fn h2_hpack_is_static_slice
-    (params (ref src bytes) (val poff i64) (val plen i64))
+    (params (ref src bytes) (val poff i64) (val plen i64) (val allow_inc0 bool))
     (eff)
     (req (and (ge poff 0) (ge plen 0) (le poff (len src)) (le plen (sub (len src) poff))))
     (ret bool)
     (body
       (let end_p (add poff plen))
+      (let_mut allow_inc allow_inc0)
       (let_mut i poff)
       (let_mut g 0)
       (while (inv (and (ge i poff) (le i end_p) (ge g 0) (le g 64))) (decreases (sub 64 g)) (and (lt i end_p) (lt g 64))
@@ -25,8 +28,24 @@
             (let idx (band b0 127))
             (if (or (eq idx 0) (gt idx 61)) (then (ret false)))
             (set i (add i 1)))
-          (elif (ne (band b0 64) 0) (ret false))
-          (elif (eq b0 32) (set i (add i 1)))
+          (elif (ne (band b0 64) 0)
+            (if (not allow_inc) (then (ret false)))
+            (let inc_idx (band b0 63))
+            (if (ge inc_idx 62) (then (ret false)))
+            (set i (add i 1))
+            (if (eq inc_idx 0)
+              (then
+                (if (ge i end_p) (then (ret false)))
+                (let inl (band (load_u8 src i) 127))
+                (if (or (eq inl 127) (gt (add 1 inl) (sub end_p i))) (then (ret false)))
+                (set i (add (add i 1) inl))))
+            (if (ge i end_p) (then (ret false)))
+            (let ivl (band (load_u8 src i) 127))
+            (if (or (eq ivl 127) (gt (add 1 ivl) (sub end_p i))) (then (ret false)))
+            (set i (add (add i 1) ivl)))
+          (elif (eq b0 32)
+            (set allow_inc true)
+            (set i (add i 1)))
           (elif (ne (band b0 32) 0) (ret false))
           (else
             (let nidx (band b0 15))
@@ -227,6 +246,45 @@
       (store_u8 dst (add out_pos 12) (band v 255))
       (ret (add out_pos 13))))
 
+  ; Dispatches one HTTP/2 HEADERS frame payload `src_buf[poff..poff+plen)` (`hflags`: bit 0 = end_s, bit 1 = allow_inc).
+  ; Returns updated `out_pos` (`>= out_pos`), `-1` if `dst_buf` full (pause loop), or `-2` on fatal HPACK/protocol error.
+  (fn h2_drain_headers_frame
+    (params (mut hp0 H2Pool) (val ctx i64) (val sid i64) (val hflags i64)
+            (ref src_buf bytes) (val poff i64) (val plen i64)
+            (ref sh ServerShared) (mut sc WorkerScratch) (mut dst_buf bytes) (val out_pos i64) (val out_lim i64))
+    (eff alloc fs)
+    (req (and (ge poff 0) (ge plen 0) (le poff (len src_buf)) (le plen (sub (len src_buf) poff))
+              (ge out_pos 0) (le out_pos out_lim) (le out_lim (len dst_buf))))
+    (ens (or (lt result 0) (and (ge result out_pos) (le result out_lim))))
+    (ret i64)
+    (body
+      (let end_s (ne (band hflags 1) 0))
+      (let allow_inc (ne (band hflags 2) 0))
+      (if (call h2_hpack_is_static_slice src_buf poff plen allow_inc)
+        (then
+          (let sr (call h2_handle_headers_static_scoped hp0 sid end_s src_buf poff plen sh dst_buf out_pos out_lim))
+          (if (eq sr -3)
+            (then (do (call h2_stream_put hp0 ctx sid H2_ROUTE_GRPC_SUM)) (ret out_pos))
+            (elif (eq sr -1) (ret -1))
+            (elif (ne sr -4)
+              (if (or (lt sr out_pos) (gt sr out_lim)) (then (ret -2)))
+              (ret sr)))))
+      (let dec (call hp::hpack_decode (get hp0 dec_tbl) (subslice_bytes src_buf poff plen)))
+      (if (not (get dec ok)) (then (ret -2)))
+      (let hdrs (get dec headers))
+      (let mth (call h2_hdr_val hdrs ":method"))
+      (let pth (call h2_hdr_val hdrs ":path"))
+      (let ae (call h2_hdr_val hdrs "accept-encoding"))
+      (if end_s
+        (then
+          (let pg2 (call h2_dispatch_get hp0 sid pth ae sh sc dst_buf out_pos out_lim))
+          (if (lt pg2 0) (then (ret -1)))
+          (ret pg2)))
+      (if (and (eq (len mth) 4) (call cur::slices_eq mth 0 4 "POST" 0 4)
+               (eq (len pth) 34) (call cur::slices_eq pth 0 34 "/benchmark.BenchmarkService/GetSum" 0 34))
+        (then (do (call h2_stream_put hp0 ctx sid H2_ROUTE_GRPC_SUM))))
+      (ret out_pos)))
+
   (fn drain_h2c_slot
     (params (mut hp0 H2Pool) (val slot i64) (val tok i64)
             (ref src_buf bytes) (val src_base i64) (val cur_len i64) (val eof bool)
@@ -240,7 +298,8 @@
       (let out_lim (load (get sc tx_st) 2))
       (if (or (lt out_start 0) (gt out_start out_lim) (gt out_lim (len dst_buf))) (then (ret unit)))
       (let ctx (call h2_ctx_for_slot hp0 slot tok))
-      (if (or (lt ctx 0) (ge ctx H2_MAX_SLOTS) (lt (len (get hp0 preface_done)) H2_MAX_SLOTS)
+      (let pd (get hp0 preface_done))
+      (if (or (lt ctx 0) (ge ctx H2_MAX_SLOTS) (lt (len pd) H2_MAX_SLOTS)
               (lt (len (get hp0 rx_win)) H2_MAX_SLOTS))
         (then (store (get sc tx_st) 0 cur_len) (store (get sc tx_st) 1 out_start) (store (get sc tx_st) 2 1) (ret unit)))
       (if (ne (get hp0 last_ctx) ctx)
@@ -251,7 +310,7 @@
       (let_mut pos 0)
       (let_mut out_pos out_start)
       (let_mut close_after eof)
-      (if (eq (load (get hp0 preface_done) ctx) 0)
+      (if (eq (load pd ctx) 0)
         (then
           (if (lt cur_len 24)
             (then (store (get sc tx_st) 0 0) (store (get sc tx_st) 1 out_pos) (store (get sc tx_st) 2 (select eof 1 0)) (ret unit)))
@@ -262,7 +321,7 @@
             (then (store (get sc tx_st) 0 0) (store (get sc tx_st) 1 out_pos) (store (get sc tx_st) 2 0) (ret unit)))
           (set out_pos ps)
           (set pos 24)
-          (store (get hp0 preface_done) ctx 1)))
+          (store pd ctx 1)))
       (let_mut g 0)
       (while (inv (and (ge pos 0) (le pos cur_len) (ge out_pos out_start) (le out_pos out_lim) (ge g 0) (le g 4096)))
              (decreases (sub 4096 g))
@@ -299,7 +358,10 @@
               (then
                 (let pa (call h2_write_bytes dst_buf out_pos out_lim (get hp0 srv_settings_ack)))
                 (if (lt pa 0) (then (break)))
-                (set out_pos pa))))
+                (set out_pos pa))
+              (else
+                ; Peer ACKed our SETTINGS (HEADER_TABLE_SIZE = 0): incremental indexing is now stateless!
+                (store pd ctx 2))))
           (elif (eq ft 6)
             (if (and (eq (band fl 1) 0) (eq plen 8))
               (then
@@ -308,34 +370,11 @@
                 (set out_pos pp))))
           (elif (eq ft 7) (set close_after true))
           (elif (eq ft 1)
-            (let end_s (ne (band fl 1) 0))
-            (let_mut handled_fast false)
-            (if (call h2_hpack_is_static_slice src_buf poff plen)
-              (then
-                (let sr (call h2_handle_headers_static_scoped hp0 sid end_s src_buf poff plen sh dst_buf out_pos out_lim))
-                (if (eq sr -3)
-                  (then (do (call h2_stream_put hp0 ctx sid H2_ROUTE_GRPC_SUM)) (set handled_fast true))
-                  (elif (eq sr -4) (set handled_fast false))
-                  (elif (eq sr -1) (break))
-                  (elif (or (lt sr out_pos) (gt sr out_lim)) (set close_after true) (break))
-                  (else (set out_pos sr) (set handled_fast true)))))
-            (if (not handled_fast)
-              (then
-                (let dec (call hp::hpack_decode (get hp0 dec_tbl) (subslice_bytes src_buf poff plen)))
-                (if (not (get dec ok)) (then (set close_after true) (break)))
-                (let hdrs (get dec headers))
-                (let mth (call h2_hdr_val hdrs ":method"))
-                (let pth (call h2_hdr_val hdrs ":path"))
-                (let ae (call h2_hdr_val hdrs "accept-encoding"))
-                (if end_s
-                  (then
-                    (let pg2 (call h2_dispatch_get hp0 sid pth ae sh sc dst_buf out_pos out_lim))
-                    (if (lt pg2 0) (then (break)))
-                    (set out_pos pg2))
-                  (else
-                    (if (and (eq (len mth) 4) (call cur::slices_eq mth 0 4 "POST" 0 4)
-                             (eq (len pth) 34) (call cur::slices_eq pth 0 34 "/benchmark.BenchmarkService/GetSum" 0 34))
-                      (then (do (call h2_stream_put hp0 ctx sid H2_ROUTE_GRPC_SUM)))))))))
+            (let hf (bor (band fl 1) (select (eq (load pd ctx) 2) 2 0)))
+            (let hr (call h2_drain_headers_frame hp0 ctx sid hf src_buf poff plen sh sc dst_buf out_pos out_lim))
+            (if (eq hr -1) (then (break))
+              (elif (lt hr 0) (set close_after true) (break))
+              (else (set out_pos hr))))
           (elif (eq ft 0)
             (if (and (gt plen 0) (lt ctx (len (get hp0 rx_win))))
               (then

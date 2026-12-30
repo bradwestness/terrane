@@ -73,7 +73,7 @@
         (alloc_bytes (mul TLS_MAX_SLOTS TLS_CT_CAP)) (alloc TLS_MAX_SLOTS)
         (alloc_bytes (mul TLS_MAX_SLOTS TLS_PT_CAP)) (alloc TLS_MAX_SLOTS)
         (alloc TLS_MAX_SLOTS)
-        (alloc_bytes 17408)))))
+        (alloc_bytes 34816)))))
 
   (fn tls_slot_reset_if_needed
     (params (mut tp TlsPool) (val slot i64) (val tok i64))
