@@ -32996,7 +32996,7 @@ Exercises lazy HWM zeroing and returns `0` on success.
             plates = ws / "plates"
             (plates / "std").mkdir(parents=True)
             (plates / "ext").mkdir(parents=True)
-            for sub in ("core", "alloc", "async", "cli", "compress", "crypto", "fs", "html", "http", "io", "json", "net", "text", "time"):
+            for sub in ("core", "alloc", "async", "cli", "compress", "crypto", "fs", "html", "http", "io", "json", "net", "rand", "text", "time"):
                 shutil.copytree(self.repo_root / "plates" / "std" / sub, plates / "std" / sub)
             for sub in ("http", "tls", "resilience", "brotli"):
                 shutil.copytree(self.repo_root / "plates" / "ext" / sub, plates / "ext" / sub)
