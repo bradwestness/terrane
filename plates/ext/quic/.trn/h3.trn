@@ -1,0 +1,390 @@
+; RFC 9204 QPACK static-table codec & RFC 9114 HTTP/3 stream framing (`ext/quic/h3`).
+(module ext/quic/h3
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/http/hpack as hp)
+  (use ext/quic/codec as qc)
+
+  (struct H3Request
+    (field ok bool)
+    (field method bytes)
+    (field path bytes)
+    (field scheme bytes)
+    (field authority bytes)
+    (field content_type bytes)
+    (field accept_encoding bytes))
+
+  (struct H3StreamReq
+    (field ok bool)
+    (field method bytes)
+    (field path bytes)
+    (field authority bytes)
+    (field content_type bytes)
+    (field accept_encoding bytes)
+    (field body bytes))
+
+  (struct QInt
+    (field ok bool)
+    (field val i64)
+    (field next_off i64))
+
+  (struct QStr
+    (field ok bool)
+    (field val bytes)
+    (field next_off i64))
+
+  (fn bad_req
+    (params)
+    (eff alloc)
+    (ens (not (get result ok)))
+    (ret H3Request)
+    (body (ret (new H3Request false "" "" "" "" "" ""))))
+
+  (fn bad_sreq
+    (params)
+    (eff alloc)
+    (ens (not (get result ok)))
+    (ret H3StreamReq)
+    (body (ret (new H3StreamReq false "" "" "" "" "" ""))))
+
+  (fn h3_build_control_stream
+    (params)
+    (eff alloc)
+    (ens (eq (len result) 3))
+    (ret bytes)
+    (body
+      (let out (alloc_bytes 3))
+      (store_u8 out 0 0)
+      (store_u8 out 1 4)
+      (store_u8 out 2 0)
+      (ret out)))
+
+  (fn qpack_read_int
+    (params (ref data bytes) (val off i64) (val prefix_bits i64))
+    (eff alloc)
+    (req (and (ge prefix_bits 1) (le prefix_bits 8)))
+    (ens (implies (get result ok) (and (ge (get result next_off) 0) (le (get result next_off) (len data)))))
+    (ret QInt)
+    (body
+      (let n (len data))
+      (if (or (lt off 0) (ge off n)) (then (ret (new QInt false 0 0))))
+      (let mask (select (eq prefix_bits 8) 255
+                  (select (eq prefix_bits 7) 127
+                    (select (eq prefix_bits 6) 63
+                      (select (eq prefix_bits 4) 15 7)))))
+      (let v0 (band (load_u8 data off) mask))
+      (if (lt v0 mask) (then (ret (new QInt true v0 (add off 1)))))
+      (let_mut val v0)
+      (let_mut p (add off 1))
+      (let_mut m 0)
+      (while (inv (and (ge p (add off 1)) (le p n) (ge m 0) (le m 35) (ge val 0)))
+        (decreases (sub 35 m))
+        (and (lt p n) (le m 28))
+        (let b (load_u8 data p))
+        (set p (add p 1))
+        (let addv (shl (band b 127) m))
+        (if (or (lt addv 0) (gt addv 1073741824) (gt val 1073741824)) (then (ret (new QInt false 0 0))))
+        (set val (add val addv))
+        (if (eq (band b 128) 0) (then (ret (new QInt true val p))))
+        (set m (add m 7)))
+      (ret (new QInt false 0 0))))
+
+  (fn qpack_push_int
+    (params (mut out sb::StrBuf) (val first_mask i64) (val prefix_bits i64) (val v i64))
+    (eff alloc)
+    (req (and (ge prefix_bits 3) (le prefix_bits 8) (ge v 0)))
+    (ret unit)
+    (body
+      (let maxp (select (eq prefix_bits 8) 255
+                  (select (eq prefix_bits 7) 127
+                    (select (eq prefix_bits 6) 63
+                      (select (eq prefix_bits 4) 15 7)))))
+      (if (lt v maxp)
+        (then
+          (do (call sb::str_buf_push_u8 out (bor first_mask v)))
+          (ret unit)))
+      (do (call sb::str_buf_push_u8 out (bor first_mask maxp)))
+      (let_mut rem (sub v maxp))
+      (let_mut it 0)
+      (while (inv (and (ge rem 0) (ge it 0) (le it 10))) (decreases (sub 10 it)) (and (ge rem 128) (lt it 10))
+        (do (call sb::str_buf_push_u8 out (bor 128 (band rem 127))))
+        (set rem (shr_u rem 7))
+        (set it (add it 1)))
+      (do (call sb::str_buf_push_u8 out (band rem 127)))
+      (ret unit)))
+
+  (fn qpack_read_str
+    (params (ref data bytes) (val off i64) (val prefix_bits i64))
+    (eff alloc)
+    (req (or (eq prefix_bits 3) (eq prefix_bits 7)))
+    (ens (implies (get result ok) (and (ge (get result next_off) 0) (le (get result next_off) (len data)))))
+    (ret QStr)
+    (body
+      (let n (len data))
+      (if (or (lt off 0) (ge off n)) (then (ret (new QStr false "" 0))))
+      (let hbit (select (eq prefix_bits 7) 128 8))
+      (let is_huff (ne (band (load_u8 data off) hbit) 0))
+      (let lv (call qpack_read_int data off prefix_bits))
+      (if (not (get lv ok)) (then (ret (new QStr false "" 0))))
+      (let slen (get lv val))
+      (let sstart (get lv next_off))
+      (if (or (lt slen 0) (gt slen 16384) (lt sstart 0) (gt sstart n) (gt slen (sub n sstart)))
+        (then (ret (new QStr false "" 0))))
+      (let raw (alloc_bytes slen))
+      (if (gt slen 0) (then (copy_bytes raw 0 data sstart slen)))
+      (if (not is_huff) (then (ret (new QStr true raw (add sstart slen)))))
+      (let dec (call hp::huffman_decode raw))
+      (if (not (get dec ok)) (then (ret (new QStr false "" 0))))
+      (ret (new QStr true (get dec data) (add sstart slen)))))
+
+  (fn static_method
+    (params (val idx i64))
+    (eff)
+    (ret bytes)
+    (body
+      (if (eq idx 15) (then (ret "CONNECT")))
+      (if (eq idx 16) (then (ret "DELETE")))
+      (if (eq idx 17) (then (ret "GET")))
+      (if (eq idx 18) (then (ret "HEAD")))
+      (if (eq idx 19) (then (ret "OPTIONS")))
+      (if (eq idx 20) (then (ret "POST")))
+      (if (eq idx 21) (then (ret "PUT")))
+      (ret "")))
+
+  (fn static_content_type
+    (params (val idx i64))
+    (eff)
+    (ret bytes)
+    (body
+      (if (eq idx 44) (then (ret "application/dns-message")))
+      (if (eq idx 45) (then (ret "application/javascript")))
+      (if (eq idx 46) (then (ret "application/json")))
+      (if (eq idx 47) (then (ret "application/x-www-form-urlencoded")))
+      (if (eq idx 51) (then (ret "text/css")))
+      (if (eq idx 52) (then (ret "text/html; charset=utf-8")))
+      (if (eq idx 53) (then (ret "text/plain")))
+      (if (eq idx 54) (then (ret "text/plain;charset=utf-8")))
+      (ret "")))
+
+  (fn qpack_decode_request
+    (params (ref field_section bytes))
+    (eff alloc)
+    (ens (implies (lt (len field_section) 2) (not (get result ok))))
+    (ret H3Request)
+    (body
+      (let n (len field_section))
+      (if (lt n 2) (then (ret (call bad_req))))
+      ; Prefix: Required Insert Count (8-bit) + S + Delta Base (7-bit). Must be 0 with no dynamic table.
+      (let ric (call qpack_read_int field_section 0 8))
+      (if (or (not (get ric ok)) (ne (get ric val) 0)) (then (ret (call bad_req))))
+      (let db (call qpack_read_int field_section (get ric next_off) 7))
+      (if (not (get db ok)) (then (ret (call bad_req))))
+      (let_mut p (get db next_off))
+      (let_mut method (alloc_bytes 0))
+      (let_mut path (alloc_bytes 0))
+      (let_mut scheme (alloc_bytes 0))
+      (let_mut auth (alloc_bytes 0))
+      (let_mut ctype (alloc_bytes 0))
+      (let_mut aenc (alloc_bytes 0))
+      (let_mut it 0)
+      (while (inv (and (ge p 0) (le p n) (ge it 0) (le it 128)))
+        (decreases (sub 128 it))
+        (and (lt p n) (lt it 128))
+        (let b0 (load_u8 field_section p))
+        (if (ge b0 128)
+          (then
+            ; Indexed Field Line: 1 T idx (6-bit). Require static T=1 (b0 >= 192).
+            (if (lt b0 192) (then (ret (call bad_req))))
+            (let iv (call qpack_read_int field_section p 6))
+            (if (not (get iv ok)) (then (ret (call bad_req))))
+            (let idx (get iv val))
+            (set p (get iv next_off))
+            (if (eq idx 1) (then (set path "/")))
+            (if (and (ge idx 15) (le idx 21)) (then (set method (call static_method idx))))
+            (if (eq idx 22) (then (set scheme "http")))
+            (if (eq idx 23) (then (set scheme "https")))
+            (if (eq idx 31) (then (set aenc "gzip, deflate, br")))
+            (if (and (ge idx 44) (le idx 54)) (then (set ctype (call static_content_type idx)))))
+          (else
+            (if (ge b0 64)
+              (then
+                ; Literal Field Line With Name Reference: 0 1 N T idx (4-bit). Require static T=1.
+                (if (eq (band b0 16) 0) (then (ret (call bad_req))))
+                (let iv (call qpack_read_int field_section p 4))
+                (if (not (get iv ok)) (then (ret (call bad_req))))
+                (let idx (get iv val))
+                (let vs (call qpack_read_str field_section (get iv next_off) 7))
+                (if (not (get vs ok)) (then (ret (call bad_req))))
+                (set p (get vs next_off))
+                (if (eq idx 0) (then (set auth (get vs val))))
+                (if (eq idx 1) (then (set path (get vs val))))
+                (if (and (ge idx 15) (le idx 21)) (then (set method (get vs val))))
+                (if (or (eq idx 22) (eq idx 23)) (then (set scheme (get vs val))))
+                (if (eq idx 31) (then (set aenc (get vs val))))
+                (if (and (ge idx 44) (le idx 54)) (then (set ctype (get vs val)))))
+              (else
+                (if (ge b0 32)
+                  (then
+                    ; Literal Field Line With Literal Name: 0 0 1 N H name_len (3-bit)
+                    (let ns (call qpack_read_str field_section p 3))
+                    (if (not (get ns ok)) (then (ret (call bad_req))))
+                    (let vs (call qpack_read_str field_section (get ns next_off) 7))
+                    (if (not (get vs ok)) (then (ret (call bad_req))))
+                    (set p (get vs next_off))
+                    (let nm (get ns val))
+                    (if (call cur::bytes_eq nm ":method") (then (set method (get vs val))))
+                    (if (call cur::bytes_eq nm ":path") (then (set path (get vs val))))
+                    (if (call cur::bytes_eq nm ":authority") (then (set auth (get vs val))))
+                    (if (call cur::bytes_eq nm "content-type") (then (set ctype (get vs val))))
+                    (if (call cur::bytes_eq nm "accept-encoding") (then (set aenc (get vs val)))))
+                  (else (ret (call bad_req))))))))
+        (set it (add it 1)))
+      (if (or (eq (len method) 0) (eq (len path) 0)) (then (ret (call bad_req))))
+      (ret (new H3Request true method path scheme auth ctype aenc))))
+
+  (fn qpack_push_str_lit
+    (params (mut out sb::StrBuf) (ref s bytes))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call qpack_push_int out 0 7 (len s)))
+      (if (gt (len s) 0) (then (do (call sb::str_buf_push_bytes out s))))
+      (ret unit)))
+
+  (fn qpack_encode_response_ce
+    (params (val status i64) (ref content_type bytes) (ref content_encoding bytes) (val body_len i64))
+    (eff alloc)
+    (ens (ge (len result) 2))
+    (ret bytes)
+    (body
+      (let out (call sb::str_buf_new 128))
+      ; QPACK prefix: RIC=0, DeltaBase=0
+      (do (call sb::str_buf_push_u8 out 0))
+      (do (call sb::str_buf_push_u8 out 0))
+      ; :status
+      (if (eq status 200) (then (do (call sb::str_buf_push_u8 out 217)))
+        (else
+          (if (eq status 404) (then (do (call sb::str_buf_push_u8 out 219)))
+            (else
+              (if (eq status 204) (then (do (call sb::str_buf_push_bytes out "\xff\x01")))
+                (else
+                  (if (eq status 400) (then (do (call sb::str_buf_push_bytes out "\xff\x04")))
+                    (else
+                      (if (eq status 500) (then (do (call sb::str_buf_push_bytes out "\xff\x08")))
+                        (else
+                          ; Literal with static name ref :status (idx=25 -> 0x5f 0x0a)
+                          (do (call sb::str_buf_push_bytes out "\x5f\x0a"))
+                          (let sb_st (call sb::str_buf_new 8))
+                          (do (call sb::str_buf_push_i64 sb_st status))
+                          (do (call qpack_push_str_lit out (call sb::str_buf_finish sb_st)))))))))))))
+      ; content-type
+      (if (gt (len content_type) 0)
+        (then
+          (if (call cur::bytes_eq content_type "text/plain")
+            (then (do (call sb::str_buf_push_u8 out 245)))
+            (else
+              (if (call cur::bytes_eq content_type "application/json")
+                (then (do (call sb::str_buf_push_u8 out 238)))
+                (else
+                  ; Literal with static name ref content-type (idx=44 -> 0x5f 0x1d)
+                  (do (call sb::str_buf_push_bytes out "\x5f\x1d"))
+                  (do (call qpack_push_str_lit out content_type))))))))
+      ; content-encoding (static 42="br" -> 234, static 43="gzip" -> 235, else name ref 42 -> 0x5f 0x1b)
+      (if (gt (len content_encoding) 0)
+        (then
+          (if (call cur::bytes_eq content_encoding "br")
+            (then (do (call sb::str_buf_push_u8 out 234)))
+            (else
+              (if (call cur::bytes_eq content_encoding "gzip")
+                (then (do (call sb::str_buf_push_u8 out 235)))
+                (else
+                  (do (call sb::str_buf_push_bytes out "\x5f\x1b"))
+                  (do (call qpack_push_str_lit out content_encoding))))))))
+      ; content-length (static name ref idx=4 -> 0x54)
+      (if (ge body_len 0)
+        (then
+          (do (call sb::str_buf_push_u8 out 84))
+          (let sb_cl (call sb::str_buf_new 16))
+          (do (call sb::str_buf_push_i64 sb_cl body_len))
+          (do (call qpack_push_str_lit out (call sb::str_buf_finish sb_cl)))))
+      (let res (call sb::str_buf_finish out))
+      (if (lt (len res) 2) (then (ret "\x00\x00")))
+      (ret res)))
+
+  (fn qpack_encode_response
+    (params (val status i64) (ref content_type bytes) (val body_len i64))
+    (eff alloc)
+    (ens (ge (len result) 2))
+    (ret bytes)
+    (body (ret (call qpack_encode_response_ce status content_type "" body_len))))
+
+  (fn h3_parse_request_stream
+    (params (ref stream_data bytes))
+    (eff alloc)
+    (ens (implies (lt (len stream_data) 2) (not (get result ok))))
+    (ret H3StreamReq)
+    (body
+      (let n (len stream_data))
+      (if (lt n 2) (then (ret (call bad_sreq))))
+      (let_mut p 0)
+      (let_mut got_hdr false)
+      (let_mut hreq (call bad_req))
+      (let body_sb (call sb::str_buf_new 256))
+      (let_mut it 0)
+      (while (inv (and (ge p 0) (le p n) (ge it 0) (le it 256)))
+        (decreases (sub 256 it))
+        (and (lt p n) (lt it 256))
+        (let ft (call qc::varint_decode stream_data p))
+        (if (not (get ft ok)) (then (ret (call bad_sreq))))
+        (let fl (call qc::varint_decode stream_data (get ft next_off)))
+        (if (not (get fl ok)) (then (ret (call bad_sreq))))
+        (let ftype (get ft val))
+        (let flen (get fl val))
+        (let foff (get fl next_off))
+        (if (or (lt flen 0) (lt foff 0) (gt foff n) (gt flen (sub n foff)))
+          (then (ret (call bad_sreq))))
+        (if (and (eq ftype 1) (not got_hdr))
+          (then
+            (let hb (alloc_bytes flen))
+            (if (gt flen 0) (then (copy_bytes hb 0 stream_data foff flen)))
+            (set hreq (call qpack_decode_request hb))
+            (if (not (get hreq ok)) (then (ret (call bad_sreq))))
+            (set got_hdr true)))
+        (if (and (eq ftype 0) (gt flen 0))
+          (then (do (call sb::str_buf_push_slice body_sb stream_data foff flen))))
+        (set p (add foff flen))
+        (set it (add it 1)))
+      (if (not got_hdr) (then (ret (call bad_sreq))))
+      (ret (new H3StreamReq true (get hreq method) (get hreq path) (get hreq authority)
+                (get hreq content_type) (get hreq accept_encoding) (call sb::str_buf_finish body_sb)))))
+
+  (fn h3_build_response_stream_ce
+    (params (val status i64) (ref content_type bytes) (ref content_encoding bytes) (ref body bytes))
+    (eff alloc)
+    (ens (ge (len result) 4))
+    (ret bytes)
+    (body
+      (let blen (len body))
+      (let hdrs (call qpack_encode_response_ce status content_type content_encoding blen))
+      (let out (call sb::str_buf_new 256))
+      ; HEADERS frame (type=1)
+      (let _t1 (call qc::varint_push out 1))
+      (let _l1 (call qc::varint_push out (len hdrs)))
+      (do (call sb::str_buf_push_bytes out hdrs))
+      ; DATA frame (type=0)
+      (if (gt blen 0)
+        (then
+          (let _t0 (call qc::varint_push out 0))
+          (let _l0 (call qc::varint_push out blen))
+          (do (call sb::str_buf_push_bytes out body))))
+      (let res (call sb::str_buf_finish out))
+      (if (lt (len res) 4) (then (ret "\x01\x02\x00\x00")))
+      (ret res)))
+
+  (fn h3_build_response_stream
+    (params (val status i64) (ref content_type bytes) (ref body bytes))
+    (eff alloc)
+    (ens (ge (len result) 4))
+    (ret bytes)
+    (body (ret (call h3_build_response_stream_ce status content_type "" body))))
+)

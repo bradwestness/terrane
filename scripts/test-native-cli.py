@@ -32363,6 +32363,172 @@ Exercises lazy HWM zeroing and returns `0` on success.
                 raw = outp.read_bytes()
                 assert raw.startswith(magic), f"bad magic for {tgt}: {raw[:8]!r}"
 
+    def test_ext_quic_h3_server(self) -> None:
+        """Verify pure-Terrane ext/quic (RFC 9000/9001/9114/9204), 4-target build, and live HTTP/3 interop."""
+        import socket as _sock
+        run_cmd([self.terrane, "verify", "plates/ext/quic", "-j", "4"], cwd=self.repo_root, timeout=180)
+        run_cmd([self.terrane, "test", "plates/ext/quic"], cwd=self.repo_root, timeout=120)
+
+        with tempfile.TemporaryDirectory(prefix="trn_quic_h3_") as td:
+            ws = Path(td)
+            plates = ws / "plates"
+            (plates / "std").mkdir(parents=True)
+            (plates / "ext").mkdir(parents=True)
+            for sub in ("core", "alloc", "cli", "crypto", "fs", "http", "io", "net", "rand", "time"):
+                shutil.copytree(self.repo_root / "plates" / "std" / sub, plates / "std" / sub)
+            for sub in ("tls", "quic"):
+                shutil.copytree(self.repo_root / "plates" / "ext" / sub, plates / "ext" / sub)
+            shutil.copy2(self.repo_root / "plates" / "std" / "_plate.trn.v.md", plates / "std" / "_plate.trn.v.md")
+            shutil.copy2(self.repo_root / "plates" / "ext" / "_plate.trn.v.md", plates / "ext" / "_plate.trn.v.md")
+
+            app = plates / "h3_demo"
+            (app / ".trn").mkdir(parents=True)
+            (app / "_plate.trn.v.md").write_text(
+                "# h3_demo\n\n## Permissions\n- Only: `alloc, clock, fs, io, net, rng`\n\n"
+                "## Dependencies\n- `std/core` (allow: `pure`)\n- `std/alloc` (allow: `alloc`)\n"
+                "- `std/cli` (allow: `alloc`)\n- `std/io` (allow: `alloc, io`)\n"
+                "- `ext/quic` (allow: `alloc, clock, fs, io, net, rng`)\n\n"
+                "## Limits\n- Wasm size: <= 256 KB\n- Memory: <= 16 MB\n- Fuel: <= 250,000,000\n- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (app / "main.trn.v.md").write_text(
+                "# h3_demo/main\n\n## Permissions\n- Only: `alloc, clock, fs, io, net, rng`\n\n"
+                "## Dependencies\n- `std/core` (allow: `pure`)\n- `std/alloc` (allow: `alloc`)\n"
+                "- `std/cli` (allow: `alloc`)\n- `std/io` (allow: `alloc, io`)\n"
+                "- `ext/quic` (allow: `alloc, clock, fs, io, net, rng`)\n\n"
+                "## Limits\n- Wasm size: <= 256 KB\n- Memory: <= 16 MB\n- Fuel: <= 250,000,000\n- Overflow: checked\n\n"
+                "## Behavior\n\n### `main() -> int`\n- Returns `result >= 0`\n",
+                encoding="utf-8",
+            )
+            (app / ".trn" / "main.trn").write_text(
+                """(module h3_demo/main
+  (use std/core/cursor as cur)
+  (use std/cli/args as ca)
+  (use std/io/console as con)
+  (use ext/quic/h3 as h3)
+  (use ext/quic/server as qs)
+
+  (struct State (field big_body bytes))
+
+  (fn make_big
+    (params)
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n 307200)
+      (let b (alloc_bytes n))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (store_u8 b i (add 65 (rem i 26)))
+        (set i (add i 1)))
+      (ret b)))
+
+  (fn handle
+    (params (ref st State) (ref req h3::H3StreamReq))
+    (eff alloc clock fs io net rng)
+    (ret qs::H3Response)
+    (body
+      (let pl (len (get req path)))
+      (if (and (eq pl 6) (call cur::slices_eq (get req path) 0 6 "/hello" 0 6))
+        (then (ret (call qs::h3_response 200 "text/plain" "Hello from pure-Terrane HTTP/3!"))))
+      (if (and (eq pl 5) (call cur::slices_eq (get req path) 0 5 "/echo" 0 5))
+        (then (ret (call qs::h3_response 200 "application/octet-stream" (get req body)))))
+      (if (and (eq pl 4) (call cur::slices_eq (get req path) 0 4 "/big" 0 4))
+        (then (ret (call qs::h3_response 200 "application/octet-stream" (get st big_body)))))
+      (ret (call qs::h3_response 404 "text/plain" "not found"))))
+
+  (fn main
+    (params)
+    (eff alloc clock fs io net rng)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let argv (host io.args))
+      (let port (call ca::option_i64 argv "--port" "" 8443))
+      (let cert_p (call ca::option_str argv "--cert" "" ""))
+      (let key_p (call ca::option_str argv "--key" "" ""))
+      (let cert (host fs.read_bytes cert_p))
+      (let key (host fs.read_bytes key_p))
+      (let cfg (call qs::quic_config_default cert key))
+      (let srv (call qs::quic_server_bind port cfg))
+      (if (not (get srv ok)) (then (do (call con::println (get srv err))) (ret 1)))
+      (do (call con::println "H3_READY"))
+      (let st (new State (call make_big)))
+      (let h (closure qs::H3Handler handle st))
+      (let _r (call qs::quic_server_serve srv h))
+      (ret 0))))
+""",
+                encoding="utf-8",
+            )
+            exe = ws / ("h3_demo.exe" if os.name == "nt" else "h3_demo")
+            run_cmd([self.terrane, "build", "h3_demo", "--native", "--no-verify", "-o", str(exe)], cwd=ws, timeout=120)
+            for tgt, magic in [
+                ("linux-x86_64", b"\x7fELF"),
+                ("linux-arm64", b"\x7fELF"),
+                ("macos-arm64", b"\xcf\xfa\xed\xfe"),
+                ("windows-x86_64", b"MZ"),
+            ]:
+                outp = ws / f"h3_{tgt}"
+                run_cmd(
+                    [self.terrane, "build", "h3_demo", "--native", "--no-verify", "--target", tgt, "-o", str(outp)],
+                    cwd=ws,
+                    timeout=120,
+                )
+                assert outp.read_bytes().startswith(magic), f"bad magic for {tgt}"
+
+            # Live HTTP/3 interop when openssl + HTTP3-capable curl are installed on host
+            has_openssl = shutil.which("openssl") is not None
+            curl_bin = shutil.which("curl")
+            has_h3_curl = False
+            if curl_bin:
+                cv = subprocess.run([curl_bin, "--version"], capture_output=True, text=True, timeout=10)
+                has_h3_curl = "HTTP3" in cv.stdout
+            if has_openssl:
+                cert = ws / "rsa.crt"
+                key = ws / "rsa.key"
+                subprocess.run(
+                    ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+                     "-keyout", str(key), "-out", str(cert), "-days", "1", "-subj", "/CN=localhost"],
+                    check=True, capture_output=True, timeout=30,
+                )
+                us = _sock.socket(_sock.AF_INET6, _sock.SOCK_DGRAM)
+                us.setsockopt(_sock.IPPROTO_IPV6, _sock.IPV6_V6ONLY, 0)
+                us.bind(("::", 0))
+                uport = us.getsockname()[1]
+                us.close()
+                proc = subprocess.Popen(
+                    [str(exe), "--port", str(uport), "--cert", str(cert), "--key", str(key)],
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=ws,
+                )
+                try:
+                    assert proc.stdout is not None
+                    banner = proc.stdout.readline().strip()
+                    assert banner == "H3_READY", f"h3_demo failed to start: {banner!r}"
+                    if has_h3_curl and curl_bin:
+                        r1 = subprocess.run(
+                            [curl_bin, "--http3-only", "-k", "-sS", f"https://127.0.0.1:{uport}/hello"],
+                            capture_output=True, timeout=15,
+                        )
+                        assert r1.returncode == 0 and r1.stdout == b"Hello from pure-Terrane HTTP/3!", (r1.returncode, r1.stdout, r1.stderr)
+                        payload = (b"terrane-h3-post-" * 256)[:4096]
+                        r2 = subprocess.run(
+                            [curl_bin, "--http3-only", "-k", "-sS", "--data-binary", "@-", f"https://127.0.0.1:{uport}/echo"],
+                            input=payload, capture_output=True, timeout=15,
+                        )
+                        assert r2.returncode == 0 and r2.stdout == payload, (r2.returncode, len(r2.stdout), r2.stderr)
+                        expected_big = bytes(65 + (i % 26) for i in range(307200))
+                        r3 = subprocess.run(
+                            [curl_bin, "--http3-only", "-k", "-sS", f"https://127.0.0.1:{uport}/big"],
+                            capture_output=True, timeout=20,
+                        )
+                        assert r3.returncode == 0 and r3.stdout == expected_big, (r3.returncode, len(r3.stdout), r3.stderr)
+                finally:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -32514,6 +32680,7 @@ Exercises lazy HWM zeroing and returns `0` on success.
             self.test_ext_query_graphql_and_odata,
             self.test_declarative_graphql_odata_codegen_and_http_companions,
             self.test_ktls_and_dual_stack_udp_sockets,
+            self.test_ext_quic_h3_server,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:
