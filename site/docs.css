@@ -361,6 +361,73 @@
   margin-bottom: 0;
 }
 
+/* Slipform 1.1 GFM callouts, task lists & footnotes */
+.docs-prose aside.callout {
+  margin: 1.2rem 0 1.4rem;
+  padding: 13px 16px;
+  border-left: 3px solid var(--accent);
+  background: var(--paper-surface);
+  border-radius: 0 var(--radius) var(--radius) 0;
+  font-size: 0.96rem;
+}
+
+.docs-prose aside.callout .callout-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  margin-bottom: 6px;
+  color: var(--accent);
+}
+
+.docs-prose aside.callout.callout-tip { border-left-color: #2f855a; }
+.docs-prose aside.callout.callout-tip .callout-title { color: #2f855a; }
+.docs-prose aside.callout.callout-important { border-left-color: #6b46c1; }
+.docs-prose aside.callout.callout-important .callout-title { color: #6b46c1; }
+.docs-prose aside.callout.callout-warning { border-left-color: #b7791f; }
+.docs-prose aside.callout.callout-warning .callout-title { color: #b7791f; }
+.docs-prose aside.callout.callout-caution { border-left-color: #c53030; }
+.docs-prose aside.callout.callout-caution .callout-title { color: #c53030; }
+
+.docs-prose aside.callout p:last-child {
+  margin-bottom: 0;
+}
+
+.docs-prose li.task-item {
+  list-style: none;
+  margin-left: -1.25rem;
+}
+
+.docs-prose li.task-item input[type="checkbox"] {
+  margin-right: 0.45rem;
+  accent-color: var(--accent);
+}
+
+.docs-prose .footnote-ref a {
+  text-decoration: none;
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+}
+
+.docs-prose section.footnotes {
+  margin-top: 2rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--rule);
+  font-size: 0.88rem;
+  color: var(--ink-secondary);
+}
+
+.docs-prose .footnote-backref {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+  margin-left: 4px;
+}
+
 .docs-code-block {
   margin: 1.15rem 0 1.35rem;
   border: 1px solid var(--rule);
