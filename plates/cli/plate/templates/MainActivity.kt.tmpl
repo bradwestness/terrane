@@ -107,6 +107,8 @@ class MainActivity : Activity(), SensorEventListener {
         private const val EV_LOCATION = 15
         private const val EV_MEDIA_RESULT = 16
         private const val EV_SECURE_VALUE = 17
+        private const val EV_REFRESH = 18
+        private const val EV_INSETS = 19
 
         private const val CMD_LOAD_HTML = 1
         private const val CMD_EVAL_JS = 2
@@ -128,16 +130,23 @@ class MainActivity : Activity(), SensorEventListener {
         private const val CMD_LOCATION_ONCE = 18
         private const val CMD_CAMERA_CAPTURE = 19
         private const val CMD_PICK_PHOTO = 20
+        private const val CMD_NOTIFY_SCHEDULE = 21
+        private const val CMD_BADGE_SET = 22
+        private const val CMD_PICK_FILE = 23
+        private const val CMD_EXPORT_FILE = 24
 
         private const val RC_PERM_CAMERA = 4101
         private const val RC_PERM_LOCATION = 4102
         private const val RC_ACT_CAMERA = 4201
         private const val RC_ACT_PICK = 4202
+        private const val RC_ACT_PICK_FILE = 4203
     }
 
     inner class PaveBridge {
         @JavascriptInterface
         fun postMessage(token: String) { sendEvent(EV_ACTION, token.toByteArray(StandardCharsets.UTF_8)) }
+        @JavascriptInterface
+        fun triggerRefresh() { sendEvent(EV_REFRESH, ByteArray(0)) }
     }
 
     private fun mediaDir(): File = File(filesDir, "pave_media").apply { mkdirs() }
@@ -271,7 +280,49 @@ class MainActivity : Activity(), SensorEventListener {
             CMD_LOCATION_ONCE -> handleLocationOnce(payload)
             CMD_CAMERA_CAPTURE -> handleCameraCapture(payload)
             CMD_PICK_PHOTO -> handlePickPhoto(payload)
+            CMD_NOTIFY_SCHEDULE -> handleNotifySchedule(payload)
+            CMD_BADGE_SET -> handleBadgeSet(payload)
+            CMD_PICK_FILE -> handlePickFile(payload)
+            CMD_EXPORT_FILE -> handleExportFile(payload)
         }
+    }
+
+    private fun handleNotifySchedule(payload: ByteArray) {
+        if (payload.size < 9) return
+        val bb = ByteBuffer.wrap(payload).order(ByteOrder.LITTLE_ENDIAN)
+        val _id = bb.int
+        val delaySec = bb.int.coerceIn(0, 2592000)
+        val rest = payload.copyOfRange(8, payload.size)
+        val (t, b) = splitPair(rest)
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ postLocalNotification(t, b) }, delaySec * 1000L)
+    }
+
+    private fun handleBadgeSet(payload: ByteArray) {
+        val count = if (payload.size >= 4) ByteBuffer.wrap(payload).order(ByteOrder.LITTLE_ENDIAN).int.coerceIn(0, 9999) else 0
+        webView.evaluateJavascript("document.documentElement.dataset.paveBadge='$count';", null)
+    }
+
+    private fun handlePickFile(payload: ByteArray) {
+        val mime = if (payload.size > 4) String(payload, 4, payload.size - 4, StandardCharsets.UTF_8).ifEmpty { "*/*" } else "*/*"
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply { addCategory(Intent.CATEGORY_OPENABLE); type = mime }
+        try { startActivityForResult(intent, RC_ACT_PICK_FILE) } catch (_: Exception) {}
+    }
+
+    private fun handleExportFile(payload: ByteArray) {
+        val n1 = payload.indexOf(0.toByte())
+        if (n1 < 0) return
+        val n2 = (n1 + 1 until payload.size).firstOrNull { payload[it] == 0.toByte() } ?: return
+        val fname = String(payload, 0, n1, StandardCharsets.UTF_8).ifEmpty { "export.txt" }
+        val mime = String(payload, n1 + 1, n2 - n1 - 1, StandardCharsets.UTF_8).ifEmpty { "text/plain" }
+        val content = String(payload, n2 + 1, payload.size - n2 - 1, StandardCharsets.UTF_8)
+        val intent = Intent(Intent.ACTION_SEND).apply { type = mime; putExtra(Intent.EXTRA_TITLE, fname); putExtra(Intent.EXTRA_TEXT, content) }
+        try { startActivity(Intent.createChooser(intent, fname)) } catch (_: Exception) {}
+    }
+
+    private fun pushInsetsCss(topPx: Int, bottomPx: Int, kbdPx: Int) {
+        val js = "(()=>{const s=document.documentElement.style;s.setProperty('--pave-safe-top','${topPx}px');s.setProperty('--pave-safe-bottom','${bottomPx}px');s.setProperty('--pave-kbd-height','${kbdPx}px');})();"
+        webView.evaluateJavascript(js, null)
+        sendEvent(EV_INSETS, "$topPx,$bottomPx,$kbdPx".toByteArray(StandardCharsets.UTF_8))
     }
 
     private fun sendPermDenied(reqId: Int, name: String) {

@@ -6,7 +6,7 @@ Entrypoint for `terrane-net` (`serve`, `dev`, `fetch`, `outdated`, `update`, `au
 - Only: `alloc, io, fs, clock, net, http, proc`
 
 ## Dependencies
-- `std` (allow: `alloc, fs, clock, proc`)
+- `std` (allow: `alloc, fs, clock, net, proc`)
 - `cli/argv` (allow: `alloc`)
 - `cli/gen` (allow: `alloc`)
 - `cli/http` (allow: `alloc`)

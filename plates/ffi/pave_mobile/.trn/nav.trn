@@ -1,0 +1,120 @@
+; Pure, Z3-verified bounded mobile navigation stack (`ffi/pave_mobile/nav`).
+(module ffi/pave_mobile/nav
+  (use std/alloc/str_buf as sb)
+
+  (const NAV_MAX_DEPTH i64 32)
+
+  (struct MobileNav
+    (field depth i64)
+    (field offs buf)
+    (field lens buf)
+    (field text sb::StrBuf))
+
+  (fn mobile_nav_new
+    (params (ref root_route bytes))
+    (eff alloc)
+    (req (le (len root_route) 256))
+    (ens (eq (get result depth) 1))
+    (ret MobileNav)
+    (body
+      (let offs (alloc 32))
+      (let lens (alloc 32))
+      (let txt (call sb::str_buf_new 256))
+      (let r (select (gt (len root_route) 0) root_route "/"))
+      (do (call sb::str_buf_push_bytes txt r))
+      (store offs 0 0)
+      (store lens 0 (len r))
+      (ret (new MobileNav 1 offs lens txt))))
+
+  (fn mobile_nav_push
+    (params (mut nav MobileNav) (ref route bytes))
+    (eff alloc)
+    (req (le (len route) 256))
+    (ens (and (eq result (and (lt (old (get nav depth)) 32) (gt (len route) 0)))
+              (implies result (eq (get nav depth) (add (old (get nav depth)) 1)))
+              (implies (not result) (eq (get nav depth) (old (get nav depth))))))
+    (ret bool)
+    (body
+      (let d (get nav depth))
+      (if (or (ge d 32) (eq (len route) 0)) (then (ret false)))
+      (let txt (get nav text))
+      (let off (get txt count))
+      (do (call sb::str_buf_push_bytes txt route))
+      (store (get nav offs) d off)
+      (store (get nav lens) d (len route))
+      (set_field nav depth (add d 1))
+      (ret true)))
+
+  (fn mobile_nav_pop
+    (params (mut nav MobileNav))
+    (eff)
+    (ens (and (eq result (gt (old (get nav depth)) 1))
+              (implies result (eq (get nav depth) (sub (old (get nav depth)) 1)))
+              (implies (not result) (eq (get nav depth) (old (get nav depth))))))
+    (ret bool)
+    (body
+      (let d (get nav depth))
+      (if (le d 1) (then (ret false)))
+      (set_field nav depth (sub d 1))
+      (ret true)))
+
+  (fn mobile_nav_replace
+    (params (mut nav MobileNav) (ref route bytes))
+    (eff alloc)
+    (req (le (len route) 256))
+    (ens (and (eq result (gt (len route) 0)) (eq (get nav depth) (old (get nav depth)))))
+    (ret bool)
+    (body
+      (if (eq (len route) 0) (then (ret false)))
+      (let idx (sub (get nav depth) 1))
+      (let txt (get nav text))
+      (let off (get txt count))
+      (do (call sb::str_buf_push_bytes txt route))
+      (store (get nav offs) idx off)
+      (store (get nav lens) idx (len route))
+      (ret true)))
+
+  (fn mobile_nav_reset
+    (params (mut nav MobileNav) (ref route bytes))
+    (eff alloc)
+    (req (le (len route) 256))
+    (ens (eq (get nav depth) 1))
+    (ret unit)
+    (body
+      (let r (select (gt (len route) 0) route "/"))
+      (let txt (get nav text))
+      (do (call sb::str_buf_reset txt))
+      (do (call sb::str_buf_push_bytes txt r))
+      (store (get nav offs) 0 0)
+      (store (get nav lens) 0 (len r))
+      (set_field nav depth 1)
+      (ret unit)))
+
+  (fn mobile_nav_current
+    (params (ref nav MobileNav))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let idx (sub (get nav depth) 1))
+      (let off (load (get nav offs) idx))
+      (let ln (load (get nav lens) idx))
+      (let txt (get nav text))
+      (if (or (lt (get txt count) 0) (gt (get txt count) (len (get txt data)))) (then (ret "/")))
+      (let tb (call sb::str_buf_as_bytes txt))
+      (if (or (lt off 0) (lt ln 0) (gt off (len tb)) (gt ln (sub (len tb) off))) (then (ret "/")))
+      (ret (subslice_bytes tb off ln))))
+
+  (fn mobile_nav_depth
+    (params (ref nav MobileNav))
+    (eff)
+    (ens (and (eq result (get nav depth)) (ge result 1) (le result 32)))
+    (ret i64)
+    (body (ret (get nav depth))))
+
+  (fn mobile_nav_can_go_back
+    (params (ref nav MobileNav))
+    (eff)
+    (ens (eq result (gt (get nav depth) 1)))
+    (ret bool)
+    (body (ret (gt (get nav depth) 1))))
+)

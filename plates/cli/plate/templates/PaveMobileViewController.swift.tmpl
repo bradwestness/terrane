@@ -18,8 +18,10 @@ private let EV_SENSOR = 10
 private let EV_LOCATION = 11
 private let EV_MEDIA = 12
 private let EV_CLIPBOARD = 13
-private let EV_SECURE_VAL = 14
-private let EV_PERM_DENIED = 16
+private let EV_SECURE_VAL = 17
+private let EV_REFRESH = 18
+private let EV_INSETS = 19
+private let EV_PERM_DENIED = 11
 
 private let CMD_LOAD_HTML = 1
 private let CMD_EVAL_JS = 2
@@ -30,20 +32,24 @@ private let CMD_OPEN_URL = 6
 private let CMD_STATUS_BAR = 7
 private let CMD_SECURE_SET = 8
 private let CMD_BIOMETRIC_AUTH = 9
-private let CMD_ORIENTATION = 10
-private let CMD_KEEP_AWAKE = 11
-private let CMD_TORCH = 12
-private let CMD_CLIPBOARD_SET = 13
-private let CMD_CLIPBOARD_GET = 14
-private let CMD_SENSOR_SUB = 15
-private let CMD_SENSOR_UNSUB = 16
-private let CMD_LOCATION_ONCE = 17
-private let CMD_LOCATION_WATCH = 18
-private let CMD_LOCATION_STOP = 19
-private let CMD_CAMERA_CAPTURE = 20
-private let CMD_PICK_PHOTO = 21
-private let CMD_SECURE_GET = 22
-private let CMD_SECURE_DELETE = 23
+private let CMD_SECURE_GET = 10
+private let CMD_SECURE_DELETE = 11
+private let CMD_ORIENTATION = 12
+private let CMD_KEEP_AWAKE = 13
+private let CMD_TORCH = 14
+private let CMD_CLIPBOARD_SET = 15
+private let CMD_SENSOR_SUB = 16
+private let CMD_SENSOR_UNSUB = 17
+private let CMD_LOCATION_ONCE = 18
+private let CMD_CAMERA_CAPTURE = 19
+private let CMD_PICK_PHOTO = 20
+private let CMD_NOTIFY_SCHEDULE = 21
+private let CMD_BADGE_SET = 22
+private let CMD_PICK_FILE = 23
+private let CMD_EXPORT_FILE = 24
+private let CMD_CLIPBOARD_GET = 250
+private let CMD_LOCATION_WATCH = 251
+private let CMD_LOCATION_STOP = 252
 
 final class PaveMediaSchemeHandler: NSObject, WKURLSchemeHandler {
     let mediaDir: URL
@@ -105,11 +111,16 @@ final class PaveMobileViewController: UIViewController, WKScriptMessageHandler, 
         webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         webView.isOpaque = false
         webView.backgroundColor = .clear
+        let rc = UIRefreshControl()
+        rc.addTarget(self, action: #selector(onPullRefresh(_:)), for: .valueChanged)
+        webView.scrollView.refreshControl = rc
         view.addSubview(webView)
 
         locationMgr.delegate = self
         NotificationCenter.default.addObserver(self, selector: #selector(onPause), name: UIApplication.didEnterBackgroundNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(onResume), name: UIApplication.willEnterForegroundNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(onKeyboardChange(_:)), name: UIResponder.keyboardWillShowNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(onKeyboardHide(_:)), name: UIResponder.keyboardWillHideNotification, object: nil)
 
         startTerraneInProcess()
     }
@@ -331,9 +342,56 @@ final class PaveMobileViewController: UIViewController, WKScriptMessageHandler, 
             let picker = PHPickerViewController(configuration: pcfg)
             picker.delegate = self
             present(picker, animated: true)
+        case CMD_NOTIFY_SCHEDULE:
+            if data.count >= 9 {
+                let nid = Int(data[0]) | (Int(data[1]) << 8) | (Int(data[2]) << 16) | (Int(data[3]) << 24)
+                let delay = max(1, Int(data[4]) | (Int(data[5]) << 8) | (Int(data[6]) << 16) | (Int(data[7]) << 24))
+                let rest = String(data: data.subdata(in: 8..<data.count), encoding: .utf8) ?? ""
+                let parts = rest.split(separator: "\0", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+                let c = UNMutableNotificationContent()
+                c.title = parts.first ?? ""
+                c.body = parts.count > 1 ? parts[1] : ""
+                let trig = UNTimeIntervalNotificationTrigger(timeInterval: TimeInterval(delay), repeats: false)
+                UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "pave-\(nid)", content: c, trigger: trig), withCompletionHandler: nil)
+            }
+        case CMD_BADGE_SET:
+            let cnt = data.count >= 4 ? (Int(data[0]) | (Int(data[1]) << 8) | (Int(data[2]) << 16) | (Int(data[3]) << 24)) : 0
+            if #available(iOS 16.0, *) { UNUserNotificationCenter.current().setBadgeCount(max(0, cnt), withCompletionHandler: nil) }
+        case CMD_PICK_FILE:
+            let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.data, .text, .pdf])
+            present(picker, animated: true)
+        case CMD_EXPORT_FILE:
+            let parts = text.split(separator: "\0", maxSplits: 2, omittingEmptySubsequences: false).map(String.init)
+            if parts.count == 3 {
+                let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(parts[0].isEmpty ? "export.txt" : parts[0])
+                try? parts[2].write(to: tmp, atomically: true, encoding: .utf8)
+                present(UIActivityViewController(activityItems: [tmp], applicationActivities: nil), animated: true)
+            }
         default:
             break
         }
+    }
+
+    @objc private func onPullRefresh(_ sender: UIRefreshControl) {
+        sendEvent(EV_REFRESH, Data())
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { sender.endRefreshing() }
+    }
+
+    @objc private func onKeyboardChange(_ n: Notification) {
+        let h = Int((n.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect)?.height ?? 0)
+        pushInsetsCss(kbdPx: h)
+    }
+
+    @objc private func onKeyboardHide(_ n: Notification) {
+        pushInsetsCss(kbdPx: 0)
+    }
+
+    private func pushInsetsCss(kbdPx: Int) {
+        let topPx = Int(view.safeAreaInsets.top)
+        let botPx = Int(view.safeAreaInsets.bottom)
+        let js = "(()=>{const s=document.documentElement.style;s.setProperty('--pave-safe-top','\(topPx)px');s.setProperty('--pave-safe-bottom','\(botPx)px');s.setProperty('--pave-kbd-height','\(kbdPx)px');})();"
+        webView.evaluateJavaScript(js, completionHandler: nil)
+        sendEvent(EV_INSETS, Data("\(topPx),\(botPx),\(kbdPx)".utf8))
     }
 
     private func sendPermDenied(_ cap: String, _ rid: String) {
