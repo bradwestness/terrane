@@ -194,11 +194,36 @@
         (set i (add i 1)))
       (ret true)))
 
-  ; Compiles a value operand (`ident`, `ident.field`, `len(ident)`, `'str'`, `42`, `true`/`false`)
+  ; Finds top-level `,` outside quotes & parens in `src[s..e]`, returning its index or `-1`.
+  (fn find_top_comma
+    (params (ref src bytes) (val s i64) (val e i64))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len src))))
+    (ens (and (ge result -1) (le result e)))
+    (ret i64)
+    (body
+      (let_mut i s)
+      (let_mut dep 0)
+      (let_mut q 0)
+      (while (inv (and (ge i s) (le i e) (ge dep 0) (le dep 1024))) (decreases (sub e i)) (lt i e)
+        (let c (load_u8 src i))
+        (if (ne q 0)
+          (then
+            (if (and (eq c 92) (lt (add i 1) e)) (then (set i (add i 2)) (continue)))
+            (if (eq c q) (then (set q 0))))
+          (else
+            (if (or (eq c 34) (eq c 39)) (then (set q c))
+              (elif (eq c 40) (if (lt dep 1024) (then (set dep (add dep 1)))))
+              (elif (and (eq c 41) (gt dep 0)) (set dep (sub dep 1)))
+              (elif (and (eq dep 0) (eq c 44)) (ret i)))))
+        (set i (add i 1)))
+      (ret -1)))
+
+  ; Compiles an atomic value operand (`ident`, `ident.field`, `loop.{index,first,last}`, `len(...)`, `'str'`, `42`, `true`/`false`)
   ; into `out_sb` and writes `[kind, model_ts, model_tn]` into `kbox[0..3]`. Returns `""` or `[1, err]`.
-  (fn compile_val_expr
+  (fn compile_val_atom
     (params (ref src bytes) (val s0 i64) (val e0 i64) (ref pmeta buf) (val pcnt i64) (ref schema bytes)
-            (mut out_sb sb::StrBuf) (mut kbox buf))
+            (val loop_seq i64) (mut out_sb sb::StrBuf) (mut kbox buf))
     (eff alloc)
     (req (and (ge s0 0) (le s0 e0) (le e0 (len src)) (ge pcnt 0) (le pcnt 20)
               (ge (len pmeta) (mul pcnt PMETA_STRIDE)) (ge (len kbox) 3)
@@ -228,6 +253,31 @@
         (then (do (call sb::str_buf_push_bytes out_sb "true")) (store kbox 0 PK_BOOL) (ret "")))
       (if (call cur::slices_eq src a (sub b a) "false" 0 5)
         (then (do (call sb::str_buf_push_bytes out_sb "false")) (store kbox 0 PK_BOOL) (ret "")))
+      ; 3b. Loop metadata (`loop.index`/`@loop.index`, `loop.first`/`@loop.first`, `loop.last`/`@loop.last`)
+      (let la (select (eq c0 64) (add a 1) a))
+      (let ln (sub b la))
+      (if (or (call cur::slices_eq src la ln "loop.index" 0 10)
+              (call cur::slices_eq src la ln "loop.first" 0 10)
+              (call cur::slices_eq src la ln "loop.last" 0 9))
+        (then
+          (if (lt loop_seq 0)
+            (then (ret (call mk_err "loop.index/first/last is only valid inside an @each body"))))
+          (if (call cur::slices_eq src la ln "loop.index" 0 10)
+            (then
+              (do (call sb::str_buf_push_bytes out_sb "_li"))
+              (do (call sb::str_buf_push_i64 out_sb loop_seq))
+              (store kbox 0 PK_INT)
+              (ret "")))
+          (if (call cur::slices_eq src la ln "loop.first" 0 10)
+            (then
+              (do (call sb::str_buf_push_bytes out_sb "_lf"))
+              (do (call sb::str_buf_push_i64 out_sb loop_seq))
+              (store kbox 0 PK_BOOL)
+              (ret "")))
+          (do (call sb::str_buf_push_bytes out_sb "_ll"))
+          (do (call sb::str_buf_push_i64 out_sb loop_seq))
+          (store kbox 0 PK_BOOL)
+          (ret "")))
       ; 4. `len(ident)` or `len(ident.field)`
       (if (and (ge (sub b a) 5) (call cur::slices_eq src a 4 "len(" 0 4) (eq (load_u8 src (sub b 1)) 41))
         (then
@@ -312,6 +362,46 @@
       (store kbox 2 (load pmeta (add pb 4)))
       (ret "")))
 
+  ; Compiles a value expression, supporting `default(val, fallback)` over string/bytes atoms.
+  (fn compile_val_expr
+    (params (ref src bytes) (val s0 i64) (val e0 i64) (ref pmeta buf) (val pcnt i64) (ref schema bytes)
+            (val loop_seq i64) (mut out_sb sb::StrBuf) (mut kbox buf))
+    (eff alloc)
+    (req (and (ge s0 0) (le s0 e0) (le e0 (len src)) (ge pcnt 0) (le pcnt 20)
+              (ge (len pmeta) (mul pcnt PMETA_STRIDE)) (ge (len kbox) 3)
+              (ge (get out_sb count) 0) (le (get out_sb count) (len (get out_sb data)))))
+    (ens (and (ge (get out_sb count) 0) (le (get out_sb count) (len (get out_sb data)))))
+    (ret bytes)
+    (body
+      (let a (call skip_ws src s0 e0))
+      (let b (call trim_end_ws src a e0))
+      (if (and (ge (sub b a) 10) (call cur::slices_eq src a 8 "default(" 0 8) (eq (load_u8 src (sub b 1)) 41))
+        (then
+          (let cm (call find_top_comma src (add a 8) (sub b 1)))
+          (if (or (lt cm (add a 8)) (ge (add cm 1) (sub b 1)))
+            (then (ret (call mk_err "malformed default(val, fallback) expression"))))
+          (let s1 (call sb::str_buf_new 64)) (let k1 (alloc 3))
+          (let e1 (call compile_val_atom src (add a 8) cm pmeta pcnt schema loop_seq s1 k1))
+          (if (gt (len e1) 0) (then (ret e1)))
+          (let s2 (call sb::str_buf_new 64)) (let k2 (alloc 3))
+          (let e2 (call compile_val_atom src (add cm 1) (sub b 1) pmeta pcnt schema loop_seq s2 k2))
+          (if (gt (len e2) 0) (then (ret e2)))
+          (let fk1 (load k1 0)) (let fk2 (load k2 0))
+          (if (or (and (ne fk1 PK_BYTES) (ne fk1 PK_RAW)) (and (ne fk2 PK_BYTES) (ne fk2 PK_RAW)))
+            (then (ret (call mk_err "default(val, fallback) requires string/bytes operands"))))
+          (let t1 (call sb::str_buf_finish s1))
+          (let t2 (call sb::str_buf_finish s2))
+          (do (call sb::str_buf_push_bytes out_sb "(select (gt (len "))
+          (do (call sb::str_buf_push_bytes out_sb t1))
+          (do (call sb::str_buf_push_bytes out_sb ") 0) "))
+          (do (call sb::str_buf_push_bytes out_sb t1))
+          (do (call sb::str_buf_push_u8 out_sb 32))
+          (do (call sb::str_buf_push_bytes out_sb t2))
+          (do (call sb::str_buf_push_u8 out_sb 41))
+          (store kbox 0 PK_BYTES) (store kbox 1 0) (store kbox 2 0)
+          (ret "")))
+      (ret (call compile_val_atom src a b pmeta pcnt schema loop_seq out_sb kbox))))
+
   ; Finds a top-level two-char or one-char operator outside quotes & parens.
   ; `mode=0`: `||`, `mode=1`: `&&`, `mode=2`: comparison (`==`, `!=`, `<=`, `>=`, `<`, `>`).
   ; Writes `[op_pos, op_len, op_code]` into `op_out[0..3]`. Returns `true` if found.
@@ -358,7 +448,7 @@
 
   (fn compile_atom_cond
     (params (ref src bytes) (val s0 i64) (val e0 i64) (ref pmeta buf) (val pcnt i64) (ref schema bytes)
-            (mut out_sb sb::StrBuf))
+            (val loop_seq i64) (mut out_sb sb::StrBuf))
     (eff alloc)
     (req (and (ge s0 0) (le s0 e0) (le e0 (len src)) (ge pcnt 0) (le pcnt 20)
               (ge (len pmeta) (mul pcnt PMETA_STRIDE))
@@ -380,10 +470,10 @@
           (let op_p (load op_out 0)) (let op_l (load op_out 1)) (let op_c (load op_out 2))
           (if (or (lt op_p a) (gt op_p b) (lt op_l 1) (gt op_l 2) (gt (add op_p op_l) b)) (then (ret (call mk_err "malformed comparison expression"))))
           (let l_sb (call sb::str_buf_new 64)) (let lk (alloc 3))
-          (let le_ (call compile_val_expr src a op_p pmeta pcnt schema l_sb lk))
+          (let le_ (call compile_val_expr src a op_p pmeta pcnt schema loop_seq l_sb lk))
           (if (gt (len le_) 0) (then (ret le_)))
           (let r_sb (call sb::str_buf_new 64)) (let rk (alloc 3))
-          (let re_ (call compile_val_expr src (add op_p op_l) b pmeta pcnt schema r_sb rk))
+          (let re_ (call compile_val_expr src (add op_p op_l) b pmeta pcnt schema loop_seq r_sb rk))
           (if (gt (len re_) 0) (then (ret re_)))
           (let lkind (load lk 0)) (let rkind (load rk 0))
           (let ltxt (call sb::str_buf_finish l_sb))
@@ -416,7 +506,7 @@
             (else (ret (call mk_err "incompatible types in comparison expression")))))
         (else
           (let v_sb (call sb::str_buf_new 64)) (let vk (alloc 3))
-          (let ve_ (call compile_val_expr src a b pmeta pcnt schema v_sb vk))
+          (let ve_ (call compile_val_expr src a b pmeta pcnt schema loop_seq v_sb vk))
           (if (gt (len ve_) 0) (then (ret ve_)))
           (let kind (load vk 0))
           (let vtxt (call sb::str_buf_finish v_sb))
@@ -451,7 +541,7 @@
 
   (fn compile_and_cond
     (params (ref src bytes) (val s i64) (val e i64) (ref pmeta buf) (val pcnt i64) (ref schema bytes)
-            (mut out_sb sb::StrBuf))
+            (val loop_seq i64) (mut out_sb sb::StrBuf))
     (eff alloc)
     (req (and (ge s 0) (le s e) (le e (len src)) (ge pcnt 0) (le pcnt 20)
               (ge (len pmeta) (mul pcnt PMETA_STRIDE))
@@ -461,7 +551,7 @@
     (body
       (let op_out (alloc 3))
       (if (not (call find_top_op src s e 1 op_out))
-        (then (ret (call compile_atom_cond src s e pmeta pcnt schema out_sb))))
+        (then (ret (call compile_atom_cond src s e pmeta pcnt schema loop_seq out_sb))))
       (do (call sb::str_buf_push_bytes out_sb "(and"))
       (let_mut pos s)
       (while (inv (and (ge pos s) (le pos e) (ge (get out_sb count) 0) (le (get out_sb count) (len (get out_sb data)))))
@@ -471,11 +561,11 @@
           (then
             (let p (load op_out 0))
             (if (or (lt p pos) (gt p e) (gt (add p 2) e)) (then (ret (call mk_err "malformed && expression"))))
-            (let err (call compile_atom_cond src pos p pmeta pcnt schema out_sb))
+            (let err (call compile_atom_cond src pos p pmeta pcnt schema loop_seq out_sb))
             (if (gt (len err) 0) (then (ret err)))
             (set pos (add p 2)))
           (else
-            (let err (call compile_atom_cond src pos e pmeta pcnt schema out_sb))
+            (let err (call compile_atom_cond src pos e pmeta pcnt schema loop_seq out_sb))
             (if (gt (len err) 0) (then (ret err)))
             (set pos e))))
       (do (call sb::str_buf_push_u8 out_sb 41))
@@ -483,7 +573,7 @@
 
   (fn compile_cond_expr
     (params (ref src bytes) (val s i64) (val e i64) (ref pmeta buf) (val pcnt i64) (ref schema bytes)
-            (mut out_sb sb::StrBuf))
+            (val loop_seq i64) (mut out_sb sb::StrBuf))
     (eff alloc)
     (req (and (ge s 0) (le s e) (le e (len src)) (ge pcnt 0) (le pcnt 20)
               (ge (len pmeta) (mul pcnt PMETA_STRIDE))
@@ -493,7 +583,7 @@
     (body
       (let op_out (alloc 3))
       (if (not (call find_top_op src s e 0 op_out))
-        (then (ret (call compile_and_cond src s e pmeta pcnt schema out_sb))))
+        (then (ret (call compile_and_cond src s e pmeta pcnt schema loop_seq out_sb))))
       (do (call sb::str_buf_push_bytes out_sb "(or"))
       (let_mut pos s)
       (while (inv (and (ge pos s) (le pos e) (ge (get out_sb count) 0) (le (get out_sb count) (len (get out_sb data)))))
@@ -503,11 +593,11 @@
           (then
             (let p (load op_out 0))
             (if (or (lt p pos) (gt p e) (gt (add p 2) e)) (then (ret (call mk_err "malformed || expression"))))
-            (let err (call compile_and_cond src pos p pmeta pcnt schema out_sb))
+            (let err (call compile_and_cond src pos p pmeta pcnt schema loop_seq out_sb))
             (if (gt (len err) 0) (then (ret err)))
             (set pos (add p 2)))
           (else
-            (let err (call compile_and_cond src pos e pmeta pcnt schema out_sb))
+            (let err (call compile_and_cond src pos e pmeta pcnt schema loop_seq out_sb))
             (if (gt (len err) 0) (then (ret err)))
             (set pos e))))
       (do (call sb::str_buf_push_u8 out_sb 41))
@@ -515,7 +605,7 @@
 
   (fn emit_mustache_expr
     (params (ref src bytes) (val fmt i64) (val vs i64) (val ve i64) (ref pmeta buf) (val pcnt i64)
-            (ref schema bytes) (val is_url bool) (mut body_sb sb::StrBuf))
+            (ref schema bytes) (val loop_seq i64) (val is_url bool) (mut body_sb sb::StrBuf))
     (eff alloc)
     (req (and (ge vs 0) (le vs ve) (le ve (len src)) (ge pcnt 0) (le pcnt 20)
               (ge (len pmeta) (mul pcnt PMETA_STRIDE))
@@ -524,7 +614,7 @@
     (ret bytes)
     (body
       (let e_sb (call sb::str_buf_new 64)) (let kbox (alloc 3))
-      (let err (call compile_val_expr src vs ve pmeta pcnt schema e_sb kbox))
+      (let err (call compile_val_expr src vs ve pmeta pcnt schema loop_seq e_sb kbox))
       (if (gt (len err) 0) (then (ret err)))
       (let kind (load kbox 0))
       (let expr (call sb::str_buf_finish e_sb))
@@ -569,7 +659,7 @@
             (mut body_sb sb::StrBuf) (mut lit_sb sb::StrBuf) (mut hstate buf) (mut ctrl buf))
     (eff alloc)
     (req (and (ge pos 0) (lt pos (len src)) (ge pcnt 0) (le pcnt 20)
-              (ge (len pmeta) (mul pcnt PMETA_STRIDE)) (ge (len hstate) 8) (ge (len ctrl) 5)
+              (ge (len pmeta) (mul pcnt PMETA_STRIDE)) (ge (len hstate) 8) (ge (len ctrl) 6)
               (ge (get body_sb count) 0) (le (get body_sb count) (len (get body_sb data)))
               (ge (get lit_sb count) 0) (le (get lit_sb count) (len (get lit_sb data)))))
     (ens (and (ge (get body_sb count) 0) (le (get body_sb count) (len (get body_sb data)))
@@ -615,7 +705,7 @@
           (let ia (load sp2 0)) (let ib (load sp2 1))
           (if (or (lt ia 0) (lt ib ia) (gt ib end)) (then (ret (call mk_err "malformed @checked/@selected"))))
           (let csb (call sb::str_buf_new 64))
-          (let cerr (call compile_cond_expr src ia ib pmeta pcnt schema csb))
+          (let cerr (call compile_cond_expr src ia ib pmeta pcnt schema (load ctrl 5) csb))
           (if (gt (len cerr) 0) (then (ret cerr)))
           (do (call flush_lit body_sb lit_sb))
           (do (call sb::str_buf_push_bytes body_sb "      (if "))
@@ -631,7 +721,7 @@
           (let ia (load sp2 0)) (let ib (load sp2 1))
           (if (or (lt ia 0) (lt ib ia) (gt ib end)) (then (ret (call mk_err "malformed @json"))))
           (let vsb (call sb::str_buf_new 64)) (let vk (alloc 3))
-          (let verr (call compile_val_expr src ia ib pmeta pcnt schema vsb vk))
+          (let verr (call compile_val_expr src ia ib pmeta pcnt schema (load ctrl 5) vsb vk))
           (if (gt (len verr) 0) (then (ret verr)))
           (let kind (load vk 0))
           (let expr (call sb::str_buf_finish vsb))

@@ -155,6 +155,12 @@ module.exports = grammar({
         repeat($._node),
       ),
 
+    empty_clause: ($) =>
+      seq(
+        field("keyword", alias("@empty", $.directive_control)),
+        repeat($._node),
+      ),
+
     each_block: ($) =>
       seq(
         field("keyword", alias("@each", $.directive_control)),
@@ -164,6 +170,7 @@ module.exports = grammar({
         field("collection", $._expr),
         ")",
         repeat($._node),
+        optional($.empty_clause),
         field("end_keyword", alias("@endeach", $.directive_control)),
       ),
 

@@ -120,7 +120,7 @@
         },
         {
           "name": "keyword.control.tarmac",
-          "match": "@(?:else|endif|endeach)\\b"
+          "match": "@(?:else|empty|endif|endeach)\\b"
         }
       ]
     },
@@ -143,6 +143,14 @@
         "0": { "name": "punctuation.definition.template-expression.end.tarmac" }
       },
       "patterns": [
+        {
+          "name": "support.function.builtin.tarmac",
+          "match": "\\b(?:len|default)(?=\\s*\\()"
+        },
+        {
+          "name": "variable.language.loop.tarmac",
+          "match": "@?\\bloop\\.(?:index|first|last)\\b"
+        },
         {
           "name": "constant.language.boolean.tarmac",
           "match": "\\b(?:true|false)\\b"
