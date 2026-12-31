@@ -1,0 +1,23 @@
+; Native test suite for ext/testing/snapshot.
+(module ext/testing/tests/snapshot_suite
+  (use std/core/cursor as cur)
+  (use std/text/str as ts)
+  (use ext/testing/snapshot as snap)
+
+  (fn test_snapshot_normalize_compare_and_diff
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let ok1 (call snap::snapshot_compare "line1\nline2\n" "line1\r\nline2\r\n"))
+      (let ok2 (not (call snap::snapshot_compare "line1\nline2\n" "line1\nlineX\n")))
+      (let d_same (call snap::snapshot_unified_diff "t" "a\nb\n" "a\r\nb\r\n"))
+      (let ok3 (eq (len d_same) 0))
+      (let d_chg (call snap::snapshot_unified_diff "page.html" "<h1>Hi</h1>\n<p>Old</p>\n" "<h1>Hi</h1>\n<p>New</p>\n<p>Extra</p>\n"))
+      (let ok4 (and (call ts::contains d_chg "--- expected/page.html")
+                    (call ts::contains d_chg "+++ actual/page.html")
+                    (call ts::contains d_chg "-2 | <p>Old</p>")
+                    (call ts::contains d_chg "+2 | <p>New</p>")
+                    (call ts::contains d_chg "+3 | <p>Extra</p>")))
+      (ret (and ok1 ok2 ok3 ok4))))
+)

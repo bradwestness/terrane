@@ -1,0 +1,140 @@
+; Deterministic golden snapshot testing & unified diff (`ext/testing/snapshot`).
+(module ext/testing/snapshot
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/fs/file as fsf)
+  (use std/io/console as con)
+
+  (fn snapshot_normalize_lf
+    (params (ref src bytes))
+    (eff alloc)
+    (ens (le (len result) (len src)))
+    (ret bytes)
+    (body
+      (let n (len src))
+      (if (eq n 0) (then (ret (alloc_bytes 0))))
+      (let out (alloc_bytes n))
+      (let_mut i 0)
+      (let_mut w 0)
+      (while (inv (and (ge i 0) (le i n) (ge w 0) (le w i))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 src i))
+        (let next_i (add i 1))
+        (if (and (eq c 13) (lt next_i n) (eq (load_u8 src next_i) 10))
+          (then (set i next_i))
+          (else
+            (store_u8 out w c)
+            (set w (add w 1))
+            (set i next_i))))
+      (ret (subslice_bytes out 0 w))))
+
+  (fn snapshot_compare
+    (params (ref expected bytes) (ref actual bytes))
+    (eff alloc)
+    (ret bool)
+    (body
+      (let e (call snapshot_normalize_lf expected))
+      (let a (call snapshot_normalize_lf actual))
+      (ret (call cur::bytes_eq e a))))
+
+  (fn next_line_end
+    (params (ref s bytes) (val pos i64))
+    (eff)
+    (req (and (ge pos 0) (le pos (len s))))
+    (ens (and (ge result pos) (le result (len s))))
+    (ret i64)
+    (body
+      (let n (len s))
+      (let nl (call cur::index_of_byte s pos n 10))
+      (if (ge nl pos) (then (ret nl)))
+      (ret n)))
+
+  (fn push_diff_line
+    (params (mut o sb::StrBuf) (val pfx i64) (val line_no i64) (ref s bytes) (val st i64) (val en i64))
+    (eff alloc)
+    (req (and (ge st 0) (ge en st) (le en (len s))))
+    (ret unit)
+    (body
+      (do (call sb::str_buf_push_u8 o pfx))
+      (do (call sb::str_buf_push_i64 o line_no))
+      (do (call sb::str_buf_push_bytes o " | "))
+      (if (gt en st) (then (do (call sb::str_buf_push_slice o s st (sub en st)))))
+      (do (call sb::str_buf_push_u8 o 10))
+      (ret unit)))
+
+  (fn snapshot_unified_diff
+    (params (ref name bytes) (ref expected bytes) (ref actual bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let e (call snapshot_normalize_lf expected))
+      (let a (call snapshot_normalize_lf actual))
+      (if (call cur::bytes_eq e a) (then (ret (alloc_bytes 0))))
+      (let o (call sb::str_buf_new 256))
+      (do (call sb::str_buf_push_bytes o "--- expected/"))
+      (do (call sb::str_buf_push_bytes o name))
+      (do (call sb::str_buf_push_bytes o "\n+++ actual/"))
+      (do (call sb::str_buf_push_bytes o name))
+      (do (call sb::str_buf_push_u8 o 10))
+      (let en (len e))
+      (let an (len a))
+      (let_mut ep 0)
+      (let_mut ap 0)
+      (let_mut lno 1)
+      (let_mut steps 0)
+      (while (inv (and (ge ep 0) (le ep en) (ge ap 0) (le ap an) (ge lno 1) (le lno (add steps 1)) (ge steps 0) (le steps 4096)))
+             (decreases (sub 4096 steps))
+             (and (or (lt ep en) (lt ap an)) (lt steps 4096))
+        (let has_e (lt ep en))
+        (let has_a (lt ap an))
+        (let ee (select has_e (call next_line_end e ep) ep))
+        (let ae (select has_a (call next_line_end a ap) ap))
+        (if (and has_e has_a)
+          (then
+            (if (call cur::slices_eq e ep (sub ee ep) a ap (sub ae ap))
+              (then (do (call push_diff_line o 32 lno e ep ee)))
+              (else
+                (do (call push_diff_line o 45 lno e ep ee))
+                (do (call push_diff_line o 43 lno a ap ae)))))
+          (elif has_e
+            (do (call push_diff_line o 45 lno e ep ee)))
+          (else
+            (do (call push_diff_line o 43 lno a ap ae))))
+        (if has_e (then (set ep (select (lt ee en) (add ee 1) en))))
+        (if has_a (then (set ap (select (lt ae an) (add ae 1) an))))
+        (set lno (add lno 1))
+        (set steps (add steps 1)))
+      (ret (call sb::str_buf_finish o))))
+
+  (fn assert_snapshot_at
+    (params (ref path bytes) (ref actual bytes) (val update bool))
+    (eff alloc fs io)
+    (ret bool)
+    (body
+      (let norm_a (call snapshot_normalize_lf actual))
+      (if update
+        (then (ret (call fsf::write_bytes path norm_a))))
+      (if (not (call fsf::exists path))
+        (then
+          (do (host io.write_err "snapshot missing: "))
+          (do (host io.write_err path))
+          (do (host io.write_err " (re-run with UPDATE_SNAPSHOTS=1 to create)\n"))
+          (ret false)))
+      (let exp (call fsf::read_bytes path))
+      (if (call snapshot_compare exp norm_a) (then (ret true)))
+      (let diff (call snapshot_unified_diff path exp norm_a))
+      (do (host io.write_err "snapshot mismatch (re-run with UPDATE_SNAPSHOTS=1 to accept):\n"))
+      (do (host io.write_err diff))
+      (ret false)))
+
+  (fn assert_snapshot
+    (params (ref path bytes) (ref actual bytes))
+    (eff alloc fs io)
+    (ret bool)
+    (body
+      (let flag (call con::env_get "UPDATE_SNAPSHOTS"))
+      (let upd (or (call cur::bytes_eq flag "1")
+                   (call cur::bytes_eq flag "true")
+                   (call cur::bytes_eq flag "TRUE")
+                   (call cur::bytes_eq flag "yes")))
+      (ret (call assert_snapshot_at path actual upd))))
+)

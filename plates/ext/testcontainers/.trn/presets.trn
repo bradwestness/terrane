@@ -240,4 +240,45 @@
       (let s2 (call tc::tc_spec_with_env s1 "STRATA_IN_MEMORY" "true"))
       (let s3 (call tc::tc_spec_with_env s2 "STRATA_NODE_ID" "emulator-1"))
       (let s4 (call tc::tc_spec_with_env s3 "STRATA_ZONE" "local"))
-      (ret (call tc::tc_spec_with_wait_exec s4 "/usr/local/bin/strata-node\nhealthcheck" 60000)))))
+      (ret (call tc::tc_spec_with_wait_exec s4 "/usr/local/bin/strata-node\nhealthcheck" 60000))))
+
+  (fn tc_mailpit_spec
+    (params)
+    (eff alloc)
+    (ens (and (eq (get result exposed_port) 1025) (eq (get result wait_kind) 1)))
+    (ret tc::ContainerSpec)
+    (body
+      (let s0 (call tc::tc_spec_new "docker.io/axllent/mailpit:latest" 1025))
+      (let s1 (call tc::tc_spec_with_label s0 "mailpit"))
+      (ret (call tc::tc_spec_with_wait_log s1 "accessible via" 60000))))
+
+  (fn tc_otel_collector_spec
+    (params)
+    (eff alloc)
+    (ens (and (eq (get result exposed_port) 4318) (eq (get result wait_kind) 1)))
+    (ret tc::ContainerSpec)
+    (body
+      (let s0 (call tc::tc_spec_new "docker.io/otel/opentelemetry-collector-contrib:latest" 4318))
+      (let s1 (call tc::tc_spec_with_label s0 "otel-collector"))
+      (ret (call tc::tc_spec_with_wait_log s1 "Everything is ready" 60000))))
+
+  (fn tc_jaeger_spec
+    (params)
+    (eff alloc)
+    (ens (and (eq (get result exposed_port) 16686) (eq (get result wait_kind) 1)))
+    (ret tc::ContainerSpec)
+    (body
+      (let s0 (call tc::tc_spec_new "docker.io/jaegertracing/all-in-one:latest" 16686))
+      (let s1 (call tc::tc_spec_with_label s0 "jaeger"))
+      (let s2 (call tc::tc_spec_with_env s1 "COLLECTOR_OTLP_ENABLED" "true"))
+      (ret (call tc::tc_spec_with_wait_log s2 "Starting HTTP server" 60000))))
+
+  (fn tc_azurite_spec
+    (params)
+    (eff alloc)
+    (ens (and (eq (get result exposed_port) 10000) (eq (get result wait_kind) 1)))
+    (ret tc::ContainerSpec)
+    (body
+      (let s0 (call tc::tc_spec_new "mcr.microsoft.com/azure-storage/azurite:latest" 10000))
+      (let s1 (call tc::tc_spec_with_label s0 "azurite"))
+      (ret (call tc::tc_spec_with_wait_log s1 "Azurite Blob service is successfully listening" 60000)))))

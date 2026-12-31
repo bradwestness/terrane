@@ -34956,6 +34956,65 @@ Exercises lazy HWM zeroing and returns `0` on success.
             r = run_cmd([str(out_bin)], cwd=d)
             assert r.stdout == b"CFG_LOG_OK", r.stdout
 
+    def test_ext_testing_snapshots_and_extra_testcontainers_presets(self) -> None:
+        v1 = run_cmd([self.terrane, "verify", "plates/ext/testing"], cwd=self.repo_root)
+        assert b"1/1 spec(s) passed" in v1.stdout, v1.stdout
+        t1 = run_cmd([self.terrane, "test", "plates/ext/testing"], cwd=self.repo_root)
+        assert b"1/1 test suite(s) passed" in t1.stdout, t1.stdout
+        v2 = run_cmd([self.terrane, "verify", "plates/ext/testcontainers"], cwd=self.repo_root)
+        assert b"3/3 spec(s) passed" in v2.stdout, v2.stdout
+        t2 = run_cmd([self.terrane, "test", "plates/ext/testcontainers"], cwd=self.repo_root)
+        assert b"1/1 test suite(s) passed" in t2.stdout, t2.stdout
+
+        # Live golden snapshot workflow: missing -> UPDATE_SNAPSHOTS=1 create -> match -> mismatch diff
+        with tempfile.TemporaryDirectory(prefix="trn_snap_live_") as td:
+            d = Path(td)
+            (d / ".trn").mkdir()
+            (d / "_plate.trn.v.md").write_text(
+                "# snap_live_demo\n\n## Permissions\n- Only: `alloc, fs, io`\n\n"
+                "## Dependencies\n- `std` (allow: `alloc, fs, io`)\n- `ext/testing` (allow: `alloc, fs, io`)\n\n"
+                "## Entrypoint\n- `main`\n\n## Limits\n- Wasm size: <= 128 KB\n- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (d / "main.trn.v.md").write_text(
+                "# snap_live_demo/main\n\n## Permissions\n- Only: `alloc, fs, io`\n\n"
+                "## Dependencies\n- `std` (allow: `alloc, fs, io`)\n- `ext/testing` (allow: `alloc, fs, io`)\n\n"
+                "## Behavior\n\n### `main() -> int`\n- Returns `result >= 0`\n- Unchecked: `live snapshot test`\n",
+                encoding="utf-8",
+            )
+            (d / ".trn" / "main.trn").write_text(
+                "(module snap_live_demo/main\n"
+                "  (use std/cli/args as cli)\n"
+                "  (use ext/testing/snapshot as snap)\n"
+                "  (fn main (params) (eff alloc fs io) (ens (ge result 0)) (ret i64) (body\n"
+                "    (let payload (call cli::option_str (host io.args) \"--val\" \"\" \"line1\\nline2\\n\"))\n"
+                "    (let ok (call snap::assert_snapshot \"golden.snap\" payload))\n"
+                "    (ret (select ok 0 1)))))\n",
+                encoding="utf-8",
+            )
+            out_bin = d / exe("snap_live_demo")
+            run_cmd([self.terrane, "build", ".", "--native", "--no-verify", "--plates-dir", str(self.repo_root / "plates"), "-o", str(out_bin)], cwd=d)
+
+            # 1. Missing golden fails cleanly with UPDATE_SNAPSHOTS=1 hint
+            r_miss = subprocess.run([str(out_bin)], cwd=d, capture_output=True, timeout=30)
+            assert r_miss.returncode == 1 and b"UPDATE_SNAPSHOTS=1" in r_miss.stderr, r_miss.stderr
+
+            # 2. UPDATE_SNAPSHOTS=1 creates golden.snap and passes
+            env_upd = dict(os.environ)
+            env_upd["UPDATE_SNAPSHOTS"] = "1"
+            r_upd = subprocess.run([str(out_bin)], cwd=d, env=env_upd, capture_output=True, timeout=30)
+            assert r_upd.returncode == 0, r_upd.stderr
+            assert (d / "golden.snap").read_text(encoding="utf-8") == "line1\nline2\n"
+
+            # 3. Normal run with matching CRLF output passes
+            env_norm = {k: v for k, v in os.environ.items() if k != "UPDATE_SNAPSHOTS"}
+            r_ok = subprocess.run([str(out_bin), "--val", "line1\r\nline2\r\n"], cwd=d, env=env_norm, capture_output=True, timeout=30)
+            assert r_ok.returncode == 0, r_ok.stderr
+
+            # 4. Normal run with drifted output fails with unified diff
+            r_bad = subprocess.run([str(out_bin), "--val", "line1\nline2-changed\n"], cwd=d, env=env_norm, capture_output=True, timeout=30)
+            assert r_bad.returncode == 1 and b"-2 | line2" in r_bad.stderr and b"+2 | line2-changed" in r_bad.stderr, r_bad.stderr
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -35127,6 +35186,7 @@ Exercises lazy HWM zeroing and returns `0` on success.
             self.test_ext_sql_query_builder_and_cross_dialect_migrate,
             self.test_resilience_bulkhead_http_ratelimit_and_client_qol,
             self.test_config_parsers_dump_and_log_scoped_sampler,
+            self.test_ext_testing_snapshots_and_extra_testcontainers_presets,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:
