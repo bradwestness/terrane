@@ -54,7 +54,8 @@
     (field static_dir bytes)
     (field db_url bytes)
     (field db_max_conn i64)
-    (field stop_flag at::AtomicI64))
+    (field stop_flag at::AtomicI64)
+    (field ktls_state at::AtomicI64))
 
   (struct WorkerArg
     (field shared ServerShared)

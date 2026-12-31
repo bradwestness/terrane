@@ -44,6 +44,28 @@ Verifies the 16-byte Poly1305 tag in constant time and decrypts a TLS 1.3 record
 - When `rlen < 17`, returns `result == -1`
 - Returns `result == -1 or result >= 0`
 
+### `chacha_aead_seal_inplace(sc: AeadScratch, key: bytes, key_off: int, iv: bytes, iv_off: int, seq: int, aad_len: int, pt_len: int) -> int`
+
+Encrypts `sc.io_buf[aad_len..aad_len+pt_len]` in place under ChaCha20-Poly1305 with nonce `iv ^ seq` and associated data `sc.io_buf[0..aad_len]`, appends the 16-byte Poly1305 tag at `sc.io_buf[aad_len+pt_len..+16]`, and returns total length (`aad_len + pt_len + 16`) or `-1` on bounds failure — zero heap allocations.
+
+- Given `key_off >= 0 and len(key) >= 32 and key_off <= len(key) - 32 and iv_off >= 0 and len(iv) >= 12 and iv_off <= len(iv) - 12 and aad_len >= 0 and aad_len <= 64 and pt_len >= 0 and pt_len <= 16384`
+- Returns `result == -1 or (result >= 16 and result <= len(sc.io_buf))`
+
+### `chacha_aead_open_inplace(sc: AeadScratch, key: bytes, key_off: int, iv: bytes, iv_off: int, seq: int, aad_len: int, ct_len: int) -> int`
+
+Verifies the 16-byte Poly1305 tag at `sc.io_buf[aad_len+ct_len-16..+16]` in constant time over associated data `sc.io_buf[0..aad_len]` and ciphertext `sc.io_buf[aad_len..aad_len+ct_len-16]`, decrypts the plaintext in place at `sc.io_buf[aad_len..aad_len+ct_len-16]`, and returns `ct_len - 16` or `-1` on authentication/bounds failure — zero heap allocations.
+
+- Given `key_off >= 0 and len(key) >= 32 and key_off <= len(key) - 32 and iv_off >= 0 and len(iv) >= 12 and iv_off <= len(iv) - 12 and aad_len >= 0 and aad_len <= 64 and ct_len >= 0 and ct_len <= 16645`
+- When `ct_len < 16`, returns `result == -1`
+- Returns `result == -1 or result >= 0`
+
+### `chacha_hp_mask_buf(sc: AeadScratch, hp_key: bytes, hp_off: int, pkt: bytes, sample_off: int) -> bool`
+
+Computes the RFC 9001 ChaCha20 QUIC header-protection mask for the 16-byte sample at `pkt[sample_off..sample_off+16]` into `sc.ks[0..5]` with zero heap allocations.
+
+- Given `hp_off >= 0 and len(hp_key) >= 32 and hp_off <= len(hp_key) - 32 and sample_off >= 0 and len(pkt) >= 16 and sample_off <= len(pkt) - 16`
+- Returns `result == (len(sc.init) >= 16 and len(sc.st) >= 16 and len(sc.ks) >= 64 and len(sc.nonce) >= 12)`
+
 ### `chacha20_block(key: bytes, counter: int, nonce: bytes) -> bytes`
 
 Computes a single 64-byte RFC 8439 ChaCha20 keystream block for 32-byte `key`, 32-bit `counter`,

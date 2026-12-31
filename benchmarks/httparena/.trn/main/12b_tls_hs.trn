@@ -7,6 +7,7 @@
   (use ext/tls/keyschedule as ks)
   (use std/crypto/rsa_sign as rsas)
   (use std/crypto/chacha20 as aead)
+  (use std/async/atomic as at)
 
   (fn tls_store_slot_key
     (params (mut kbuf bytes) (mut ivbuf bytes) (val slot i64) (ref key bytes) (ref iv bytes))
@@ -53,7 +54,7 @@
   ; Entire handshake runs inside `arena_scope` with zero permanent heap retention!
   (fn tls_handle_client_hello_into
     (params (mut tp TlsPool) (val slot i64) (val ch_off i64) (val ch_len i64) (ref sh ServerShared))
-    (eff alloc rng)
+    (eff alloc async rng)
     (req (and (ge slot 0) (lt slot TLS_MAX_SLOTS) (ge ch_off 0) (ge ch_len 48) (le ch_len 16645)
               (le ch_off (len (get tp ct_buf))) (le ch_len (sub (len (get tp ct_buf)) ch_off))))
     (ens (and (ge result 0) (le result (len (get tp wire_tmp)))))
@@ -63,6 +64,7 @@
               (ge slot (len (get tp cli_seq))) (ge slot (len (get tp srv_seq)))
               (ge slot (len (get tp cfin_len))) (ge slot (len (get tp hrr_hlen))))
         (then (ret 0)))
+      (let prefer_aes (ge (call at::atomic_load (get sh ktls_state)) 0))
       (let_mut out_wl 0)
       (let_mut need_full false)
       (arena_scope
@@ -71,7 +73,7 @@
         (if (eq (load_u8 ch_msg 0) 1)
           (then
             (let ch_body (subslice_bytes ch_msg 4 (sub ch_len 4)))
-            (let pch (call tls_parse_client_hello ch_body (get tp alpn)))
+            (let pch (call tls_parse_client_hello ch_body (get tp alpn) prefer_aes))
             (if (and (get pch ok) (le (len (get pch sess_id)) 32))
               (then
                 (let cs (get pch cs))
@@ -103,7 +105,7 @@
 
   (fn tls_finish_full_hs
     (params (mut tp TlsPool) (val slot i64) (val ch_off i64) (val ch_len i64) (ref sh ServerShared))
-    (eff alloc rng)
+    (eff alloc async rng)
     (req (and (ge slot 0) (lt slot TLS_MAX_SLOTS) (ge ch_off 0) (ge ch_len 48) (le ch_len 16645)
               (le ch_off (len (get tp ct_buf))) (le ch_len (sub (len (get tp ct_buf)) ch_off))
               (lt slot (len (get tp state))) (lt slot (len (get tp cipher)))
@@ -112,6 +114,7 @@
     (ens (and (ge result 0) (le result (len (get tp wire_tmp)))))
     (ret i64)
     (body
+      (let prefer_aes (ge (call at::atomic_load (get sh ktls_state)) 0))
       (let_mut out_wl 0)
       (let st0 (load (get tp state) slot))
       (let ko (mul slot 32))
@@ -119,7 +122,7 @@
       (arena_scope
         (let ch_msg (alloc_bytes ch_len))
         (copy_bytes ch_msg 0 (get tp ct_buf) ch_off ch_len)
-        (let pch (call tls_parse_client_hello (subslice_bytes ch_msg 4 (sub ch_len 4)) (get tp alpn)))
+        (let pch (call tls_parse_client_hello (subslice_bytes ch_msg 4 (sub ch_len 4)) (get tp alpn) prefer_aes))
         (let cs (get pch cs))
         (let srv_priv (call rng::random_bytes 32))
         (let srv_rand (call rng::random_bytes 32))

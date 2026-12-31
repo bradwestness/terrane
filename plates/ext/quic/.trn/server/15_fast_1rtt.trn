@@ -1,0 +1,249 @@
+; Zero-allocation ChaCha20-Poly1305 1-RTT packet seal/open and TX frame coalescing (`ext/quic/server`).
+(module ext/quic/server
+  (use std/crypto/chacha20 as chacha)
+  (use std/net/udp as udp)
+  (use ext/quic/codec as qc)
+
+  (const COALESCE_MAX i64 1188)
+
+  ; Zero-allocation ChaCha20 1-RTT short-packet unprotect + AEAD open into `srv.pl_buf[0..result)`.
+  ; Falls back to `open_rx_pkt_scoped` for non-ChaCha20 cipher suites (AES-128-GCM / AES-256-GCM).
+  (fn open_1rtt_fast
+    (params (mut srv QuicServer) (val slot i64) (val off i64) (val dlen i64) (val lpn i64))
+    (eff alloc)
+    (req (and (ge slot 0) (le slot 256) (ge off 0) (le off dlen) (le dlen 2048)))
+    (ens (and (ge result -1) (le result 2048)))
+    (ret i64)
+    (body
+      (let cs (call cm_get srv slot CM_CS))
+      (if (ne cs CS_CHACHA20)
+        (then (ret (call open_rx_pkt_scoped srv slot KSLOT_APP_C cs off dlen lpn 8))))
+      (let pn_off (add off 9))
+      (if (or (gt dlen (len (get srv rx_buf))) (lt (sub dlen pn_off) 20) (lt (len (get srv op_out)) 2))
+        (then (ret -1)))
+      (let kbase (add (mul slot KEY_STRIDE) (mul KSLOT_APP_C 76)))
+      (let key_off kbase)
+      (let iv_off (add kbase 32))
+      (let hp_off (add kbase 44))
+      (if (gt (add kbase 76) (len (get srv c_keys))) (then (ret -1)))
+      (if (not (call chacha::chacha_hp_mask_buf (get srv aead_sc) (get srv c_keys) hp_off (get srv rx_buf) (add pn_off 4)))
+        (then (ret -1)))
+      (if (lt (len (get (get srv aead_sc) ks)) 5) (then (ret -1)))
+      (let b0 (bxor (load_u8 (get srv rx_buf) off) (band (load_u8 (get (get srv aead_sc) ks) 0) 31)))
+      (let pn_len (add (band b0 3) 1))
+      (let ct_off (add pn_off pn_len))
+      (if (gt (add ct_off 16) dlen) (then (ret -1)))
+      (let hdr_len (sub ct_off off))
+      (let ct_len (sub dlen ct_off))
+      (if (or (gt hdr_len 64) (gt ct_len 2048) (gt (add hdr_len ct_len) (len (get (get srv aead_sc) io_buf))))
+        (then (ret -1)))
+      (copy_bytes (get (get srv aead_sc) io_buf) 0 (get srv rx_buf) off hdr_len)
+      (store_u8 (get (get srv aead_sc) io_buf) 0 b0)
+      (let_mut trunc_pn 0)
+      (let_mut pi 0)
+      (while (inv (and (ge pi 0) (le pi pn_len))) (decreases (sub pn_len pi)) (lt pi pn_len)
+        (let pb (bxor (load_u8 (get srv rx_buf) (add pn_off pi)) (load_u8 (get (get srv aead_sc) ks) (add 1 pi))))
+        (store_u8 (get (get srv aead_sc) io_buf) (add 9 pi) pb)
+        (set trunc_pn (bor (shl trunc_pn 8) pb))
+        (set pi (add pi 1)))
+      (copy_bytes (get (get srv aead_sc) io_buf) hdr_len (get srv rx_buf) ct_off ct_len)
+      (let full_pn (call qc::decode_pn lpn trunc_pn (mul pn_len 8)))
+      (let pt_len (call chacha::chacha_aead_open_inplace (get srv aead_sc) (get srv c_keys) key_off (get srv c_keys) iv_off full_pn hdr_len ct_len))
+      (if (or (lt pt_len 0) (gt pt_len 2048) (gt pt_len (len (get srv pl_buf)))
+              (gt (add hdr_len pt_len) (len (get (get srv aead_sc) io_buf))))
+        (then (ret -1)))
+      (if (gt pt_len 0) (then (copy_bytes (get srv pl_buf) 0 (get (get srv aead_sc) io_buf) hdr_len pt_len)))
+      (store (get srv op_out) 0 full_pn)
+      (store (get srv op_out) 1 dlen)
+      (ret pt_len)))
+
+  ; Zero-allocation ChaCha20 1-RTT short-packet seal + header-protect + UDP sendto over `srv.tx_pkt_buf[0..plen)`.
+  ; Falls back to `send_short_pkt_tx_buf` for non-ChaCha20 cipher suites.
+  (fn seal_send_1rtt_tx_buf
+    (params (mut srv QuicServer) (val slot i64) (val plen i64) (val now_ms i64))
+    (eff alloc net)
+    (req (and (ge slot 0) (le slot 256) (ge plen 0)))
+    (ret unit)
+    (body
+      (if (or (eq plen 0) (gt plen (len (get srv tx_pkt_buf)))) (then (ret unit)))
+      (let cs (call cm_get srv slot CM_CS))
+      (let pn (call cm_get srv slot CM_APP_TX_PN))
+      (if (or (lt pn 0) (ge pn 1073741824)) (then (ret unit)))
+      (if (or (ne cs CS_CHACHA20) (gt plen 1360))
+        (then
+          (do (call send_short_pkt_tx_buf srv slot plen now_ms))
+          (ret unit)))
+      (let ccid_l0 (call cm_get srv slot CM_CCID_LEN))
+      (let ccid_l (select (and (ge ccid_l0 0) (le ccid_l0 20)) ccid_l0 0))
+      (let cbase (mul slot CID_STRIDE))
+      (let kbase (add (mul slot KEY_STRIDE) (mul KSLOT_APP_S 76)))
+      (let pbase (mul slot 18))
+      (let pn_len (select (lt pn 32768) 2 4))
+      (let min_pt (select (eq pn_len 2) 2 1))
+      (let pt_len (select (lt plen min_pt) min_pt plen))
+      (let pn_off (add 1 ccid_l))
+      (let aad_len (add pn_off pn_len))
+      (let total_est (add (add aad_len pt_len) 16))
+      (if (or (gt (add cbase CID_STRIDE) (len (get srv c_cids)))
+              (gt (add kbase 76) (len (get srv c_keys)))
+              (gt (add pbase 18) (len (get srv c_peer)))
+              (lt (len (get srv tx_peer_buf)) 18)
+              (gt total_est (len (get (get srv aead_sc) io_buf))))
+        (then (ret unit)))
+      (store_u8 (get (get srv aead_sc) io_buf) 0 (bor 64 (sub pn_len 1)))
+      (if (gt ccid_l 0) (then (copy_bytes (get (get srv aead_sc) io_buf) 1 (get srv c_cids) (add cbase 20) ccid_l)))
+      (if (eq pn_len 2)
+        (then
+          (store_u8 (get (get srv aead_sc) io_buf) pn_off (band (shr_u pn 8) 255))
+          (store_u8 (get (get srv aead_sc) io_buf) (add pn_off 1) (band pn 255)))
+        (else
+          (store_u8 (get (get srv aead_sc) io_buf) pn_off (band (shr_u pn 24) 255))
+          (store_u8 (get (get srv aead_sc) io_buf) (add pn_off 1) (band (shr_u pn 16) 255))
+          (store_u8 (get (get srv aead_sc) io_buf) (add pn_off 2) (band (shr_u pn 8) 255))
+          (store_u8 (get (get srv aead_sc) io_buf) (add pn_off 3) (band pn 255))))
+      (copy_bytes (get (get srv aead_sc) io_buf) aad_len (get srv tx_pkt_buf) 0 plen)
+      (if (gt pt_len plen) (then (store_u8 (get (get srv aead_sc) io_buf) (add aad_len plen) 0)))
+      (let wlen (call chacha::chacha_aead_seal_inplace (get srv aead_sc) (get srv c_keys) kbase (get srv c_keys) (add kbase 32) pn aad_len pt_len))
+      (if (or (lt wlen (add pn_off 20)) (gt wlen (len (get (get srv aead_sc) io_buf)))) (then (ret unit)))
+      (copy_bytes (get srv tx_peer_buf) 0 (get (get srv aead_sc) io_buf) (add pn_off 4) 16)
+      (if (not (call chacha::chacha_hp_mask_buf (get srv aead_sc) (get srv c_keys) (add kbase 44) (get srv tx_peer_buf) 0))
+        (then (ret unit)))
+      (if (or (lt (len (get (get srv aead_sc) ks)) 5)
+              (gt wlen (len (get (get srv aead_sc) io_buf)))
+              (gt (add pbase 18) (len (get srv c_peer)))
+              (lt (len (get srv tx_peer_buf)) 18))
+        (then (ret unit)))
+      (store_u8 (get (get srv aead_sc) io_buf) 0 (bxor (load_u8 (get (get srv aead_sc) io_buf) 0) (band (load_u8 (get (get srv aead_sc) ks) 0) 31)))
+      (let_mut hi 0)
+      (while (inv (and (ge hi 0) (le hi pn_len))) (decreases (sub pn_len hi)) (lt hi pn_len)
+        (store_u8 (get (get srv aead_sc) io_buf) (add pn_off hi) (bxor (load_u8 (get (get srv aead_sc) io_buf) (add pn_off hi)) (load_u8 (get (get srv aead_sc) ks) (add 1 hi))))
+        (set hi (add hi 1)))
+      (copy_bytes (get srv tx_peer_buf) 0 (get srv c_peer) pbase 18)
+      (let _s (call udp::sendto (get srv fd) (get (get srv aead_sc) io_buf) wlen (get srv tx_peer_buf)))
+      (do (call cm_set srv slot CM_APP_TX_PN (add pn 1)))
+      (do (call cm_set srv slot CM_LAST_TX_MS now_ms))
+      (ret unit)))
+
+  ; Seals and sends any coalesced 1-RTT frames queued in `srv.tx_pkt_buf`.
+  (fn flush_coalesced_tx
+    (params (mut srv QuicServer))
+    (eff alloc net)
+    (ret unit)
+    (body
+      (if (lt (len (get srv tx_pkt_st)) 6) (then (ret unit)))
+      (let slot (load (get srv tx_pkt_st) 0))
+      (let plen (load (get srv tx_pkt_st) 1))
+      (let now_ms (load (get srv tx_pkt_st) 2))
+      (store (get srv tx_pkt_st) 0 -1)
+      (store (get srv tx_pkt_st) 1 0)
+      (if (and (ge slot 0) (le slot 256) (gt plen 0) (le plen (len (get srv tx_pkt_buf))))
+        (then (do (call seal_send_1rtt_tx_buf srv slot plen now_ms))))
+      (ret unit)))
+
+  ; Prepares `srv.tx_pkt_buf` for `slot` with at least `need_bytes` free (flushing if switching slot or full),
+  ; and opportunistically prepends a pending 1-RTT ACK frame.
+  (fn coalesce_prepare
+    (params (mut srv QuicServer) (val slot i64) (val need_bytes i64) (val now_ms i64))
+    (eff alloc net)
+    (req (and (ge slot 0) (le slot 256) (ge need_bytes 0) (le need_bytes 1280)))
+    (ret unit)
+    (body
+      (if (or (lt (len (get srv tx_pkt_st)) 6) (lt (len (get srv tx_pkt_buf)) 1280)) (then (ret unit)))
+      (let cur_slot (load (get srv tx_pkt_st) 0))
+      (let cur_len (load (get srv tx_pkt_st) 1))
+      (let rx_pn (call cm_get srv slot CM_APP_RX_PN))
+      (let want_ack (and (eq (call cm_get srv slot CM_NEED_ACK1) 1) (ge rx_pn 0)))
+      (let extra_ack (select want_ack 12 0))
+      (if (and (ge cur_slot 0) (gt cur_len 0)
+               (or (ne cur_slot slot) (gt cur_len COALESCE_MAX) (gt (add (add cur_len need_bytes) extra_ack) COALESCE_MAX)))
+        (then (do (call flush_coalesced_tx srv))))
+      (if (lt (len (get srv tx_pkt_st)) 6) (then (ret unit)))
+      (let cur_slot2 (load (get srv tx_pkt_st) 0))
+      (let cur_len2 (load (get srv tx_pkt_st) 1))
+      (if (or (lt cur_slot2 0) (lt cur_len2 0) (gt cur_len2 1280))
+        (then
+          (store (get srv tx_pkt_st) 0 slot)
+          (store (get srv tx_pkt_st) 1 0)
+          (store (get srv tx_pkt_st) 2 now_ms))
+        (else (store (get srv tx_pkt_st) 2 now_ms)))
+      (if want_ack
+        (then
+          (let p0 (load (get srv tx_pkt_st) 1))
+          (if (and (ge p0 0) (le p0 1280) (ge (len (get srv tx_pkt_buf)) 1280))
+            (then
+              (let p1 (call buf_write_ack (get srv tx_pkt_buf) p0 1280 rx_pn))
+              (if (ge p1 p0)
+                (then
+                  (store (get srv tx_pkt_st) 1 p1)
+                  (do (call cm_set srv slot CM_NEED_ACK1 0))))))))
+      (ret unit)))
+
+  ; Coalesces a STREAM frame from `tx_slab` (`from_tx_slab=true`) or `resp_buf` into `srv.tx_pkt_buf`.
+  (fn coalesce_push_stream
+    (params (mut srv QuicServer) (val slot i64) (val sid i64) (val soff i64)
+            (val from_tx_slab bool) (val doff i64) (val dlen i64) (val is_fin bool) (val now_ms i64))
+    (eff alloc net)
+    (req (and (ge slot 0) (le slot 256) (ge sid 0) (ge soff 0) (ge doff 0) (ge dlen 0) (le dlen 1240)))
+    (ret unit)
+    (body
+      (let est (add dlen 20))
+      (do (call coalesce_prepare srv slot est now_ms))
+      (if (or (lt (len (get srv tx_pkt_st)) 6) (lt (len (get srv tx_pkt_buf)) 1280)) (then (ret unit)))
+      (let p0 (load (get srv tx_pkt_st) 1))
+      (if (or (lt p0 0) (gt p0 1280)) (then (ret unit)))
+      (let_mut p1 -1)
+      (if from_tx_slab
+        (then
+          (if (and (le doff (len (get srv tx_slab))) (le dlen (sub (len (get srv tx_slab)) doff)))
+            (then (set p1 (call buf_write_stream (get srv tx_pkt_buf) p0 1280 sid soff (get srv tx_slab) doff dlen is_fin)))))
+        (else
+          (if (and (le doff (len (get srv resp_buf))) (le dlen (sub (len (get srv resp_buf)) doff)))
+            (then (set p1 (call buf_write_stream (get srv tx_pkt_buf) p0 1280 sid soff (get srv resp_buf) doff dlen is_fin))))))
+      (if (ge p1 p0)
+        (then
+          (store (get srv tx_pkt_st) 1 p1)
+          (if (ge p1 COALESCE_MAX) (then (do (call flush_coalesced_tx srv))))))
+      (ret unit)))
+
+  ; Coalesces a MAX_STREAMS (bidi, 0x12) frame into `srv.tx_pkt_buf`.
+  (fn coalesce_push_max_bidi
+    (params (mut srv QuicServer) (val slot i64) (val new_max i64) (val now_ms i64))
+    (eff alloc net)
+    (req (and (ge slot 0) (le slot 256) (ge new_max 0)))
+    (ret unit)
+    (body
+      (do (call coalesce_prepare srv slot 12 now_ms))
+      (if (or (lt (len (get srv tx_pkt_st)) 6) (lt (len (get srv tx_pkt_buf)) 1280)) (then (ret unit)))
+      (let p0 (load (get srv tx_pkt_st) 1))
+      (if (or (lt p0 0) (gt p0 1270)) (then (ret unit)))
+      (store_u8 (get srv tx_pkt_buf) p0 18)
+      (let p1 (call buf_write_varint (get srv tx_pkt_buf) (add p0 1) 1280 new_max))
+      (if (gt p1 p0) (then (store (get srv tx_pkt_st) 1 p1)))
+      (ret unit)))
+
+  ; Coalesces pending 1-RTT ACK and/or PATH_RESPONSE frames into `srv.tx_pkt_buf`.
+  (fn coalesce_ack_or_presp
+    (params (mut srv QuicServer) (val slot i64) (val now_ms i64))
+    (eff alloc net)
+    (req (and (ge slot 0) (le slot 256)))
+    (ret unit)
+    (body
+      (let rx_pn (call cm_get srv slot CM_APP_RX_PN))
+      (let want_ack (and (eq (call cm_get srv slot CM_NEED_ACK1) 1) (ge rx_pn 0)))
+      (let want_pr (eq (call cm_get srv slot CM_HAS_PRESP) 1))
+      (if (and (not want_ack) (not want_pr)) (then (ret unit)))
+      (do (call coalesce_prepare srv slot 16 now_ms))
+      (if want_pr
+        (then
+          (let pr_off (add (mul slot KEY_STRIDE) 504))
+          (if (and (ge (len (get srv tx_pkt_st)) 6) (ge (len (get srv tx_pkt_buf)) 1280) (le (add pr_off 8) (len (get srv c_keys))))
+            (then
+              (let p0 (load (get srv tx_pkt_st) 1))
+              (if (and (ge p0 0) (le p0 1270))
+                (then
+                  (store_u8 (get srv tx_pkt_buf) p0 27)
+                  (copy_bytes (get srv tx_pkt_buf) (add p0 1) (get srv c_keys) pr_off 8)
+                  (store (get srv tx_pkt_st) 1 (add p0 9))
+                  (do (call cm_set srv slot CM_HAS_PRESP 0))))))))
+      (ret unit)))
+)

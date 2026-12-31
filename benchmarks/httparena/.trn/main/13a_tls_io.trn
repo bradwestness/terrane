@@ -10,6 +10,7 @@
   (use std/crypto/encoding as enc)
   (use std/crypto/chacha20 as aead)
   (use std/net/tcp as tcp)
+  (use std/async/atomic as at)
   (use ext/http/server as xsrv)
   (use ext/tls/keyschedule as ks)
   (use httparena/core as core)
@@ -46,7 +47,7 @@
       (if (eq wlen 0) (then (ret true)))
       (if (or (ge slot (len (get pool out_off))) (ge slot (len (get pool out_len)))) (then (ret false)))
       (let out_p (lt (load (get pool out_off) slot) (load (get pool out_len) slot)))
-      (if (and (not out_p) (le wlen 32768))
+      (if (and (not out_p) (le wlen 65536))
         (then
           (let wr (call http::write_slice cfd wire 0 wlen))
           (if (eq wr wlen) (then (ret true)))
@@ -54,7 +55,7 @@
             (then (ret (call xsrv::pool_queue_out_slice pool slot wire 0 wlen))))
           (if (lt wr 0) (then (ret false)))
           (ret (call xsrv::pool_queue_out_slice pool slot wire wr (sub wlen wr)))))
-      (if (and out_p (le wlen 16384))
+      (if (and out_p (le wlen 32768))
         (then
           (if (call xsrv::pool_queue_out_slice pool slot wire 0 wlen) (then (ret true)))))
       (if (not (call tls_flush_pool_out_blocking pool slot cfd pf)) (then (ret false)))
@@ -103,7 +104,7 @@
   (fn tls_step_ch
     (params (mut pool xsrv::ConnPool) (mut tp TlsPool) (val slot i64) (val cfd i64)
             (val roff i64) (val rtype i64) (val rlen i64) (ref sh ServerShared) (mut pf buf))
-    (eff alloc net rng)
+    (eff alloc async net rng)
     (req (and (ge slot 0) (lt slot TLS_MAX_SLOTS) (ge roff 0) (le roff 33554432) (ge rlen 0) (le rlen 16645) (ge (len pf) 1)))
     (ret i64)
     (body
@@ -120,8 +121,8 @@
       (ret 0)))
 
   (fn tls_step_cfin
-    (params (mut tp TlsPool) (val slot i64) (val cfd i64) (val roff i64) (val rtype i64) (val rlen i64) (val tx_empty bool) (val no_more_ct bool))
-    (eff alloc net)
+    (params (mut tp TlsPool) (val slot i64) (val cfd i64) (val roff i64) (val rtype i64) (val rlen i64) (val tx_empty bool) (val no_more_ct bool) (ref sh ServerShared))
+    (eff alloc async net)
     (req (and (ge slot 0) (lt slot TLS_MAX_SLOTS) (ge roff 0) (le roff 33554432) (ge rlen 0) (le rlen 16645)))
     (ret i64)
     (body
@@ -169,9 +170,10 @@
       (store (get tp cli_seq) slot 0)
       (store (get tp state) slot TLS_ST_OPEN)
       ; Opportunistic Linux kTLS 1.3 offload (graceful -1 fallback to userspace AEAD when unavailable)
-      (if (and (ge cfd 0) (lt slot (len (get tp ktls_flags))))
+      (if (and (ge cfd 0) (lt slot (len (get tp ktls_flags))) (ge (call at::atomic_load (get sh ktls_state)) 0))
         (then
           (let_mut kf 0)
+          (let_mut tx_tried false)
           (let sk_b (get tp srv_key))
           (let siv_b (get tp srv_iv))
           (let ak_b (get tp app_ckey))
@@ -179,6 +181,7 @@
           (arena_scope
             (if tx_empty
               (then
+                (set tx_tried true)
                 (let sk (call tls_load_slot_key sk_b slot cs))
                 (let siv (call tls_load_slot_iv siv_b slot))
                 (if (eq (call tcp::set_ktls cfd false cs sk siv 0) 0)
@@ -188,11 +191,46 @@
                 (let ak (call tls_load_slot_key ak_b slot cs))
                 (let aiv (call tls_load_slot_iv aiv_b slot))
                 (if (eq (call tcp::set_ktls cfd true cs ak aiv 0) 0)
-                  (then (set kf (bor kf 2)))))))
+                  (then (set kf (bor kf 2)))))
+              (else
+                ; Client pipelined app data with ClientFinished: enable kTLS RX right after draining ct_buf!
+                (if (ne (band kf 1) 0) (then (set kf (bor kf 4)))))))
+          (if tx_tried
+            (then
+              (if (ne (band kf 1) 0)
+                (then (do (call at::atomic_store (get sh ktls_state) 1)))
+                (else (do (call at::atomic_store (get sh ktls_state) -1))))))
           (store (get tp ktls_flags) slot kf)))
       (ret 0)))
 
-  ; Returns: 0 = consumed, 1 = close, 2 = pt_buf busy (leave record in ct_buf). Zero-alloc for ChaCha20-Poly1305.
+  ; Enables deferred Linux kTLS RX once pipelined ciphertext records in `ct_buf` have been drained.
+  (fn tls_try_enable_deferred_krx
+    (params (mut tp TlsPool) (val slot i64) (val cfd i64))
+    (eff alloc net)
+    (req (and (ge slot 0) (lt slot TLS_MAX_SLOTS)))
+    (ret unit)
+    (body
+      (if (or (lt cfd 0) (ge slot (len (get tp ktls_flags))) (ge slot (len (get tp cipher)))
+              (ge slot (len (get tp cli_seq))) (ge slot (len (get tp ct_len))))
+        (then (ret unit)))
+      (let kf (load (get tp ktls_flags) slot))
+      (if (or (eq (band kf 4) 0) (ne (band kf 2) 0) (ne (load (get tp ct_len) slot) 0))
+        (then (ret unit)))
+      (let cs (load (get tp cipher) slot))
+      (let seq (load (get tp cli_seq) slot))
+      (let ak_b (get tp app_ckey))
+      (let aiv_b (get tp app_civ))
+      (let_mut krx_ok false)
+      (arena_scope
+        (let ak (call tls_load_slot_key ak_b slot cs))
+        (let aiv (call tls_load_slot_iv aiv_b slot))
+        (if (eq (call tcp::set_ktls cfd true cs ak aiv seq) 0)
+          (then (set krx_ok true))))
+      (store (get tp ktls_flags) slot (bor (band kf 3) (select krx_ok 2 0)))
+      (ret unit)))
+
+  ; Returns: 0 = consumed, 1 = close, 2 = pt_buf full (leave record in ct_buf). Zero-alloc for ChaCha20-Poly1305.
+  ; Appends decrypted plaintext onto `tp.pt_buf[slot]` so multi-record HTTP/1.1 & HTTP/2 requests never deadlock!
   (fn tls_step_open
     (params (mut tp TlsPool) (val slot i64) (val roff i64) (val rtype i64) (val rlen i64) (mut aead_sc aead::AeadScratch))
     (eff alloc)
@@ -204,7 +242,9 @@
               (ge slot (len (get tp pt_len))) (ge slot (len (get tp cipher)))
               (ge slot (len (get tp cli_seq))))
         (then (ret 1)))
-      (if (gt (load (get tp pt_len) slot) 0) (then (ret 2)))
+      (let cur_pl (load (get tp pt_len) slot))
+      (if (or (lt cur_pl 0) (gt cur_pl TLS_PT_CAP)) (then (ret 1)))
+      (if (gt rlen (sub TLS_PT_CAP cur_pl)) (then (ret 2)))
       (let cs (load (get tp cipher) slot))
       (let seq (load (get tp cli_seq) slot))
       (if (or (lt seq 0) (ge seq 9007199254740991)) (then (ret 1)))
@@ -223,12 +263,12 @@
           (if (eq ict 23)
             (then
               (let pbase (mul slot TLS_PT_CAP))
-              (if (or (gt dlen TLS_PT_CAP) (gt dlen (len (get aead_sc io_buf))) (gt (add pbase dlen) (len (get tp pt_buf))))
+              (if (or (gt dlen (sub TLS_PT_CAP cur_pl)) (gt dlen (len (get aead_sc io_buf))) (gt (add (add pbase cur_pl) dlen) (len (get tp pt_buf))))
                 (then (ret 1)))
               (if (gt dlen 0)
                 (then
-                  (copy_bytes (get tp pt_buf) pbase (get aead_sc io_buf) 0 dlen)
-                  (store (get tp pt_len) slot dlen)))))
+                  (copy_bytes (get tp pt_buf) (add pbase cur_pl) (get aead_sc io_buf) 0 dlen)
+                  (store (get tp pt_len) slot (add cur_pl dlen))))))
           (ret 0)))
       (let_mut rc_fb 1)
       (arena_scope
@@ -250,12 +290,12 @@
                     (let dpt (get dec plaintext))
                     (let dlen (len dpt))
                     (let pbase (mul slot TLS_PT_CAP))
-                    (if (and (le dlen TLS_PT_CAP) (le (add pbase dlen) (len (get tp pt_buf))))
+                    (if (and (le dlen (sub TLS_PT_CAP cur_pl)) (le (add (add pbase cur_pl) dlen) (len (get tp pt_buf))))
                       (then
                         (if (gt dlen 0)
                           (then
-                            (copy_bytes (get tp pt_buf) pbase dpt 0 dlen)
-                            (store (get tp pt_len) slot dlen)))
+                            (copy_bytes (get tp pt_buf) (add pbase cur_pl) dpt 0 dlen)
+                            (store (get tp pt_len) slot (add cur_pl dlen))))
                         (set rc_fb 0))))
                   (else (set rc_fb 0))))))))
       (ret rc_fb)))
@@ -264,7 +304,7 @@
   ; Returns: 0 = ok/keep-open, 1 = close connection (error or close_notify).
   (fn tls_drain_ct_records
     (params (mut pool xsrv::ConnPool) (mut tp TlsPool) (val slot i64) (val cfd i64) (ref sh ServerShared) (mut pf buf) (mut aead_sc aead::AeadScratch))
-    (eff alloc net rng)
+    (eff alloc async net rng)
     (req (and (ge slot 0) (lt slot TLS_MAX_SLOTS) (ge (len pf) 1)))
     (ret i64)
     (body
@@ -294,7 +334,7 @@
             (let tx_empty (and (lt slot (len (get pool out_off))) (lt slot (len (get pool out_len)))
                                (ge (load (get pool out_off) slot) (load (get pool out_len) slot))))
             (let no_more (eq (add (add pos 5) rlen) cl))
-            (if (ne (call tls_step_cfin tp slot cfd roff rtype rlen tx_empty no_more) 0)
+            (if (ne (call tls_step_cfin tp slot cfd roff rtype rlen tx_empty no_more sh) 0)
               (then (set close_f 1) (break))))
           (else
             (let sr (call tls_step_open tp slot roff rtype rlen aead_sc))
@@ -303,6 +343,7 @@
         (set pos (add (add pos 5) rlen))
         (set g (add g 1)))
       (if (gt pos 0) (then (do (call tls_compact_ct tp slot pos))))
+      (if (eq close_f 0) (then (do (call tls_try_enable_deferred_krx tp slot cfd))))
       (ret close_f)))
 
 )

@@ -38,15 +38,17 @@
             (let base_path (call join_static_path (get sh static_dir) rel ""))
             (let_mut chosen base_path)
             (let_mut enc_hdr "")
+            (let_mut found_f false)
             (if (call core::accepts_encoding ae "br")
               (then
                 (let pbr (call join_static_path (get sh static_dir) rel ".br"))
-                (if (call fsf::exists pbr) (then (set chosen pbr) (set enc_hdr "br")))))
-            (if (and (eq (len enc_hdr) 0) (call core::accepts_encoding ae "gzip"))
+                (if (call fsf::exists pbr) (then (set chosen pbr) (set enc_hdr "br") (set found_f true)))))
+            (if (and (not found_f) (call core::accepts_encoding ae "gzip"))
               (then
                 (let pgz (call join_static_path (get sh static_dir) rel ".gz"))
-                (if (call fsf::exists pgz) (then (set chosen pgz) (set enc_hdr "gzip")))))
-            (if (not (call fsf::exists chosen))
+                (if (call fsf::exists pgz) (then (set chosen pgz) (set enc_hdr "gzip") (set found_f true)))))
+            (if (not found_f) (then (set found_f (call fsf::exists chosen))))
+            (if (not found_f)
               (then
                 (let nf2 (call hw::format_http_response_dated (call hs::response 404 "text/plain" "not found") ka "" date_hdr))
                 (if (le (len nf2) (len tx_buf)) (then (copy_bytes tx_buf 0 nf2 0 (len nf2)) (set out_n (len nf2)))))
@@ -76,9 +78,12 @@
                     (if (gt fl 0) (then (copy_bytes tx_buf hl fdata 0 fl)))
                     (set out_n (add hl fl)))))))))
       (if (or (lt out_n 0) (gt out_n (len tx_buf))) (then (ret false)))
+      (if (eq out_n 0) (then (ret true)))
+      (let is_ktx (and (lt slot (len (get tp ktls_flags))) (ne (band (load (get tp ktls_flags) slot) 1) 0)))
+      (if (and is_ktx (le out_n 65536))
+        (then (ret (call tls_send_wire pool slot cfd tx_buf out_n pf))))
       (if (not (call tls_flush_pool_out_blocking pool slot cfd pf)) (then (ret false)))
-      (if (gt out_n 0) (then (ret (call tls_write_all_fd cfd tp slot tx_buf 0 out_n pf aead_sc))))
-      (ret true)))
+      (ret (call tls_write_all_fd cfd tp slot tx_buf 0 out_n pf aead_sc))))
 
   ; Reads a single additional TLS ciphertext (or kTLS-decrypted plaintext) chunk from `cfd` (blocking up to 5s).
   (fn tls_read_more_ct_blocking
@@ -131,7 +136,7 @@
   (fn handle_tls_large_h1
     (params (mut pool xsrv::ConnPool) (mut tp TlsPool) (val slot i64) (val cfd i64)
             (ref sh ServerShared) (mut pgm WorkerPgMux) (mut wt WorkerTimers) (mut sc WorkerScratch) (mut ls LargeScratch))
-    (eff alloc clock fs net rng)
+    (eff alloc async clock fs net rng)
     (req (and (ge slot 0) (lt slot TLS_MAX_SLOTS)))
     (ret bool)
     (body

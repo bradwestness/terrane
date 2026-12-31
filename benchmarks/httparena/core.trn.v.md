@@ -221,3 +221,12 @@ computes `result = a + b`, and returns the 5-byte length-prefixed gRPC frame car
 | "\u0000\u0000\u0000\u0000\u0004\u0008\u0001\u0010\u0002" | "\u0000\u0000\u0000\u0000\u0002\u0008\u0003" |
 | "\u0000\u0000\u0000\u0000\u0000" | "\u0000\u0000\u0000\u0000\u0000" |
 | "\u0000\u0000\u0000" | "" |
+
+### `grpc_sum_handle_into(src: bytes, poff: int, plen: int, vout: buf, out: bytes) -> int`
+Zero-allocation variant of `grpc_sum_handle` over `src[poff..poff+plen)`, writing the 5..16-byte
+length-prefixed gRPC `SumReply` frame into `out[0..result)` and returning the encoded length (`5..16`),
+or `-1` if invalid.
+
+- Given `poff >= 0 and plen >= 0 and poff <= len(src) and plen <= len(src) - poff and len(vout) >= 2 and len(out) >= 20`
+- When `plen < 5`, returns `result == -1`
+- Returns `result == -1 or (5 <= result and result <= 16)`

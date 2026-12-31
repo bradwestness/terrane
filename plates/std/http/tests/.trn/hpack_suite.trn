@@ -17,6 +17,15 @@
       ; Last 7 bits 0x7e (1111110) is not a valid code (> 0x7b) and not all-1s EOS padding.
       (if (get (call hp::huffman_decode "\xf1\xe3\xc2\xe5\xf2\x3a\x6b\xa0\xab\x90\xf4\xfe") ok)
         (then (ret false)))
+      ; Zero-allocation slice decoder: normal decode, empty input, bad padding, and capacity overflow
+      (let dst (alloc_bytes 32))
+      (let n (call hp::huffman_decode_slice_into h_enc 0 (len h_enc) dst 0 32))
+      (if (or (ne n 15) (not (call cur::bytes_eq (subslice_bytes dst 0 15) "www.example.com")))
+        (then (ret false)))
+      (if (ne (call hp::huffman_decode_slice_into h_enc 0 0 dst 0 32) 0) (then (ret false)))
+      (if (ne (call hp::huffman_decode_slice_into "\xf1\xe3\xc2\xe5\xf2\x3a\x6b\xa0\xab\x90\xf4\xfe" 0 12 dst 0 32) -1)
+        (then (ret false)))
+      (if (ne (call hp::huffman_decode_slice_into h_enc 0 (len h_enc) dst 0 8) -1) (then (ret false)))
       (ret true)))
 
   (fn test_hpack_rfc7541_c4
