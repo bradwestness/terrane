@@ -34478,6 +34478,175 @@ Exercises lazy HWM zeroing and returns `0` on success.
             r_run = run_cmd([str(demo_bin)], cwd=ws)
             assert b"WEIR_1_2_PERSIST_OK" in r_run.stdout, r_run.stdout
 
+    def test_weir_1_2_ops_console_v2_mutations_and_multi_curve_sim(self) -> None:
+        """Suite #166: Weir 1.2.0 Ops Console v2 (admin bearer auth, worker pause/resume, valve override, breaker reset, DLQ discard, /api/inject, live SVG topology, multi-curve /simulate)."""
+        import http.client
+
+        with tempfile.TemporaryDirectory(prefix="trn_weir_v12_ops_", ignore_cleanup_errors=True) as td:
+            ws = Path(td)
+            plates = ws / "plates"
+            (plates / "std").mkdir(parents=True)
+            (plates / "ext").mkdir(parents=True)
+            for sub in ("core", "alloc", "async", "cli", "compress", "crypto", "fs", "html", "http", "io", "json", "net", "rand", "text", "time"):
+                if (self.repo_root / "plates" / "std" / sub).exists():
+                    shutil.copytree(self.repo_root / "plates" / "std" / sub, plates / "std" / sub)
+            for sub in ("brotli", "cache", "decision", "host", "http", "jobs", "otel", "resilience", "sqlite", "tls", "weir"):
+                if (self.repo_root / "plates" / "ext" / sub).exists():
+                    shutil.copytree(self.repo_root / "plates" / "ext" / sub, plates / "ext" / sub)
+            shutil.copy2(self.repo_root / "plates" / "std" / "_plate.trn.v.md", plates / "std" / "_plate.trn.v.md")
+            shutil.copy2(self.repo_root / "plates" / "ext" / "_plate.trn.v.md", plates / "ext" / "_plate.trn.v.md")
+
+            app_dir = plates / "weir_ops2_demo"
+            (app_dir / ".trn").mkdir(parents=True)
+            (app_dir / "_plate.trn.v.md").write_text(
+                "# weir_ops2_demo\n\nLive Weir 1.2.0 Ops Console v2 E2E.\n\n"
+                "## Permissions\n- Only: `alloc, async, clock, fs, io, net, rng`\n\n"
+                "## Dependencies\n"
+                "- `std/core` (allow: `pure`)\n"
+                "- `std/async` (allow: `alloc, async`)\n"
+                "- `std/io` (allow: `alloc, io`)\n"
+                "- `ext/http` (allow: `alloc, async, clock, fs, io, net, rng`)\n"
+                "- `ext/weir` (allow: `alloc, async, clock, fs, io, net, rng`)\n\n"
+                "## Entrypoint\n- `main`\n\n"
+                "## Limits\n- Wasm size: <= 512 KB\n- Memory: <= 16 MB\n- Fuel: <= 50,000,000\n- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (app_dir / "main.trn.v.md").write_text(
+                "# weir_ops2_demo/main\n\nRuns live Weir Ops Console v2 HTTP host.\n\n"
+                "## Permissions\n- Only: `alloc, async, clock, fs, io, net, rng`\n\n"
+                "## Dependencies\n"
+                "- `std/core` (allow: `pure`)\n"
+                "- `std/async` (allow: `alloc, async`)\n"
+                "- `std/io` (allow: `alloc, io`)\n"
+                "- `ext/http` (allow: `alloc, async, clock, fs, io, net, rng`)\n"
+                "- `ext/weir` (allow: `alloc, async, clock, fs, io, net, rng`)\n\n"
+                "## Limits\n- Wasm size: <= 512 KB\n- Memory: <= 16 MB\n- Fuel: <= 50,000,000\n- Overflow: checked\n\n"
+                "## Behavior\n\n### `main(args: string) -> int`\nStarts Weir Ops Console v2 server.\n- Unchecked: `process entrypoint`\n",
+                encoding="utf-8",
+            )
+            (app_dir / ".trn" / "main.trn").write_text(
+                "(module weir_ops2_demo/main\n"
+                "  (use std/io/console as con)\n"
+                "  (use ext/http/server as xsrv)\n"
+                "  (use ext/weir/graph as gr)\n"
+                "  (use ext/weir/envelope as env)\n"
+                "  (use ext/weir/host as wh)\n"
+                "  (use ext/weir/http_host as whh)\n\n"
+                "  (fn main\n"
+                "    (params (ref args bytes))\n"
+                "    (eff alloc async clock fs io net rng)\n"
+                "    (ret i64)\n"
+                "    (body\n"
+                "      (let_mut g (call gr::graph_new))\n"
+                "      (let n_sig (call gr::graph_add_node g \"orders\" \"Orders\" gr::NODE_SIGNAL 1 false))\n"
+                "      (let n_val (call gr::graph_add_node g \"v_gate\" \"Gate\" gr::NODE_VALVE 0 true))\n"
+                "      (let n_stk (call gr::graph_add_node g \"s_buf\" \"Buf\" gr::NODE_STOCK 0 false))\n"
+                "      (let n_snk (call gr::graph_add_node g \"s_out\" \"Out\" gr::NODE_SINK 2 false))\n"
+                "      (let n_dlq (call gr::graph_add_node g \"s_dlq\" \"DLQ\" gr::NODE_DLQ 2 false))\n"
+                "      (let _sb (call gr::graph_set_stock_bounds g n_stk 0 0 100 10))\n"
+                "      (let _sg (call gr::graph_set_gate_config g n_val 40 80 1))\n"
+                "      (let _e1 (call gr::graph_add_edge g n_sig n_val gr::EDGE_FLOW \"in\" 1))\n"
+                "      (let _e2 (call gr::graph_add_edge g n_val n_stk gr::EDGE_FLOW \"buf\" 1))\n"
+                "      (let _e3 (call gr::graph_add_edge g n_val n_dlq gr::EDGE_DLQ \"shed\" 1))\n"
+                "      (let _e4 (call gr::graph_add_edge g n_stk n_snk gr::EDGE_FLOW \"out\" 1))\n"
+                "      (let _e5 (call gr::graph_add_edge g n_stk n_val gr::EDGE_FEEDBACK \"fb\" 1))\n"
+                "      (let rfn (lambda env::ValveRouterFn (cap) (params (val ev env::SignalEnvelope)) (ret (call env::route_result_new \"v_gate\" \"s_buf\" \"s_dlq\" \"primary\" (get ev key) (get ev payload_json) (get ev headers_kv) (get ev amount)))))\n"
+                "      (let sfn (lambda env::SinkWriteFn (cap) (params (val _r env::RouteResult)) (ret 0)))\n"
+                "      (let h (call wh::weir_host_new \"weir-ops2\" g rfn sfn))\n"
+                "      (let pol (call env::worker_policy_new 20 100 5 1000 50 0 env::CRIT_DEGRADABLE))\n"
+                "      (let _s1 (call wh::weir_host_register_sink h \"primary\" env::SINK_CUSTOM false pol))\n"
+                "      (let _s2 (call wh::weir_host_register_sink h \"s_dlq\" env::SINK_DLQ true pol))\n"
+                "      (let poll_noop (lambda env::SourcePollFn (cap) (params) (ret 0)))\n"
+                "      (let _w1 (call wh::weir_host_spawn_source h \"bg_src\" \"orders\" env::SRC_CUSTOM \"ch\" pol poll_noop))\n"
+                "      (do (call wh::weir_host_set_admin_token h \"ops-secret-42\"))\n"
+                "      (let lis (call xsrv::bind_reuseport \"127.0.0.1\" 0))\n"
+                "      (if (not (get lis ok)) (then (ret 1)))\n"
+                "      (do (call con::print \"PORT=\"))\n"
+                "      (do (host io.write_i64 (get lis port)))\n"
+                "      (do (call con::println \"\"))\n"
+                "      (let rc (call whh::weir_http_serve_listener h \"Weir Ops v2\" \"127.0.0.1\" (get lis fd) (get lis port) 1 (call whh::weir_http_noop_api)))\n"
+                "      (do (call xsrv::close_server lis))\n"
+                "      (ret rc)))\n"
+                ")\n",
+                encoding="utf-8",
+            )
+            demo_bin = ws / exe("weir_ops2_demo")
+            run_cmd([self.terrane, "build", "weir_ops2_demo", "--native", "-o", str(demo_bin)], cwd=ws)
+
+            proc = subprocess.Popen([str(demo_bin)], cwd=ws, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            try:
+                assert proc.stdout is not None
+                m = re.search(r"PORT=(\d+)", proc.stdout.readline().decode("utf-8", "replace"))
+                assert m, "failed to read weir ops2 port"
+                port = int(m.group(1))
+                auth_h = {"Authorization": "Bearer ops-secret-42", "Content-Type": "application/json"}
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                try:
+                    # 1. Dashboard renders live inline SVG topology + Send Test Event form
+                    conn.request("GET", "/")
+                    r_dash = conn.getresponse()
+                    dash_html = r_dash.read().decode("utf-8")
+                    assert r_dash.status == 200 and 'id="weir-topology-svg"' in dash_html and 'id="weir-inject-form"' in dash_html, dash_html[:300]
+
+                    # 2. Multi-curve /simulate with sink outage window + A/B damping diff
+                    conn.request("GET", "/simulate?ticks=30&inflow=40&curve=burst&outage_start=8&outage_end=16")
+                    r_sim = conn.getresponse()
+                    sim_html = r_sim.read().decode("utf-8")
+                    assert r_sim.status == 200 and 'id="weir-ab-diff"' in sim_html and "Curve: burst" in sim_html and "CONSERVED" in sim_html, sim_html[:400]
+
+                    # 3. Admin bearer token enforced (401 without token)
+                    conn.request("POST", "/api/inject", body=b'{"signal":"orders","key":"k0","amount":1,"payload":{"ok":true}}')
+                    r_un = conn.getresponse(); _ = r_un.read()
+                    assert r_un.status == 401, f"expected 401 without admin token, got {r_un.status}"
+
+                    # 4. Pause & resume background worker
+                    conn.request("POST", "/api/workers/bg_src/pause", headers=auth_h)
+                    assert json.loads(conn.getresponse().read())["paused"] is True
+                    conn.request("GET", "/api/workers")
+                    wj = json.loads(conn.getresponse().read())
+                    assert wj["workers"][0]["paused"] is True, wj
+                    conn.request("POST", "/api/workers/bg_src/resume", headers=auth_h)
+                    assert json.loads(conn.getresponse().read())["resumed"] is True
+                    conn.request("GET", "/api/workers")
+                    assert json.loads(conn.getresponse().read())["workers"][0]["paused"] is False
+
+                    # 5. Force-shed valve override -> /api/inject routes into DLQ -> DLQ inspector table + /discard
+                    conn.request("POST", "/api/valves/v_gate/override?mode=force_shed", headers=auth_h)
+                    ov = json.loads(conn.getresponse().read())
+                    assert ov["ok"] is True and ov["mode"] == 2, ov
+
+                    conn.request("POST", "/api/inject", body=b'{"signal":"orders","key":"k-shed","amount":3,"payload":{"test":1}}', headers=auth_h)
+                    r_inj = conn.getresponse(); j_inj = json.loads(r_inj.read())
+                    assert r_inj.status == 202 and j_inj["injected"] is True, j_inj
+
+                    conn.request("GET", "/api/dlq")
+                    dlq_j = json.loads(conn.getresponse().read())
+                    assert dlq_j["count"] == 1, dlq_j
+                    dlq_id = dlq_j["items"][0]["id"]
+
+                    conn.request("GET", "/partials/ops")
+                    ops_h = conn.getresponse().read().decode("utf-8")
+                    assert 'id="weir-dlq-table"' in ops_h and f"/api/dlq/{dlq_id}/discard" in ops_h, ops_h
+
+                    conn.request("POST", f"/api/dlq/{dlq_id}/discard", headers=auth_h)
+                    assert json.loads(conn.getresponse().read())["discarded"] is True
+                    conn.request("GET", "/api/dlq")
+                    assert json.loads(conn.getresponse().read())["count"] == 0
+
+                    # 6. Restore valve to auto + reset sink breaker
+                    conn.request("POST", "/api/valves/v_gate/override?mode=auto", headers=auth_h)
+                    assert json.loads(conn.getresponse().read())["mode"] == 0
+                    conn.request("POST", "/api/sinks/primary/reset-breaker", headers=auth_h)
+                    assert json.loads(conn.getresponse().read())["reset"] is True
+                finally:
+                    conn.close()
+            finally:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -34643,6 +34812,7 @@ Exercises lazy HWM zeroing and returns `0` on success.
             self.test_ext_time_nodatime_civil_dst_and_formatting,
             self.test_stratadb_testcontainers_and_weir_connector,
             self.test_weir_1_2_persist_dlq_checkpoint_and_flow_batteries,
+            self.test_weir_1_2_ops_console_v2_mutations_and_multi_curve_sim,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

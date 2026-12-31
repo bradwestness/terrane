@@ -16,6 +16,9 @@
   (const MAX_WORKERS i64 32)
   (const MAX_SINKS i64 32)
   (const MAX_STR_BYTES i64 4096)
+  (const VALVE_AUTO i64 0)
+  (const VALVE_FORCE_OPEN i64 1)
+  (const VALVE_FORCE_SHED i64 2)
 
   ; host_hdr layout (16 words, hardware-atomic):
   ;   0=lock, 1=phase (lc::PHASE_*), 2=failed, 3=worker_count, 4=sink_count, 5=primary_dlq_sink, 6=str_len,
@@ -45,7 +48,9 @@
     (field dlq_str buf)
     (field dedup_h1 buf)
     (field dedup_h2 buf)
-    (field dedup_exp buf))
+    (field dedup_exp buf)
+    (field worker_paused buf)
+    (field valve_override buf))
 
   (fn buf_cas
     (params (ref b buf) (val idx i64) (val exp i64) (val des i64))
@@ -221,6 +226,8 @@
       (store hdr 25 0)
       (store hdr 26 0)
       (store hdr 27 0)
+      (store hdr 28 0)
+      (store hdr 29 0)
       (let el (alloc 64))
       (let eg (alloc 64))
       (let et (alloc 64))
@@ -232,7 +239,8 @@
         (set i (add i 1)))
       (ret (new WeirHost service_name (call wk::cancel_token_new) g m router sink_dispatch
              hdr (alloc MAX_STR_BYTES) el eg et (alloc 256) (alloc 384) (alloc 192) (alloc 384)
-             (alloc 1024) (alloc 16384) (alloc 512) (alloc 512) (alloc 512)))))
+             (alloc 1024) (alloc 16384) (alloc 512) (alloc 512) (alloc 512)
+             (alloc MAX_WORKERS) (alloc 64)))))
 
   (fn weir_host_token
     (params (ref h WeirHost))
@@ -409,7 +417,12 @@
       (let dlq_i0 (call gr::graph_find_node (get h graph) (get actual_route dlq_node)))
       (let dlq_idx (select (ge dlq_i0 0) dlq_i0 (get eng primary_dlq)))
       (let d_idx0 (select (get actual_route to_dlq) dlq_idx (call gr::graph_find_node (get h graph) (get actual_route dest_node))))
-      (let dest_idx (select (ge d_idx0 0) d_idx0 dlq_idx))
+      (let_mut dest_idx (select (ge d_idx0 0) d_idx0 dlq_idx))
+      (let v_ovr (call weir_host_valve_override h v_idx))
+      (if (eq v_ovr VALVE_FORCE_SHED)
+        (then (set dest_idx dlq_idx))
+        (elif (and (eq v_ovr VALVE_FORCE_OPEN) (ge v_idx 0) (lt v_idx 64))
+          (store (get eng gate_state) v_idx 0)))
       (let prev_flips (get eng total_gate_flips))
       (let routed (call wrt::engine_apply_signal_route eng (get actual_route amount) v_idx dest_idx dlq_idx))
       (let cur_flips (get eng total_gate_flips))

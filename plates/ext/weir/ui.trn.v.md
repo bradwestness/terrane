@@ -14,16 +14,17 @@ SSE frames, and ready-to-write HTTP/1.1 responses for `/`, `/simulate`, `/api/si
 - `std/core` (allow: `pure`)
 - `std/alloc` (allow: `alloc`)
 - `std/html` (allow: `alloc`)
+- `std/json` (allow: `alloc`)
 - `ext/weir/stock` (allow: `alloc`)
 - `ext/weir/graph` (allow: `alloc`)
 - `ext/weir/sim` (allow: `alloc`)
 - `ext/weir/runtime` (allow: `alloc`)
 
 ## Limits
-- Wasm size: <= 64 KB
+- Wasm size: <= 96 KB
 - Memory: <= 4 MB
 - Fuel: <= 10,000,000
-- Max fn params: <= 8
+- Max fn params: <= 10
 - Max fn branches: <= 35
 - Max file lines: <= 500
 - Overflow: checked
@@ -81,3 +82,25 @@ live host readiness/degraded status, active DLQ depth with a Replay All action (
 with inline Lucide SVG status icons.
 - Returns `len(result) >= 32`
 - Unchecked: `HTML ops panel fragment builder; covered by ext/weir unit tests`
+
+### `ui_topology_svg(eng: ext/weir/runtime::WeirEngine) -> bytes`
+Renders a live, zero-dependency color-coded inline `<svg id="weir-topology-svg">` diagram of
+`eng.graph` organized by tier (`SIGNAL` -> `VALVE` -> `STOCK` -> `SINK`/`DLQ`) with green/amber/red
+live utilization and gate-state coloring and directed flow/feedback/DLQ arrows.
+- Returns `len(result) >= 32`
+- Unchecked: `inline SVG topology renderer; covered by ext/weir unit tests`
+
+### `ui_ops_panel_v2_html(workers_json: bytes, dlq_json: bytes, dedup_dropped: int) -> bytes`
+Renders the Ops Console v2 section (`<section id="weir-ops">...</section>`) with live host status
+badges, worker pause/resume controls, sink breaker reset controls, a live DLQ inspector table
+(ID, signal, key, reason, payload preview, per-row Replay & Discard actions), and an interactive
+Send Test Event panel (`POST /api/inject`).
+- Returns `len(result) >= 32`
+- Unchecked: `HTML Ops Console v2 panel builder; covered by ext/weir unit tests`
+
+### `ui_simulate_curve_html(title: bytes, eng: ext/weir/runtime::WeirEngine, ticks: int, inflow: int, curve_kind: int, outage_start: int, outage_end: int) -> bytes`
+Renders the multi-curve What-If Simulator HTML5 page (`/simulate`) supporting `constant`,
+`step burst`, `ramp`, and `sine` inflow schedules, optional downstream sink-outage windows
+`[outage_start, outage_end)`, and side-by-side damped vs undamped A/B comparison.
+- Returns `len(result) >= 64`
+- Unchecked: `HTML5 multi-curve simulator builder; covered by ext/weir unit tests`

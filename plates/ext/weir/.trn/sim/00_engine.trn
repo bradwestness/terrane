@@ -205,7 +205,7 @@
       (ret unit)))
 
   (fn sim_update_gates_and_inject
-    (params (ref g gr::WeirGraph) (val inflow i64) (mut st SimState))
+    (params (ref g gr::WeirGraph) (val inflow i64) (val sink_outage bool) (val damping_enabled bool) (mut st SimState))
     (eff)
     (req (and (ge inflow 0) (le inflow SIM_MAX_INFLOW)
               (ge (len (get st levels)) 64) (ge (len (get st g_state)) 64) (ge (len (get st g_tsf)) 64)
@@ -228,7 +228,7 @@
       (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
         (store pend i 0) (store nxt i 0)
         (let nb (mul i 8))
-        (if (and (eq (load nm nb) gr::NODE_VALVE) (ne (load nm (add nb 2)) 0))
+        (if (and damping_enabled (eq (load nm nb) gr::NODE_VALVE) (ne (load nm (add nb 2)) 0))
           (then
             (let fstk (call find_feedback_stock g i))
             (if (and (ge fstk 0) (lt fstk n))
@@ -262,7 +262,7 @@
             (store pend i inflow)
             (let ti (load totals 2))
             (if (and (ge ti 0) (le ti 1000000000000)) (then (store totals 2 (add ti inflow))))))
-        (if (eq k gr::NODE_STOCK)
+        (if (and (not sink_outage) (eq k gr::NODE_STOCK))
           (then
             (let sb_i (mul i 4))
             (let dr (load ns (add sb_i 3)))
@@ -278,7 +278,7 @@
       (ret unit)))
 
   (fn sim_step_tick
-    (params (ref g gr::WeirGraph) (val inflow i64) (val primary_dlq i64) (mut st SimState))
+    (params (ref g gr::WeirGraph) (val inflow i64) (val primary_dlq i64) (val sink_outage bool) (val damping_enabled bool) (mut st SimState))
     (eff)
     (req (and (ge inflow 0) (le inflow SIM_MAX_INFLOW)
               (ge (len (get st levels)) 64) (ge (len (get st g_state)) 64) (ge (len (get st g_tsf)) 64)
@@ -287,7 +287,7 @@
               (ge (len (get st pend)) 64) (ge (len (get st nxt)) 64) (ge (len (get st totals)) 4)))
     (ret unit)
     (body
-      (do (call sim_update_gates_and_inject g inflow st))
+      (do (call sim_update_gates_and_inject g inflow sink_outage damping_enabled st))
       (let n (get g node_count))
       (let nm (get g node_meta))
       (let_mut wave 0)
@@ -337,8 +337,9 @@
         (set ri (add ri 1)))
       (ret unit)))
 
-  (fn sim_run_schedule
-    (params (ref g gr::WeirGraph) (val ticks i64) (ref inflow_schedule buf))
+  (fn sim_run_schedule_opts
+    (params (ref g gr::WeirGraph) (val ticks i64) (ref inflow_schedule buf)
+            (val outage_start i64) (val outage_end i64) (val damping_enabled bool))
     (eff alloc)
     (ens (implies (or (lt ticks 1) (gt ticks SIM_MAX_TICKS) (lt (len inflow_schedule) ticks)) (not (get result ok))))
     (ret SimResult)
@@ -375,7 +376,8 @@
         (decreases (sub ticks t)) (lt t ticks)
         (let raw_in (load inflow_schedule t))
         (let clamped_in (select (lt raw_in 0) 0 (select (gt raw_in SIM_MAX_INFLOW) SIM_MAX_INFLOW raw_in)))
-        (do (call sim_step_tick g clamped_in primary_dlq st))
+        (let in_outage (and (ge outage_start 0) (gt outage_end outage_start) (ge t outage_start) (lt t outage_end)))
+        (do (call sim_step_tick g clamped_in primary_dlq in_outage damping_enabled st))
         (let row_off (mul t n))
         (let lv (get st levels))
         (set i 0)
@@ -411,4 +413,11 @@
         (then (set conserved (eq t_inj (add (add stock_delta t_sunk) t_dlq)))))
       (ret (new SimResult true ticks n (select (ge t_inj 0) t_inj 0) (select (ge t_sunk 0) t_sunk 0)
                 (select (ge t_dlq 0) t_dlq 0) (select (ge t_flips 0) t_flips 0) conserved lv_fin (get st g_state) hist))))
+
+  (fn sim_run_schedule
+    (params (ref g gr::WeirGraph) (val ticks i64) (ref inflow_schedule buf))
+    (eff alloc)
+    (ens (implies (or (lt ticks 1) (gt ticks SIM_MAX_TICKS) (lt (len inflow_schedule) ticks)) (not (get result ok))))
+    (ret SimResult)
+    (body (ret (call sim_run_schedule_opts g ticks inflow_schedule -1 -1 true))))
 )
