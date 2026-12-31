@@ -92,3 +92,31 @@ Verifies an OIDC ID token using `cache` with zero network calls while the cached
 cache miss, TTL expiration, or unknown `kid` (`JWT_ERR_KEY`) for seamless provider key rotation.
 
 - Unchecked: `performs TTL-cached JWKS verification with automatic key-rotation refresh`
+
+### `oauth2_google_preset() -> OAuth2ProviderPreset`
+
+Returns the canonical Google OIDC / OAuth 2.0 endpoint preset (`issuer`, `auth_endpoint`,
+`token_endpoint`, `jwks_uri`, `userinfo_endpoint`, and `"openid email profile"` scope).
+
+- Returns `len(result.auth_endpoint) > 0 and len(result.token_endpoint) > 0 and len(result.jwks_uri) > 0`
+
+### `oauth2_github_preset() -> OAuth2ProviderPreset`
+
+Returns the canonical GitHub OAuth 2.0 endpoint preset (`auth_endpoint`, `token_endpoint`,
+`userinfo_endpoint`, and `"read:user user:email"` scope).
+
+- Returns `len(result.auth_endpoint) > 0 and len(result.token_endpoint) > 0`
+
+### `oauth2_microsoft_preset(tenant: bytes) -> OAuth2ProviderPreset`
+
+Returns the Microsoft Entra ID (v2.0) OIDC / OAuth 2.0 endpoint preset scoped to `tenant`
+(defaulting to `"common"` when `tenant` is empty).
+
+- Returns `len(result.auth_endpoint) > 0 and len(result.token_endpoint) > 0 and len(result.jwks_uri) > 0`
+
+### `oauth2_discord_preset() -> OAuth2ProviderPreset`
+
+Returns the canonical Discord OAuth 2.0 endpoint preset (`auth_endpoint`, `token_endpoint`,
+`userinfo_endpoint`, and `"identify email"` scope).
+
+- Returns `len(result.auth_endpoint) > 0 and len(result.token_endpoint) > 0`
