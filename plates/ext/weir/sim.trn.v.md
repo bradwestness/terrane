@@ -9,6 +9,10 @@ trajectory exporters.
 ## Constants
 - `SIM_MAX_TICKS = 1000`
 - `SIM_MAX_INFLOW = 1000000`
+- `CURVE_CONSTANT = 0`
+- `CURVE_STEP_BURST = 1`
+- `CURVE_RAMP = 2`
+- `CURVE_SINE = 3`
 
 ## Permissions
 - Only: `alloc`
@@ -75,3 +79,19 @@ Exports per-tick node trajectories as RFC 4180 CSV (`tick,<node_0>,<node_1>,...\
 
 - Returns `len(result) >= 5`
 - Unchecked: `CSV trajectory exporter; covered by ext/weir unit tests`
+
+### `sim_build_curve_schedule(ticks: int, base_inflow: int, curve_kind: int) -> buf`
+
+Builds a deterministic per-tick inflow schedule (`len(result) == clamp(ticks, 1, 1000)`) for
+`CURVE_CONSTANT` (`0`), `CURVE_STEP_BURST` (`1`, 3x surge across the middle third), `CURVE_RAMP`
+(`2`, linear ramp `0 -> 2x`), or `CURVE_SINE` (`3`, 8-phase oscillation between `0.5x` and `1.5x`).
+
+- Returns `len(result) >= 1 and len(result) <= 1000`
+
+### `sim_run_curve(g: ext/weir/graph::WeirGraph, ticks: int, base_inflow: int, curve_kind: int, outage_start: int, outage_end: int, damping_enabled: bool) -> SimResult`
+
+Executes a deterministic multi-curve simulation over `ticks` (`1..=1000`) with optional downstream
+sink-outage window `[outage_start, outage_end)` (pausing stock drain while preserving exact mass
+conservation) and optional hysteresis `damping_enabled` toggle for side-by-side A/B damping diffs.
+
+- Returns `(ticks < 1 or ticks > 1000 or base_inflow < 0 or base_inflow > 1000000) implies not result.ok`

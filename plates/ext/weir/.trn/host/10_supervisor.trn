@@ -98,6 +98,10 @@
                        (ge (get cb open_until_ms) 0)))
              (not (call wk::cancel_is_requested (get h cancel)))
         (let now_ms (call clk::mono_ms))
+        (if (call weir_host_worker_is_paused h widx)
+          (then
+            (if (not (call sleep_cancelable_tok (get h cancel) 25)) (then (break)))
+            (continue)))
         (if (not (call brk::breaker_allow cb now_ms))
           (then
             (let ou (get cb open_until_ms))

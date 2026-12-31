@@ -17,6 +17,9 @@ ingress, or sibling consumers.
 ## Constants
 - `MAX_WORKERS = 32`
 - `MAX_SINKS = 32`
+- `VALVE_AUTO = 0`
+- `VALVE_FORCE_OPEN = 1`
+- `VALVE_FORCE_SHED = 2`
 
 ## Permissions
 - Only: `alloc, async, clock, fs, io, net, rng`
@@ -231,3 +234,47 @@ Returns the currently configured webhook HMAC secret (or `""` if disabled).
 Returns the configured maximum webhook timestamp replay skew in seconds (`>= 0`).
 - Returns `result >= 0`
 - Unchecked: `reads atomic webhook skew configuration on WeirHost`
+
+### `weir_host_set_admin_token(h: WeirHost, token: bytes) -> unit`
+Configures an optional bearer token protecting mutating Ops Console APIs (`/api/workers/...`,
+`/api/valves/...`, `/api/sinks/...`, `/api/dlq/...`, `/api/inject`). Empty `token` disables auth
+for local development.
+- Unchecked: `stores admin bearer token in WeirHost atomic string table under HostLock`
+
+### `weir_host_admin_token(h: WeirHost) -> bytes`
+Returns the currently configured Ops Console admin bearer token (or `""` if disabled).
+- Unchecked: `reads configured admin bearer token under HostLock`
+
+### `weir_host_worker_pause(h: WeirHost, name: bytes) -> bool`
+Pauses the named background source worker so its OS thread idles without invoking `poll` until
+resumed, returning `true` iff a worker with `name` exists.
+- Unchecked: `sets atomic worker_paused flag by worker name`
+
+### `weir_host_worker_resume(h: WeirHost, name: bytes) -> bool`
+Resumes a paused background source worker by `name`, returning `true` iff a worker with `name`
+exists.
+- Unchecked: `clears atomic worker_paused flag by worker name`
+
+### `weir_host_worker_is_paused(h: WeirHost, worker_idx: int) -> bool`
+Returns `true` iff `worker_idx` is currently paused.
+- Unchecked: `reads atomic worker_paused slot`
+
+### `weir_host_set_valve_override(h: WeirHost, valve_id: bytes, mode: int) -> bool`
+Sets an operator override on topology valve `valve_id` (`VALVE_AUTO=0`, `VALVE_FORCE_OPEN=1`, or
+`VALVE_FORCE_SHED=2`), returning `true` iff `valve_id` is a valid node in `h.graph`.
+- Unchecked: `stores atomic valve_override slot for topology node`
+
+### `weir_host_valve_override(h: WeirHost, node_idx: int) -> int`
+Returns the current operator override mode (`0..=2`) for topology node `node_idx`.
+- Returns `0 <= result <= 2`
+- Unchecked: `reads atomic valve_override slot`
+
+### `weir_host_reset_sink_breaker(h: WeirHost, sink_id: bytes) -> bool`
+Manually closes and resets the circuit breaker (`STATE_CLOSED`, `failures=0`, `open_until=0`) for
+registered sink `sink_id`, returning `true` iff `sink_id` exists.
+- Unchecked: `resets sink circuit breaker fields under HostLock`
+
+### `weir_host_dlq_discard_by_id(h: WeirHost, id: int) -> bool`
+Permanently discards captured DLQ event `id` from `h`'s DLQ ring without re-ingesting it,
+returning `true` iff item `id` was active and discarded.
+- Unchecked: `deactivates DLQ slot under HostLock without replay`

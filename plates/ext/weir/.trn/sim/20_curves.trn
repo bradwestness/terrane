@@ -1,0 +1,67 @@
+; Multi-curve inflow schedules (constant, step burst, ramp, sine) & outage-window runner (`ext/weir/sim`).
+(module ext/weir/sim
+  (use ext/weir/graph as gr)
+
+  (const CURVE_CONSTANT i64 0)
+  (const CURVE_STEP_BURST i64 1)
+  (const CURVE_RAMP i64 2)
+  (const CURVE_SINE i64 3)
+
+  (fn sine_pct_for_phase
+    (params (val phase i64))
+    (eff)
+    (ens (and (ge result 50) (le result 150)))
+    (ret i64)
+    (body
+      (let p (rem (select (lt phase 0) 0 phase) 8))
+      (if (eq p 1) (then (ret 135)))
+      (if (eq p 2) (then (ret 150)))
+      (if (eq p 3) (then (ret 135)))
+      (if (eq p 5) (then (ret 65)))
+      (if (eq p 6) (then (ret 50)))
+      (if (eq p 7) (then (ret 65)))
+      (ret 100)))
+
+  (fn sim_build_curve_schedule
+    (params (val ticks i64) (val base_inflow i64) (val curve_kind i64))
+    (eff alloc)
+    (ens (and (ge (len result) 1) (le (len result) 1000)))
+    (ret buf)
+    (body
+      (let tk (select (lt ticks 1) 1 (select (gt ticks 1000) 1000 ticks)))
+      (let base (select (lt base_inflow 0) 0 (select (gt base_inflow SIM_MAX_INFLOW) SIM_MAX_INFLOW base_inflow)))
+      (let sched (alloc tk))
+      (let t1 (div tk 3))
+      (let t2 (div (mul tk 2) 3))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i tk) (eq (len sched) tk))) (decreases (sub tk i)) (lt i tk)
+        (let_mut v base)
+        (if (eq curve_kind CURVE_STEP_BURST)
+          (then
+            (if (and (ge i t1) (lt i t2))
+              (then (set v (mul base 3)))))
+          (elif (eq curve_kind CURVE_RAMP)
+            (if (gt tk 1)
+              (then (set v (div (mul (mul base 2) i) (sub tk 1))))
+              (else (set v base))))
+          (elif (eq curve_kind CURVE_SINE)
+            (let pct (call sine_pct_for_phase i))
+            (set v (div (mul base pct) 100))))
+        (if (gt v SIM_MAX_INFLOW) (then (set v SIM_MAX_INFLOW)))
+        (if (lt v 0) (then (set v 0)))
+        (store sched i v)
+        (set i (add i 1)))
+      (ret sched)))
+
+  (fn sim_run_curve
+    (params (ref g gr::WeirGraph) (val ticks i64) (val base_inflow i64) (val curve_kind i64)
+            (val outage_start i64) (val outage_end i64) (val damping_enabled bool))
+    (eff alloc)
+    (ens (implies (or (lt ticks 1) (gt ticks SIM_MAX_TICKS) (lt base_inflow 0) (gt base_inflow SIM_MAX_INFLOW)) (not (get result ok))))
+    (ret SimResult)
+    (body
+      (if (or (lt ticks 1) (gt ticks SIM_MAX_TICKS) (lt base_inflow 0) (gt base_inflow SIM_MAX_INFLOW))
+        (then (ret (call make_failed_sim))))
+      (let sched (call sim_build_curve_schedule ticks base_inflow curve_kind))
+      (ret (call sim_run_schedule_opts g ticks sched outage_start outage_end damping_enabled))))
+)

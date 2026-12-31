@@ -15,13 +15,16 @@ Offline unit test suite verifying Weir 1.2.0 QoL batteries:
 - `std/json` (allow: `alloc`)
 - `ext/host` (allow: `alloc`)
 - `ext/weir/graph` (allow: `alloc`)
+- `ext/weir/sim` (allow: `alloc`)
+- `ext/weir/runtime` (allow: `alloc`)
+- `ext/weir/ui` (allow: `alloc`)
 - `ext/weir/envelope` (allow: `alloc`)
 - `ext/weir/testing` (allow: `alloc`)
 - `ext/weir/batch` (allow: `alloc`)
 - `ext/weir/delay` (allow: `alloc`)
 
 ## Limits
-- Wasm size: <= 96 KB
+- Wasm size: <= 144 KB
 - Memory: <= 4 MB
 - Fuel: <= 20,000,000
 - Overflow: checked
@@ -39,3 +42,8 @@ and `KeyRateLimiter` per-tenant token isolation and refill.
 ### `test_weir_iana_tz_cron_dst() -> bool`
 Verifies `cron_next_after_tz` & `cron_matches_tz` across `America/Chicago` spring-forward (23h day)
 and fall-back (25h day), skipped gap handling (`02:30`), and bare offset rejection (`"-06:00"`).
+
+### `test_weir_multi_curve_sim_and_ops_ui_v2() -> bool`
+Verifies `sim_run_curve` (`CURVE_STEP_BURST`, `CURVE_RAMP`, `CURVE_SINE`, sink-outage window,
+damped vs undamped A/B comparison), live inline `ui_topology_svg`, `ui_ops_panel_v2_html` (DLQ
+table + Replay/Discard + Send Test Event form), and multi-curve `ui_simulate_curve_html`.

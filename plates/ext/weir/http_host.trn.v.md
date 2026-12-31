@@ -64,9 +64,13 @@ prefix) and enforces timestamp replay window `|now_sec - timestamp| <= max_skew_
 ### `weir_http_handle(h: ext/weir/host::WeirHost, title: bytes, req: ext/http/app::Request, res: ext/http/app::Response, custom_api: ApiHandlerFn) -> unit`
 Unified HTTP request dispatcher for `ext/http/app`: tries `custom_api(req, res)` first, then
 handles `GET /healthz`, `GET /readyz`, `GET /api/workers`, `POST /webhooks/<signal_id>`,
-`GET /metrics`, and Weir Control-Plane UI routes (`/`, `/simulate`, `/api/simulate`,
-`/partials/stocks`, `/api/snapshot`, `/api/topology`, `/api/mermaid`, `/events`).
-- Unchecked: `dispatches custom HTTP API, webhook ingestion, probes, metrics, and control-plane UI`
+`GET /metrics`, Ops Console v2 mutations (guarded by optional `weir_host_set_admin_token` bearer
+auth: `POST /api/workers/<name>/{pause,resume}`, `POST /api/valves/<id>/override`,
+`POST /api/sinks/<id>/reset-breaker`, `GET /api/dlq`, `POST /api/dlq/replay-all`,
+`POST /api/dlq/<id>/{replay,discard}`, `POST /api/inject`), and Weir Control-Plane UI routes
+(`/`, `/simulate`, `/api/simulate`, `/partials/stocks`, `/partials/ops`, `/api/snapshot`,
+`/api/topology`, `/api/mermaid`, `/events`).
+- Unchecked: `dispatches custom HTTP API, webhook ingestion, probes, admin ops mutations, metrics, and control-plane UI`
 
 ### `weir_http_serve_listener(h: ext/weir/host::WeirHost, title: bytes, host_addr: bytes, lfd0: int, port: int, http_workers: int, custom_api: ApiHandlerFn) -> int`
 Serves `weir_http_handle` on caller-owned `SO_REUSEPORT` listener `(lfd0, port)` until `h`'s

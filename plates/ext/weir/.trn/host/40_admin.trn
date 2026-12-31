@@ -1,0 +1,154 @@
+; Live Ops Console v2 admin mutations: bearer token, worker pause/resume, valve overrides,
+; sink breaker reset, and DLQ discard (`ext/weir/host`).
+(module ext/weir/host
+  (use ext/resilience/breaker as brk)
+  (use ext/weir/graph as gr)
+
+  (fn weir_host_set_admin_token
+    (params (ref h WeirHost) (ref token bytes))
+    (eff async clock)
+    (ret unit)
+    (body
+      (do (call host_lock_acquire h))
+      (if (eq (len token) 0)
+        (then
+          (do (host atomic.store (get h host_hdr) 28 0))
+          (do (host atomic.store (get h host_hdr) 29 0)))
+        (else
+          (let off (call atomic_str_push h token))
+          (do (host atomic.store (get h host_hdr) 28 off))
+          (do (host atomic.store (get h host_hdr) 29 (len token)))))
+      (do (call host_lock_release h))
+      (ret unit)))
+
+  (fn weir_host_admin_token
+    (params (ref h WeirHost))
+    (eff alloc async)
+    (ret bytes)
+    (body
+      (let slen (host atomic.load (get h host_hdr) 29))
+      (if (le slen 0) (then (ret "")))
+      (let soff (host atomic.load (get h host_hdr) 28))
+      (ret (call atomic_str_read h soff slen))))
+
+  (fn find_worker_locked
+    (params (ref h WeirHost) (ref name bytes))
+    (eff async)
+    (ret i64)
+    (body
+      (let n0 (host atomic.load (get h host_hdr) 3))
+      (let n (select (and (ge n0 0) (le n0 MAX_WORKERS)) n0 0))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let base (mul i 8))
+        (if (call atomic_str_eq h (host atomic.load (get h worker_meta) base)
+                                  (host atomic.load (get h worker_meta) (add base 1)) name)
+          (then (ret i)))
+        (set i (add i 1)))
+      (ret -1)))
+
+  (fn weir_host_worker_pause
+    (params (ref h WeirHost) (ref name bytes))
+    (eff async clock)
+    (ret bool)
+    (body
+      (if (eq (len name) 0) (then (ret false)))
+      (do (call host_lock_acquire h))
+      (let idx (call find_worker_locked h name))
+      (if (and (ge idx 0) (lt idx MAX_WORKERS))
+        (then
+          (do (host atomic.store (get h worker_paused) idx 1))
+          (do (call host_lock_release h))
+          (ret true)))
+      (do (call host_lock_release h))
+      (ret false)))
+
+  (fn weir_host_worker_resume
+    (params (ref h WeirHost) (ref name bytes))
+    (eff async clock)
+    (ret bool)
+    (body
+      (if (eq (len name) 0) (then (ret false)))
+      (do (call host_lock_acquire h))
+      (let idx (call find_worker_locked h name))
+      (if (and (ge idx 0) (lt idx MAX_WORKERS))
+        (then
+          (do (host atomic.store (get h worker_paused) idx 0))
+          (do (call host_lock_release h))
+          (ret true)))
+      (do (call host_lock_release h))
+      (ret false)))
+
+  (fn weir_host_worker_is_paused
+    (params (ref h WeirHost) (val worker_idx i64))
+    (eff async)
+    (ret bool)
+    (body
+      (if (or (lt worker_idx 0) (ge worker_idx MAX_WORKERS)) (then (ret false)))
+      (ret (ne (host atomic.load (get h worker_paused) worker_idx) 0))))
+
+  (fn weir_host_set_valve_override
+    (params (ref h WeirHost) (ref valve_id bytes) (val mode i64))
+    (eff async clock)
+    (ret bool)
+    (body
+      (let idx (call gr::graph_find_node (get h graph) valve_id))
+      (if (or (lt idx 0) (ge idx 64)) (then (ret false)))
+      (let m (select (eq mode VALVE_FORCE_OPEN) VALVE_FORCE_OPEN
+               (select (eq mode VALVE_FORCE_SHED) VALVE_FORCE_SHED VALVE_AUTO)))
+      (do (host atomic.store (get h valve_override) idx m))
+      (ret true)))
+
+  (fn weir_host_valve_override
+    (params (ref h WeirHost) (val node_idx i64))
+    (eff async)
+    (ens (and (ge result 0) (le result 2)))
+    (ret i64)
+    (body
+      (if (or (lt node_idx 0) (ge node_idx 64)) (then (ret VALVE_AUTO)))
+      (let v (host atomic.load (get h valve_override) node_idx))
+      (ret (select (and (ge v 0) (le v 2)) v VALVE_AUTO))))
+
+  (fn weir_host_reset_sink_breaker
+    (params (ref h WeirHost) (ref sink_id bytes))
+    (eff async clock)
+    (ret bool)
+    (body
+      (if (eq (len sink_id) 0) (then (ret false)))
+      (do (call host_lock_acquire h))
+      (let sidx (call find_sink_locked h sink_id))
+      (if (and (ge sidx 0) (lt sidx MAX_SINKS))
+        (then
+          (let b (mul sidx 12))
+          (do (host atomic.store (get h sink_state) (add b 1) brk::STATE_CLOSED))
+          (do (host atomic.store (get h sink_state) (add b 2) 0))
+          (do (host atomic.store (get h sink_state) (add b 5) 0))
+          (do (host atomic.store (get h sink_state) (add b 6) 0))
+          (do (call host_lock_release h))
+          (ret true)))
+      (do (call host_lock_release h))
+      (ret false)))
+
+  (fn weir_host_dlq_discard_by_id
+    (params (ref h WeirHost) (val id i64))
+    (eff async clock)
+    (ret bool)
+    (body
+      (if (le id 0) (then (ret false)))
+      (do (call host_lock_acquire h))
+      (let_mut found false)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i HOST_DLQ_CAP))) (decreases (sub HOST_DLQ_CAP i)) (lt i HOST_DLQ_CAP)
+        (let base (mul i 16))
+        (if (and (ne (host atomic.load (get h dlq_meta) (add base 3)) 0)
+                 (eq (host atomic.load (get h dlq_meta) base) id))
+          (then
+            (do (host atomic.store (get h dlq_meta) (add base 3) 0))
+            (let c0 (host atomic.load (get h host_hdr) 20))
+            (if (gt c0 0) (then (do (host atomic.store (get h host_hdr) 20 (sub c0 1)))))
+            (set found true)
+            (break)))
+        (set i (add i 1)))
+      (do (call host_lock_release h))
+      (ret found)))
+)

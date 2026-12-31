@@ -4,12 +4,6 @@ Forward-looking priorities for **Terrane** — 100% self-hosted across Linux (`x
 
 Terrane `1.0` is live with frozen core IR, VerifiedMark binding, `std/` API, CLI, and MCP contracts. Completed work lives in [CHANGELOG.md](CHANGELOG.md).
 
-## Now — Weir 1.2.0 QoL Batteries
-- **Weir 1.2.0 Ops Console v2 & Modernized `terrane init --weir`:**
-  - Admin-token-protected live ops mutations (`POST /api/workers/:name/{pause,resume}`, `POST /api/valves/:id/override`, `POST /api/sinks/:id/reset-breaker`, `POST /api/dlq/:id/discard`, `POST /api/inject`).
-  - Upgraded `ext/weir/ui`: live color-coded inline SVG topology directly on `/` (zero external Mermaid JS), interactive DLQ inspector table with per-row Replay & Discard, "Send Test Event" panel, and multi-curve `/simulate` (constant, step burst, ramp, sine wave, sink-outage window, A/B damping diff).
-  - Modernized `terrane init --weir` scaffolding `WeirHost` + `ext/weir/http_host` + `## Models` typed payload binding + `ext/weir/testing`.
-
 ## Now — Feature Demo Video Series
 - **Terrane Deep-Dive Feature Demo Video Series:** Produce focused 1080p YouTube feature demos (matched to `site/`'s geological/editorial visual theme, with live CLI/app outputs, thumbnails, and site embeds on `site/videos.html`) showcasing Terrane's distinctive capabilities *(Episodes 1–5 are live: Overview, Pave Web, Wasm by Design & HttpArena, 17 KB OCI Containers, and Pave Desktop)*:
   - *Production Diagnostics: Profiler, Spec Coverage & DWARF Crash Symbolication* (`terrane profile --flamegraph/--allocs/--diff` CI zero-alloc regression gates, `terrane coverage` `.trn.v.md` spec + branch LCOV/JSON reporting, and `terrane symbolize` pure-Terrane DWARF v4 / `TRNLINE1` crash trace symbolication).

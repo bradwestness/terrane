@@ -117,6 +117,7 @@
         (do (call jb::json_field_str j "source_kind" (call env::source_kind_name (host atomic.load (get h worker_meta) (add mb 6)))))
         (do (call jb::json_field_str j "criticality" (select (eq (host atomic.load (get h worker_meta) (add mb 7)) env::CRIT_CRITICAL) "critical" "degradable")))
         (do (call jb::json_field_str j "state" (call env::worker_state_name (host atomic.load (get h worker_stats) sb0))))
+        (do (call jb::json_field_bool j "paused" (call weir_host_worker_is_paused h i)))
         (do (call jb::json_field_str j "breaker" (call breaker_state_name (host atomic.load (get h worker_stats) (add sb0 1)))))
         (do (call jb::json_field_i64 j "consecutive_failures" (host atomic.load (get h worker_stats) (add sb0 2))))
         (do (call jb::json_field_i64 j "total_failures" (host atomic.load (get h worker_stats) (add sb0 3))))
