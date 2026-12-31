@@ -1,0 +1,36 @@
+; Native test suite for ext/log/sampler.
+(module ext/log/tests/log_v1_2_suite
+  (use std/core/cursor as cur)
+  (use ext/otel/context as octx)
+  (use ext/log/sampler as smp)
+
+  (fn test_log_sampler_and_scoped_fields
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let s (call smp::log_sampler_new 2 5000 64))
+      (let d1 (call smp::log_sampler_allow s "db_timeout" 1000))
+      (let d2 (call smp::log_sampler_allow s "db_timeout" 1500))
+      (let d3 (call smp::log_sampler_allow s "db_timeout" 2000))
+      (let d4 (call smp::log_sampler_allow s "db_timeout" 2500))
+      (let d_other (call smp::log_sampler_allow s "cache_miss" 2500))
+      ; Next window at t=7000 -> emits and reports 2 suppressed!
+      (let d5 (call smp::log_sampler_allow s "db_timeout" 7000))
+      (let ok_smp (and (get d1 emit) (eq (get d1 suppressed_since_last) 0)
+                       (get d2 emit)
+                       (not (get d3 emit)) (not (get d4 emit))
+                       (get d_other emit)
+                       (get d5 emit) (eq (get d5 suppressed_since_last) 2)
+                       (eq (call smp::log_sampler_suppressed_total s) 2)))
+      (let tc (call octx::trace_ctx_new 1 2 3 0 1))
+      (let sf0 (call smp::scoped_new))
+      (let sf1 (call smp::scoped_with_str sf0 "tenant" "acme"))
+      (let sf2 (call smp::scoped_with_int sf1 "retry" 2))
+      (let sf3 (call smp::scoped_with_trace sf2 tc "req-42"))
+      (let merged (call smp::scoped_merge_fields sf3 "{\"status\":503}"))
+      (let ok_sc (and (call cur::bytes_eq merged "{\"tenant\":\"acme\",\"retry\":2,\"status\":503}")
+                      (call cur::bytes_eq (get sf3 req_id) "req-42")
+                      (get (get sf3 trace) valid)))
+      (ret (and ok_smp ok_sc))))
+)

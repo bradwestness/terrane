@@ -102,3 +102,36 @@ Returns the total number of log entries emitted by `l`.
 Returns the total number of log entries filtered below `l.min_level`.
 
 - Returns `result >= 0`
+
+### `logger_emit_scoped(l: Logger, level: int, target_override: bytes, msg: bytes, extra_fields_json: bytes, scope: ext/log/sampler::ScopedFields) -> bool`
+
+Emits a log entry merging `scope`'s persistent structured fields, W3C `TraceCtx`, and `req_id`
+with optional per-call `extra_fields_json`.
+
+- Unchecked: `dispatches scoped log entry through Logger sinks`
+
+### `logger_info_scoped(l: Logger, msg: bytes, scope: ext/log/sampler::ScopedFields) -> bool`
+
+Emits a `LVL_INFO` entry carrying all bound fields, trace context, and request ID in `scope`.
+
+- Unchecked: `dispatches scoped INFO log entry through Logger sinks`
+
+### `logger_warn_scoped(l: Logger, msg: bytes, scope: ext/log/sampler::ScopedFields) -> bool`
+
+Emits a `LVL_WARN` entry carrying all bound fields, trace context, and request ID in `scope`.
+
+- Unchecked: `dispatches scoped WARN log entry through Logger sinks`
+
+### `logger_error_scoped(l: Logger, msg: bytes, scope: ext/log/sampler::ScopedFields) -> bool`
+
+Emits a `LVL_ERROR` entry carrying all bound fields, trace context, and request ID in `scope`.
+
+- Unchecked: `dispatches scoped ERROR log entry through Logger sinks`
+
+### `logger_error_sampled(l: Logger, sampler: ext/log/sampler::LogSampler, err_key: bytes, now_ms: int, msg: bytes, scope: ext/log/sampler::ScopedFields) -> bool`
+
+Rate-limits duplicate error emissions keyed by `err_key` via `sampler`: returns `false` when
+suppressed, or emits a `LVL_ERROR` entry through `l` (automatically attaching `"suppressed_count"`
+when duplicates were suppressed since the previous emission).
+
+- Unchecked: `checks LogSampler and dispatches sampled ERROR log entry`

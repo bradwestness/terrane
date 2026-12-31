@@ -11,6 +11,7 @@
   (use ext/otel/otlp as otlp)
   (use ext/otel/export as oexp)
   (use ext/log/record as rec)
+  (use ext/log/sampler as smp)
 
   (const SINK_NONE i64 0)
   (const SINK_PRETTY_STDOUT i64 1)
@@ -247,4 +248,46 @@
     (body
       (let c (get l dropped_count))
       (ret (select (ge c 0) c 0))))
+
+  (fn logger_emit_scoped
+    (params (mut l Logger) (val level i64) (ref target_override bytes) (ref msg bytes)
+            (ref extra_fields_json bytes) (ref scope smp::ScopedFields))
+    (eff alloc clock io)
+    (ret bool)
+    (body
+      (let merged (call smp::scoped_merge_fields scope extra_fields_json))
+      (ret (call logger_emit l level target_override msg merged (get scope trace) (get scope req_id)))))
+
+  (fn logger_info_scoped
+    (params (mut l Logger) (ref msg bytes) (ref scope smp::ScopedFields))
+    (eff alloc clock io)
+    (ret bool)
+    (body (ret (call logger_emit_scoped l rec::LVL_INFO "" msg "" scope))))
+
+  (fn logger_warn_scoped
+    (params (mut l Logger) (ref msg bytes) (ref scope smp::ScopedFields))
+    (eff alloc clock io)
+    (ret bool)
+    (body (ret (call logger_emit_scoped l rec::LVL_WARN "" msg "" scope))))
+
+  (fn logger_error_scoped
+    (params (mut l Logger) (ref msg bytes) (ref scope smp::ScopedFields))
+    (eff alloc clock io)
+    (ret bool)
+    (body (ret (call logger_emit_scoped l rec::LVL_ERROR "" msg "" scope))))
+
+  (fn logger_error_sampled
+    (params (mut l Logger) (mut sampler smp::LogSampler) (ref err_key bytes) (val now_ms i64)
+            (ref msg bytes) (ref scope smp::ScopedFields))
+    (eff alloc clock io)
+    (ret bool)
+    (body
+      (let dec (call smp::log_sampler_allow sampler err_key now_ms))
+      (if (not (get dec emit)) (then (ret false)))
+      (let sup (get dec suppressed_since_last))
+      (if (gt sup 0)
+        (then
+          (let sc2 (call smp::scoped_with_int scope "suppressed_count" sup))
+          (ret (call logger_emit_scoped l rec::LVL_ERROR "" msg "" sc2))))
+      (ret (call logger_emit_scoped l rec::LVL_ERROR "" msg "" scope))))
 )

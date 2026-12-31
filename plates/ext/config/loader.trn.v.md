@@ -98,3 +98,29 @@ Returns the number of accumulated startup configuration validation errors.
 ### `config_error_report(cfg: ConfigSource) -> bytes`
 
 Returns the human-readable newline-delimited startup validation report of all accumulated errors.
+
+### `config_get_duration_ms(cfg: ConfigSource, key: bytes, env_key: bytes, flag: bytes, default_ms: int, min_ms: int, max_ms: int) -> int`
+
+Resolves a human-friendly duration setting (`"30s"`, `"5m"`, `"250ms"`) across
+`CLI > ENV > .env > config.toml > default_ms`, validates `min_ms <= value <= max_ms`, and records
+a fail-fast error on invalid syntax or out-of-range values.
+
+- Given `min_ms <= default_ms and default_ms <= max_ms`
+- Returns `min_ms <= result <= max_ms`
+
+### `config_get_byte_size(cfg: ConfigSource, key: bytes, env_key: bytes, flag: bytes, default_bytes: int, min_bytes: int, max_bytes: int) -> int`
+
+Resolves a human-friendly byte-size setting (`"16MB"`, `"4KiB"`, `"1GiB"`) across
+`CLI > ENV > .env > config.toml > default_bytes`, validates `min_bytes <= value <= max_bytes`, and
+records a fail-fast error on invalid syntax or out-of-range values.
+
+- Given `min_bytes <= default_bytes and default_bytes <= max_bytes`
+- Returns `min_bytes <= result <= max_bytes`
+
+### `config_get_http_url(cfg: ConfigSource, key: bytes, env_key: bytes, flag: bytes, default_url: bytes, required: bool) -> bytes`
+
+Resolves an HTTP/HTTPS URL setting across `CLI > ENV > .env > config.toml > default_url`,
+validating via `ext/config/parse::is_valid_http_url` and recording a fail-fast error when invalid
+or missing (`required == true`).
+
+- Unchecked: `resolves layered config string and validates HTTP/HTTPS URL`

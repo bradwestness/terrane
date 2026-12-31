@@ -9,6 +9,7 @@
   (use std/io/console as con)
   (use ext/config/secret as sec)
   (use ext/config/dotenv as env)
+  (use ext/config/parse as cp)
 
   (struct ConfigSource
     (field toml_doc tp::TomlDoc)
@@ -316,4 +317,55 @@
       (if (and (ge (get eb count) 0) (le (get eb count) (len (get eb data))))
         (then (ret (call sb::str_buf_as_bytes eb))))
       (ret "")))
+
+  (fn config_get_duration_ms
+    (params (mut cfg ConfigSource) (ref key bytes) (ref env_key bytes) (ref flag bytes)
+            (val default_ms i64) (val min_ms i64) (val max_ms i64))
+    (eff alloc io)
+    (req (and (le min_ms default_ms) (le default_ms max_ms)))
+    (ens (and (ge result min_ms) (le result max_ms)))
+    (ret i64)
+    (body
+      (let raw (call config_get_str cfg key env_key flag ""))
+      (if (eq (len raw) 0) (then (ret default_ms)))
+      (let parsed (call cp::parse_duration_ms raw))
+      (if (or (lt parsed min_ms) (gt parsed max_ms))
+        (then
+          (do (call add_err cfg key "invalid or out-of-range duration (expected e.g. 250ms, 30s, 5m)"))
+          (ret default_ms)))
+      (ret parsed)))
+
+  (fn config_get_byte_size
+    (params (mut cfg ConfigSource) (ref key bytes) (ref env_key bytes) (ref flag bytes)
+            (val default_bytes i64) (val min_bytes i64) (val max_bytes i64))
+    (eff alloc io)
+    (req (and (le min_bytes default_bytes) (le default_bytes max_bytes)))
+    (ens (and (ge result min_bytes) (le result max_bytes)))
+    (ret i64)
+    (body
+      (let raw (call config_get_str cfg key env_key flag ""))
+      (if (eq (len raw) 0) (then (ret default_bytes)))
+      (let parsed (call cp::parse_byte_size raw))
+      (if (or (lt parsed min_bytes) (gt parsed max_bytes))
+        (then
+          (do (call add_err cfg key "invalid or out-of-range byte size (expected e.g. 4KiB, 16MB)"))
+          (ret default_bytes)))
+      (ret parsed)))
+
+  (fn config_get_http_url
+    (params (mut cfg ConfigSource) (ref key bytes) (ref env_key bytes) (ref flag bytes)
+            (ref default_url bytes) (val required bool))
+    (eff alloc io)
+    (ret bytes)
+    (body
+      (let raw (call config_get_str cfg key env_key flag default_url))
+      (if (eq (len raw) 0)
+        (then
+          (if required (then (do (call add_err cfg key "required HTTP/HTTPS URL is missing"))))
+          (ret "")))
+      (if (not (call cp::is_valid_http_url raw))
+        (then
+          (do (call add_err cfg key "invalid HTTP/HTTPS URL (must start with http:// or https://)"))
+          (ret default_url)))
+      (ret (call ts::trim raw))))
 )
