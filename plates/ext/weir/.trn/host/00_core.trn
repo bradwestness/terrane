@@ -261,7 +261,7 @@
       (if (ge (call find_sink_locked h sink_id) 0)
         (then (do (call host_lock_release h)) (ret -1)))
       (let off (call atomic_str_push h sink_id))
-      (let sk (select (or (lt sink_kind 0) (gt sink_kind 7)) env::SINK_CUSTOM sink_kind))
+      (let sk (select (or (lt sink_kind 0) (gt sink_kind 9)) env::SINK_CUSTOM sink_kind))
       (let mb (mul cnt 6))
       (do (host atomic.store (get h sink_meta) mb off))
       (do (host atomic.store (get h sink_meta) (add mb 1) (len sink_id)))

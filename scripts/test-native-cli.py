@@ -26455,17 +26455,26 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
 
     def test_weir_phase1_stocks_graph_and_sim(self) -> None:
         """Verifies Weir (`ext/weir/*`): Z3 proofs and native unit test suites."""
-        # 1. Verify all 20 Weir specs (core, cache, dedup, dlq, otel, envelope, host, http_host, valve_decision, and 6 protocol connectors)
+        # 1. Verify all Weir specs (core, cache, dedup, dlq, otel, envelope, host, http_host, valve_decision, and protocol connectors)
         r_ver = run_cmd([self.terrane, "verify", "plates/ext/weir"], cwd=self.repo_root)
         out_ver = r_ver.stdout.decode("utf-8")
-        assert "20/20 spec(s) passed" in out_ver, f"unexpected verify output: {out_ver}"
+        m_ver = re.search(r"verify dir ok: (\d+)/(\d+) spec\(s\) passed", out_ver)
+        assert m_ver and m_ver.group(1) == m_ver.group(2) and int(m_ver.group(1)) >= 21, (
+            f"unexpected verify output: {out_ver}"
+        )
 
-        # 2. Run native Plate unit tests (Phase 1, Phase 3, Cache, Envelope, Host, Decision, and v1.1 suites)
+        # 2. Run native Plate unit tests (Phase 1, Phase 3, Cache, Envelope, Host, Decision, v1.1, and StrataDB suites)
         r_tst = run_cmd([self.terrane, "test", "plates/ext/weir"], cwd=self.repo_root)
         out_tst = r_tst.stdout.decode("utf-8")
-        assert "native_tests=4" in out_tst and "native_tests=2" in out_tst and "native_tests=1" in out_tst and "7/7 test suite(s) passed" in out_tst, (
-            f"unexpected test output: {out_tst}"
-        )
+        m_tst = re.search(r"test ok: (\d+)/(\d+) test suite\(s\) passed", out_tst)
+        assert (
+            "native_tests=4" in out_tst
+            and "native_tests=2" in out_tst
+            and "native_tests=1" in out_tst
+            and m_tst
+            and m_tst.group(1) == m_tst.group(2)
+            and int(m_tst.group(1)) >= 8
+        ), f"unexpected test output: {out_tst}"
 
     def test_weir_phase2_mermaid_gen_and_drift_lock(self) -> None:
         """Verifies Weir Phase 2 (`terrane gen weir`): Mermaid parsing, Z3 verification of generated Plate, drift lock, and fail-closed rejections."""
