@@ -83,7 +83,8 @@
     (field date_offs buf)
     (field slot_mode buf)
     (field slot_mode_tok buf)
-    (field aead aead::AeadScratch))
+    (field aead aead::AeadScratch)
+    (field json_rt core::JsonRtScratch))
 
   (struct LargeScratch
     (field big bytes)
@@ -352,7 +353,7 @@
                 (alloc 8) (alloc 3) (alloc 6) (alloc 2)
                 (call def::deflate_scratch_new) (call br::brotli_scratch_new)
                 tpl_pipe tpl_plain tpl_json tpl_json_gz tpl_json_br tpl_octet tpl_html tpl_404 tpl_501 dh offs smode smtok
-                (call aead::aead_scratch_empty)))))
+                (call aead::aead_scratch_empty) (call core::json_rt_scratch_new)))))
 
   (fn refresh_worker_dates
     (params (mut pool xsrv::ConnPool) (mut sc WorkerScratch) (val now_ms i64))

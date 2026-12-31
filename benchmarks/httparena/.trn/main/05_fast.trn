@@ -262,25 +262,27 @@
           (ret -5)))
       (ret out_ws)))
 
-  ; Handles `POST /json?k=<k>` dynamic JSON reverse + rotate-right.
+  ; Handles `POST /json?k=<k>` dynamic JSON reverse + rotate-right using reusable worker `json_rt` scratch (zero alloc).
   (fn dispatch_post_json_into
     (params (val cfd i64) (ref raw bytes) (val hend_f i64) (val req_e i64) (val kv i64)
-            (ref sc WorkerScratch) (mut dst bytes) (val dst_start i64) (val dst_pos i64) (val dst_lim i64))
+            (mut sc WorkerScratch) (mut dst bytes) (val dst_start i64) (val dst_pos i64) (val dst_lim i64))
     (eff alloc net)
     (req (and (ge hend_f 0) (le hend_f req_e) (le req_e (len raw))
               (ge dst_start 0) (le dst_start dst_pos) (le dst_pos dst_lim) (le dst_lim (len dst))))
     (ret i64)
     (body
-      (let_mut out_jr -2)
-      (arena_scope
-        (let tr (call core::transform_json_doc (subslice_bytes raw hend_f (sub req_e hend_f)) kv))
-        (if (eq (len tr) 0)
-          (then
+      (let jsc (get sc json_rt))
+      (let jn (call core::transform_json_doc_into raw hend_f (sub req_e hend_f) kv jsc))
+      (if (lt jn 2)
+        (then
+          (let_mut out_jr -2)
+          (arena_scope
             (let br400 (call hw::format_http_response_dated (call hs::response 400 "text/plain" "invalid json") true "" (get sc date_hdr)))
             (set out_jr (call emit_or_write_resp cfd br400 dst dst_start dst_pos dst_lim)))
-          (else
-            (set out_jr (call emit_templated_or_write cfd (get sc tpl_json_ka) tr 0 (len tr) dst dst_start dst_pos dst_lim)))))
-      (ret out_jr)))
+          (ret out_jr)))
+      (let jdata (get (get jsc out) data))
+      (if (gt jn (len jdata)) (then (ret -2)))
+      (ret (call emit_templated_or_write cfd (get sc tpl_json_ka) jdata 0 jn dst dst_start dst_pos dst_lim))))
 
   ; Handles `/async-db` and `/fortunes` via shared non-blocking PG mux.
   (fn dispatch_db_route_into

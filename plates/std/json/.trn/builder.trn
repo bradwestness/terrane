@@ -10,6 +10,7 @@
   (const MAX_DEPTH i64 64)
   (const MAX_STR_LEN i64 1048576)
   (const HEX_DIGITS bytes "0123456789abcdef")
+  (const JSON_ESC_LUT bytes "\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00")
 
   ; Allocates an empty `JsonBuilder` with initial byte capacity `cap`.
   (fn json_new
@@ -157,7 +158,7 @@
         (then (do (call push_u8 b 44))))
       (ret unit)))
 
-  ; Pure 9-register leaf helper: copies escape-free prefix of `src[src_off..src_off+length)` into `dst[dst_off..]`.
+  ; Pure leaf helper: copies escape-free prefix of `src[src_off..src_off+length)` into `dst[dst_off..]`.
   ; Returns count of escape-free bytes copied (`0..=length`).
   (fn copy_json_unescaped_leaf
     (params (mut dst bytes) (val dst_off i64) (ref src bytes) (val src_off i64) (val length i64))
@@ -168,18 +169,35 @@
     (ens (and (ge result 0) (le result length)))
     (ret i64)
     (body
+      (let esc JSON_ESC_LUT)
       (let_mut i 0)
+      (while (inv (and (ge i 0) (le i length)))
+        (decreases (sub length i))
+        (le (add i 4) length)
+        (let s0 (add src_off i))
+        (let c0 (load_u8 src s0))
+        (let c1 (load_u8 src (add s0 1)))
+        (let c2 (load_u8 src (add s0 2)))
+        (let c3 (load_u8 src (add s0 3)))
+        (if (ne (bor (bor (load_u8 esc c0) (load_u8 esc c1))
+                     (bor (load_u8 esc c2) (load_u8 esc c3))) 0)
+          (then (break)))
+        (let d0 (add dst_off i))
+        (store_u8 dst d0 c0)
+        (store_u8 dst (add d0 1) c1)
+        (store_u8 dst (add d0 2) c2)
+        (store_u8 dst (add d0 3) c3)
+        (set i (add i 4)))
       (while (inv (and (ge i 0) (le i length)))
         (decreases (sub length i))
         (lt i length)
         (let c (load_u8 src (add src_off i)))
-        (if (or (le c 34) (eq c 92))
-          (then (if (or (lt c 32) (eq c 34) (eq c 92)) (then (ret i)))))
+        (if (ne (load_u8 esc c) 0) (then (ret i)))
         (store_u8 dst (add dst_off i) c)
         (set i (add i 1)))
       (ret length)))
 
-  ; Pure 9-register leaf scanner for longer strings: returns index of first char needing JSON escaping (`0..=length`).
+  ; Pure leaf scanner for longer strings: returns index of first char needing JSON escaping (`0..=length`).
   (fn scan_json_unescaped_leaf
     (params (ref src bytes) (val src_off i64) (val length i64))
     (eff)
@@ -187,13 +205,24 @@
     (ens (and (ge result 0) (le result length)))
     (ret i64)
     (body
+      (let esc JSON_ESC_LUT)
       (let_mut i 0)
       (while (inv (and (ge i 0) (le i length)))
         (decreases (sub length i))
+        (le (add i 4) length)
+        (let s0 (add src_off i))
+        (let c0 (load_u8 src s0))
+        (let c1 (load_u8 src (add s0 1)))
+        (let c2 (load_u8 src (add s0 2)))
+        (let c3 (load_u8 src (add s0 3)))
+        (if (ne (bor (bor (load_u8 esc c0) (load_u8 esc c1))
+                     (bor (load_u8 esc c2) (load_u8 esc c3))) 0)
+          (then (break)))
+        (set i (add i 4)))
+      (while (inv (and (ge i 0) (le i length)))
+        (decreases (sub length i))
         (lt i length)
-        (let c (load_u8 src (add src_off i)))
-        (if (or (le c 34) (eq c 92))
-          (then (if (or (lt c 32) (eq c 34) (eq c 92)) (then (ret i)))))
+        (if (ne (load_u8 esc (load_u8 src (add src_off i))) 0) (then (ret i)))
         (set i (add i 1)))
       (ret length)))
 
