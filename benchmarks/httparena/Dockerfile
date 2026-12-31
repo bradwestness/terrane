@@ -2,7 +2,7 @@
 # Reproducible Docker entry for `http-arena/HttpArena` (`frameworks/terrane/`).
 # Default builder uses the published multi-arch GHCR Terrane toolchain image;
 # override `--build-arg TERRANE_IMAGE=terrane-local:dev` for local container tests.
-ARG TERRANE_IMAGE=ghcr.io/bradwestness/terrane:1.1.0
+ARG TERRANE_IMAGE=ghcr.io/bradwestness/terrane:1.2.0
 FROM ${TERRANE_IMAGE} AS build
 
 WORKDIR /app
