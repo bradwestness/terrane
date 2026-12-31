@@ -219,3 +219,10 @@ deduplicated comma-separated `allowed_methods` (for `405 Method Not Allowed`) wh
 other methods; or `found == false, method_allowed == true` for `404 Not Found`.
 
 - Unchecked: `matches target against RouteTable entries and builds Allow header`
+
+### `routes_describe(rt: RouteTable) -> bytes`
+
+Formats every registered route in `rt` as newline-delimited `"METHOD /pattern\n"` lines for
+`ext/pave/dev::dev_error_page_html` and local diagnostics.
+
+- Unchecked: `iterates RouteTable entries into formatted summary lines`

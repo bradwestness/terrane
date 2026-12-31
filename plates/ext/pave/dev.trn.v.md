@@ -8,11 +8,12 @@ boot-id response, and inline polling snippet) for `terrane dev` hot-reload workf
 
 ## Dependencies
 - `std/core` (allow: `pure`)
+- `std/alloc` (allow: `alloc`)
 - `std/http` (allow: `alloc`)
 
 ## Limits
-- Wasm size: <= 12 KB
-- Fuel: <= 100,000
+- Wasm size: <= 24 KB
+- Fuel: <= 500,000
 - Overflow: checked
 
 ## Behavior
@@ -38,3 +39,14 @@ Returns a `200 OK` `text/plain` response carrying `boot_id` and `Cache-Control: 
 ### `dev_reload_script() -> bytes`
 
 Returns the compact inline JavaScript live-reload snippet polling `/__dev/boot` every 500 ms.
+
+### `dev_error_page_html(status: int, method: bytes, target: bytes, req_id: bytes, detail: bytes, routes_text: bytes, is_dev: bool) -> bytes`
+
+Renders an XSS-escaped HTML error page. When `is_dev` is `false` (production), emits a clean
+minimal status page containing only the status code and optional `req_id` (never exposing
+`routes_text` or internal `detail`). When `is_dev` is `true` (local development), renders a full
+diagnostics view with method, target, `req_id`, escaped `detail`, and the registered `routes_text`
+route table.
+
+- Given `len(method) <= 32 and len(target) <= 2048 and len(req_id) <= 128 and len(detail) <= 4096 and len(routes_text) <= 16384`
+- Returns `len(result) >= 32`

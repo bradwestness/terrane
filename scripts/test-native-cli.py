@@ -33081,6 +33081,140 @@ Exercises lazy HWM zeroing and returns `0` on success.
             r_ok = run_cmd([str(bin_p)], cwd=ws)
             assert r_ok.stdout.decode().strip() == "PAVE_C_OK", r_ok.stdout
 
+    def test_pave_v1_2_web_qol_extractors_uploads_and_jobs(self) -> None:
+        """End-to-end test for Pave 1.2.0 Web QoL: typed request extractors, pagination, dev error page, hardened uploads + WebP transcoding on disk, and JobQueue."""
+        import struct
+        import zlib
+
+        def make_solid_png(w: int, h: int, rgba: tuple[int, int, int, int]) -> bytes:
+            def chunk(tag: bytes, data: bytes) -> bytes:
+                return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+            raw = b"".join(b"\x00" + bytes(rgba) * w for _ in range(h))
+            ihdr = struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)
+            return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+
+        with tempfile.TemporaryDirectory(prefix="terrane_pave_web_qol_") as td:
+            ws = Path(td)
+            plates_root = ws / "plates"
+            plates_root.mkdir()
+            (plates_root / "std").symlink_to(self.repo_root / "plates" / "std")
+            (plates_root / "ext").symlink_to(self.repo_root / "plates" / "ext")
+            uploads_dir = ws / "uploads"
+            uploads_dir.mkdir()
+            sample_png = ws / "sample.png"
+            sample_png.write_bytes(make_solid_png(32, 16, (40, 120, 220, 255)))
+
+            app_dir = plates_root / "pave_qol_demo"
+            (app_dir / ".trn").mkdir(parents=True)
+            (app_dir / "_plate.trn.v.md").write_text(
+                "# pave_qol_demo\n\n"
+                "## Permissions\n- Only: `alloc, async, clock, fs, io, net, rng`\n\n"
+                "## Dependencies\n"
+                "- `std` (allow: `alloc, fs, io`)\n"
+                "- `ext/http` (allow: `alloc, async, clock, fs, io, net, rng`)\n"
+                "- `ext/pave` (allow: `alloc, async, clock, fs, io, net, rng`)\n\n"
+                "## Entrypoint\n- `pave_qol_demo/main::main`\n\n"
+                "## Limits\n- Wasm size: <= 512 KB\n- Memory: <= 8 MB\n- Fuel: <= 10,000,000\n- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (app_dir / "main.trn.v.md").write_text(
+                "# pave_qol_demo/main\n\n"
+                "## Permissions\n- Only: `alloc, async, clock, fs, io, net, rng`\n\n"
+                "## Dependencies\n"
+                "- `std` (allow: `alloc, fs, io`)\n"
+                "- `ext/http` (allow: `alloc, async, clock, fs, io, net, rng`)\n"
+                "- `ext/pave` (allow: `alloc, async, clock, fs, io, net, rng`)\n\n"
+                "## Behavior\n\n"
+                "### `main() -> int`\n"
+                "- Returns `result == 0`\n",
+                encoding="utf-8",
+            )
+            (app_dir / ".trn" / "main.trn").write_text(
+                "(module pave_qol_demo/main\n"
+                "  (use std/core/cursor as cur)\n"
+                "  (use std/io/console as io)\n"
+                "  (use std/fs/file as fs)\n"
+                "  (use ext/http/app as ha)\n"
+                "  (use ext/pave/app as papp)\n"
+                "  (use ext/pave/page as page)\n"
+                "  (use ext/pave/router as router)\n"
+                "  (use ext/pave/dev as dev)\n"
+                "  (use ext/pave/uploads as up)\n"
+                "  (use ext/pave/jobs as jobs)\n"
+                "  (use ext/pave/testing as pt)\n"
+                "  (struct Env (field rt router::RouteTable))\n"
+                "  (fn handle (params (mut env Env) (ref req ha::Request) (mut res ha::Response)) (eff alloc async clock fs io net rng) (ret unit) (body\n"
+                "    (let m (call router::routes_resolve (get env rt) (call ha::req_method_bytes req) (call ha::req_target_bytes req)))\n"
+                "    (if (not (get m found))\n"
+                "      (then\n"
+                "        (let desc (call router::routes_describe (get env rt)))\n"
+                "        (if (le (len desc) 16384)\n"
+                "          (then\n"
+                "            (let target (call ha::req_target_bytes req))\n"
+                "            (let meth (call ha::req_method_bytes req))\n"
+                "            (if (and (le (len meth) 32) (le (len target) 2048))\n"
+                "              (then\n"
+                "                (let html (call dev::dev_error_page_html 404 meth target \"req-e2e\" \"missing\" desc true))\n"
+                "                (do (call ha::res_html res 404 html))\n"
+                "                (ret unit)))))\n"
+                "        (do (call ha::res_empty res 404))\n"
+                "        (ret unit)))\n"
+                "    (let id (call papp::req_param_int_clamped req \"/posts/:id:int\" \"id\" 0 1 9999))\n"
+                "    (let lim (call papp::req_query_int_clamped req \"limit\" 10 1 50))\n"
+                "    (let pub (call papp::req_query_bool req \"pub\" false))\n"
+                "    (let sort (call papp::req_query_one_of req \"sort\" \"newest, popular\" \"newest\"))\n"
+                "    (let pg (call papp::req_paginate req 95 20 100))\n"
+                "    (let nav (call page::pave_pagination_html pg \"/posts/42\" \"page\"))\n"
+                "    (if (and (eq id 42) (eq lim 50) pub (call cur::bytes_eq sort \"popular\") (eq (get pg page) 2) (eq (get pg offset) 20) (gt (len nav) 0))\n"
+                "      (then (do (call ha::res_html res 200 nav)))\n"
+                "      (else (do (call ha::res_html res 500 \"BAD_EXTRACTORS\"))))\n"
+                "    (ret unit)))\n"
+                "  (fn main (params) (eff alloc async clock fs io net rng) (ens (eq result 0)) (ret i64) (body\n"
+                "    ; 1. Typed extractors, pagination, and local dev 404 diagnostics\n"
+                "    (let rt (call router::routes_new))\n"
+                "    (do (call router::routes_add rt \"GET\" \"/posts/:id:int\" 1))\n"
+                "    (let env (new Env rt))\n"
+                "    (let h (closure ha::AppHandler handle env))\n"
+                "    (let r1 (call pt::test_get h \"/posts/42?limit=999&pub=yes&sort=popular&page=2&per_page=20\"))\n"
+                "    (if (or (not (call pt::test_assert_status r1 200)) (ne (call pt::test_select_count r1 \"nav.pave-pagination\") 1))\n"
+                "      (then (do (call io::print \"FAIL_EXTRACTORS\\n\")) (ret 0)))\n"
+                "    (let r404 (call pt::test_get h \"/nope\"))\n"
+                "    (if (or (not (call pt::test_assert_status r404 404))\n"
+                "            (not (call pt::test_resp_contains r404 \"GET /posts/:id:int\")))\n"
+                "      (then (do (call io::print \"FAIL_DEV_404\\n\")) (ret 0)))\n"
+                "    ; 2. Hardened upload save + PNG -> WebP resize/transcode on disk\n"
+                "    (let raw_png (call fs::read_bytes \"sample.png\"))\n"
+                "    (let saved_raw (call up::upload_save_file \"uploads\" raw_png 1048576 up::UPLOAD_ALLOW_IMAGES))\n"
+                "    (if (or (not (get saved_raw ok)) (ne (get saved_raw kind) up::UPLOAD_KIND_PNG))\n"
+                "      (then (do (call io::print \"FAIL_SAVE_RAW\\n\")) (ret 0)))\n"
+                "    (let saved_webp (call up::upload_save_image_webp \"uploads\" raw_png 1048576 16 80))\n"
+                "    (if (or (not (get saved_webp ok)) (ne (get saved_webp kind) up::UPLOAD_KIND_WEBP) (le (get saved_webp byte_len) 16))\n"
+                "      (then (do (call io::print \"FAIL_SAVE_WEBP\\n\")) (ret 0)))\n"
+                "    ; 3. JobQueue smoke check\n"
+                "    (let q (call jobs::jobs_new 4))\n"
+                "    (let fn_len (len (get saved_webp filename)))\n"
+                "    (if (gt fn_len 8192) (then (do (call io::print \"FAIL_FN_LEN\\n\")) (ret 0)))\n"
+                "    (let jid (call jobs::jobs_enqueue q \"thumb\" (get saved_webp filename) 100 2))\n"
+                "    (let cj (call jobs::jobs_claim_due q 100))\n"
+                "    (let done (call jobs::jobs_complete q jid 100))\n"
+                "    (if (or (le jid 0) (not (get cj ok)) (not done))\n"
+                "      (then (do (call io::print \"FAIL_JOBS\\n\")) (ret 0)))\n"
+                "    (do (call io::print \"PAVE_WEB_QOL_OK\\n\"))\n"
+                "    (ret 0))))\n",
+                encoding="utf-8",
+            )
+            run_cmd([self.terrane, "plate", "verify", "pave_qol_demo"], cwd=ws)
+            bin_p = ws / exe("pave_qol_demo")
+            run_cmd([self.terrane, "build", "pave_qol_demo", "--native", "-o", str(bin_p)], cwd=ws)
+            r_ok = run_cmd([str(bin_p)], cwd=ws)
+            assert r_ok.stdout.decode().strip() == "PAVE_WEB_QOL_OK", r_ok.stdout
+            png_files = list(uploads_dir.glob("*.png"))
+            webp_files = list(uploads_dir.glob("*.webp"))
+            assert len(png_files) == 1 and png_files[0].read_bytes().startswith(b"\x89PNG\r\n\x1a\n"), png_files
+            assert len(webp_files) == 1, webp_files
+            wb = webp_files[0].read_bytes()
+            assert wb[:4] == b"RIFF" and wb[8:12] == b"WEBP", wb[:16]
+
     def test_ext_http_tls_app_and_auto_gzip(self) -> None:
         """Suite #160: Kestrel-grade ext/http/tls_app (TLS 1.3 ALPN h2 + http/1.1 + Alt-Svc h3),
         ext/http/app res_html_auto_gzip, serve_app_listener_with_timeouts idle eviction, and
@@ -33967,6 +34101,7 @@ Exercises lazy HWM zeroing and returns `0` on success.
             self.test_typed_tarmac_views_and_components,
             self.test_tarmac_each_empty_loop_vars_and_default,
             self.test_pave_v1_1_guard_router_and_dom_assertions,
+            self.test_pave_v1_2_web_qol_extractors_uploads_and_jobs,
             self.test_ext_http_tls_app_and_auto_gzip,
             self.test_slipform_v1_1_batteries_media_and_preview_server,
             self.test_weir_v1_1_dlq_replay_dedup_hmac_and_ops_ui,

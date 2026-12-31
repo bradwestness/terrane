@@ -120,6 +120,52 @@
       (if (eq (len dec) 0) (then (ret fallback)))
       (ret dec)))
 
+  (fn req_query_int_clamped
+    (params (ref req app::Request) (ref key bytes) (val fallback i64) (val min_v i64) (val max_v i64))
+    (eff alloc)
+    (req (le min_v max_v))
+    (ens (and (ge result min_v) (le result max_v)))
+    (ret i64)
+    (body
+      (ret (call pg::query_int_clamped (call app::req_target_bytes req) key fallback min_v max_v))))
+
+  (fn req_query_bool
+    (params (ref req app::Request) (ref key bytes) (val fallback bool))
+    (eff alloc)
+    (ret bool)
+    (body
+      (ret (call pg::query_bool (call app::req_target_bytes req) key fallback))))
+
+  (fn req_query_one_of
+    (params (ref req app::Request) (ref key bytes) (ref allowed_csv bytes) (ref fallback bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (ret (call pg::query_one_of (call app::req_target_bytes req) key allowed_csv fallback))))
+
+  (fn req_param_int_clamped
+    (params (ref req app::Request) (ref pattern bytes) (ref name bytes) (val fallback i64) (val min_v i64) (val max_v i64))
+    (eff)
+    (req (le min_v max_v))
+    (ens (and (ge result min_v) (le result max_v)))
+    (ret i64)
+    (body
+      (let v (call req_param_i64 req pattern name fallback))
+      (if (lt v min_v) (then (ret min_v)))
+      (if (gt v max_v) (then (ret max_v)))
+      (ret v)))
+
+  (fn req_paginate
+    (params (ref req app::Request) (val total_items i64) (val default_per_page i64) (val max_per_page i64))
+    (eff alloc)
+    (req (and (ge max_per_page 1) (le max_per_page 1000)))
+    (ret pg::PageSlice)
+    (body
+      (let tgt (call app::req_target_bytes req))
+      (let p (call pg::query_int_clamped tgt "page" 1 1 1000000))
+      (let pp (call pg::query_int_clamped tgt "per_page" default_per_page 1 max_per_page))
+      (ret (call pg::pave_paginate total_items p pp max_per_page))))
+
   (fn sb_make_q
     (params (ref raw bytes) (val off i64) (val length i64))
     (eff alloc)
