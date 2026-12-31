@@ -397,20 +397,15 @@
       (if (call std/fs/file::exists sib) (then (ret sib)))
       (ret primary)))
 
-  ; Composes ancestor `_plate.trn.v.md` ceilings from root downwards onto `eff_hdr[0..22]`.
-  ; Returns empty bytes on success or `[1, err...]` on policy violation / parse error.
-  (fn apply_ancestors_for_spec
-    (params (ref root_prefix bytes) (ref spec_path bytes) (ref ns bytes) (mut eff_hdr buf))
+  ; Composes ancestor `_plate.trn.v.md` ceilings from root downwards for directory `dir_path[0..dir_e]`
+  ; into `composed[0..POL_HDR]`, setting `has_comp_box[0] = 1` if any ancestor exists.
+  (fn compose_ancestors_for_dir
+    (params (ref root_prefix bytes) (ref dir_path bytes) (val dir_e i64) (ref ns bytes) (mut composed buf) (mut has_comp_box buf))
     (eff alloc fs)
-    (req (ge (len eff_hdr) POL_HDR))
+    (req (and (ge dir_e 0) (le dir_e (len dir_path)) (ge (len composed) POL_HDR) (ge (len has_comp_box) 1)))
     (ret bytes)
     (body
-      (let n (len spec_path))
-      (let dir_e (call parent_dir_end spec_path 0 n))
-      ; Build list of ancestor `_plate.trn.v.md` paths outermost -> innermost
-      ; First check root `_plate.trn.v.md` when unprefixed (`root_prefix` non-empty is checked as segment 0)
-      (let composed (alloc POL_HDR))
-      (let_mut has_comp 0)
+      (store has_comp_box 0 0)
       (if (and (eq (len root_prefix) 0) (call std/fs/file::exists "_plate.trn.v.md"))
         (then
           (let praw (call cli/plate/parts::strip_bom (call std/fs/file::read_bytes "_plate.trn.v.md")))
@@ -418,15 +413,14 @@
           (if (or (lt (len pbuf) SPEC_HDR) (ne (load pbuf 0) 0))
             (then (ret (call cli/plate/parts::mk_err "failed to parse '_plate.trn.v.md'"))))
           (do (call copy_policy_hdr pbuf composed))
-          (set has_comp 1)))
+          (store has_comp_box 0 1)))
 
-      ; Walk directory prefixes inside `spec_path[0..dir_e]`
       (let_mut scan 0)
       (while
         (inv (and (ge scan 0) (le scan dir_e)))
         (decreases (sub dir_e scan))
         (lt scan dir_e)
-        (if (eq (load_u8 spec_path scan) 47)
+        (if (eq (load_u8 dir_path scan) 47)
           (then (set scan (add scan 1)))
           (else
             (let seg_s scan)
@@ -435,22 +429,22 @@
               (inv (and (gt seg_e seg_s) (le seg_e dir_e)))
               (decreases (sub dir_e seg_e))
               (lt seg_e dir_e)
-              (if (eq (load_u8 spec_path seg_e) 47) (then (break)))
+              (if (eq (load_u8 dir_path seg_e) 47) (then (break)))
               (set seg_e (add seg_e 1)))
             (let ppath_sb (call std/alloc/str_buf::str_buf_new 128))
-            (do (call std/alloc/str_buf::str_buf_push_slice ppath_sb spec_path 0 seg_e))
+            (do (call std/alloc/str_buf::str_buf_push_slice ppath_sb dir_path 0 seg_e))
             (do (call std/alloc/str_buf::str_buf_push_bytes ppath_sb "/_plate.trn.v.md"))
-            (let ppath (call std/alloc/str_buf::str_buf_finish ppath_sb))
+            (let ppath (call std/alloc/str_buf::str_buf_as_bytes ppath_sb))
             (if (call std/fs/file::exists ppath)
               (then
                 (let praw (call cli/plate/parts::strip_bom (call std/fs/file::read_bytes ppath)))
                 (let pbuf (call compiler/spec_parser::parse_spec_md praw))
                 (if (or (lt (len pbuf) SPEC_HDR) (ne (load pbuf 0) 0))
                   (then (ret (call cli/plate/parts::err_part "failed to parse '" ppath "'"))))
-                (if (eq has_comp 0)
+                (if (eq (load has_comp_box 0) 0)
                   (then
                     (do (call copy_policy_hdr pbuf composed))
-                    (set has_comp 1))
+                    (store has_comp_box 0 1))
                   (else
                     (let cres (call compiler/plate_linker::apply_policy_ceiling composed pbuf))
                     (if (gt (load cres 1) 0)
@@ -467,8 +461,44 @@
                         (store composed 20 (load cres 11))
                         (store composed 21 (load cres 12))))))))
             (set scan seg_e))))
+      (ret "")))
 
-      (if (eq has_comp 1)
+  ; Composes ancestor `_plate.trn.v.md` ceilings from root downwards onto `eff_hdr[0..22]`,
+  ; reusing cached `anc_hdr` when `parent_dir(spec_path) == anc_dir` (`anc_state`: 0=none, 1=has, 2=empty).
+  (fn apply_ancestors_for_spec
+    (params
+      (ref root_prefix bytes) (ref spec_path bytes) (ref ns bytes) (mut eff_hdr buf)
+      (ref anc_dir bytes) (ref anc_hdr buf) (val anc_state i64))
+    (eff alloc fs)
+    (req (and (ge (len eff_hdr) POL_HDR) (ge (len anc_hdr) POL_HDR)))
+    (ret bytes)
+    (body
+      (let n (len spec_path))
+      (let dir_e (call parent_dir_end spec_path 0 n))
+      (if (and (gt anc_state 0) (eq dir_e (len anc_dir))
+               (call std/core/cursor::slices_eq spec_path 0 dir_e anc_dir 0 dir_e))
+        (then
+          (if (eq anc_state 2) (then (ret "")))
+          (let fres (call compiler/plate_linker::apply_policy_ceiling anc_hdr eff_hdr))
+          (if (gt (load fres 1) 0)
+            (then (ret (call cli/plate/parts::err_part "policy violated by '" ns "': spec widens ancestor plate ceiling"))))
+          (store eff_hdr 4 (load fres 2))
+          (store eff_hdr 5 (load fres 3))
+          (store eff_hdr 6 (load fres 4))
+          (store eff_hdr 7 (load fres 5))
+          (if (ge (len fres) 13)
+            (then
+              (store eff_hdr 17 (load fres 8))
+              (store eff_hdr 18 (load fres 9))
+              (store eff_hdr 19 (load fres 10))
+              (store eff_hdr 20 (load fres 11))
+              (store eff_hdr 21 (load fres 12))))
+          (ret "")))
+      (let composed (alloc POL_HDR))
+      (let has_box (alloc 1))
+      (let derr (call compose_ancestors_for_dir root_prefix spec_path dir_e ns composed has_box))
+      (if (gt (len derr) 0) (then (ret derr)))
+      (if (eq (load has_box 0) 1)
         (then
           (let fres (call compiler/plate_linker::apply_policy_ceiling composed eff_hdr))
           (if (gt (load fres 1) 0)
@@ -484,7 +514,7 @@
               (store eff_hdr 19 (load fres 10))
               (store eff_hdr 20 (load fres 11))
               (store eff_hdr 21 (load fres 12))))))
-      (ret (alloc_bytes 0))))
+      (ret "")))
 
   ; Checks if `mem_meta[start..count]` all satisfy `cap_flags`, returning error bytes on violation.
   (fn enforce_ceiling_range
@@ -523,9 +553,11 @@
   (fn load_one_member
     (params
       (ref root_prefix bytes) (ref spec_path bytes)
-      (mut mem_meta buf) (mut mem_cnt_buf buf) (mut text_sb std/alloc/str_buf::StrBuf))
+      (mut mem_meta buf) (mut mem_cnt_buf buf) (mut text_sb std/alloc/str_buf::StrBuf)
+      (ref anc_dir bytes) (ref anc_hdr buf) (val anc_state i64))
     (eff alloc fs)
     (req (and (ge (len mem_cnt_buf) 1)
+              (ge (len anc_hdr) POL_HDR)
               (le (mul MAX_MEMBERS MEM_STRIDE) (len mem_meta))
               (ge (get text_sb count) 0) (le (get text_sb count) (len (get text_sb data)))))
     (ens (and (ge (get text_sb count) 0) (le (get text_sb count) (len (get text_sb data)))))
@@ -549,7 +581,7 @@
       ; Compose ancestor `_plate.trn.v.md` policy ceilings
       (let eff_hdr (alloc POL_HDR))
       (do (call copy_policy_hdr sbuf eff_hdr))
-      (let aerr (call apply_ancestors_for_spec root_prefix spec_path ns eff_hdr))
+      (let aerr (call apply_ancestors_for_spec root_prefix spec_path ns eff_hdr anc_dir anc_hdr anc_state))
       (if (gt (len aerr) 0) (then (ret aerr)))
 
       ; Resolve and read companion `.trn` implementation (single file or multi-file `.trn/<stem>/*.trn`)
@@ -1349,7 +1381,8 @@
           (let single_spec (call std/alloc/str_buf::str_buf_finish single_sb))
           (if (call std/fs/file::exists single_spec)
             (then
-              (let merr (call load_one_member root_prefix single_spec mem_meta mem_cnt_buf text_sb))
+              (let empty_anc (alloc POL_HDR))
+              (let merr (call load_one_member root_prefix single_spec mem_meta mem_cnt_buf text_sb "" empty_anc 0))
               (if (gt (len merr) 0) (then (ret merr)))
               (if (eq is_top 1)
                 (then
@@ -1557,7 +1590,10 @@
         (if (gt (len rerr) 0) (then (ret rerr)))
         (set ii (add ii 1)))
 
-      ; 2. Load direct `.trn.v.md` modules inside `plate_dir`
+      ; 2. Load direct `.trn.v.md` modules inside `plate_dir` (hoisting ancestor `_plate.trn.v.md` ceiling once)
+      (let dir_anc_hdr (alloc POL_HDR))
+      (let dir_anc_box (alloc 1))
+      (let_mut dir_anc_state 0)
       (let llen (len listing))
       (let recursive (eq inc_cnt 0))
       (let dir_len (len plate_dir))
@@ -1584,8 +1620,13 @@
                  (not is_pl_md)
                  (or recursive (call is_direct_child listing pos e dir_len)))
           (then
+            (if (eq dir_anc_state 0)
+              (then
+                (let aerr0 (call compose_ancestors_for_dir root_prefix plate_dir dir_len cur_name dir_anc_hdr dir_anc_box))
+                (if (gt (len aerr0) 0) (then (ret aerr0)))
+                (set dir_anc_state (select (eq (load dir_anc_box 0) 1) 1 2))))
             (let sp (call cli/plate/parts::copy_slice listing pos (sub e pos)))
-            (let merr (call load_one_member root_prefix sp mem_meta mem_cnt_buf text_sb))
+            (let merr (call load_one_member root_prefix sp mem_meta mem_cnt_buf text_sb plate_dir dir_anc_hdr dir_anc_state))
             (if (gt (len merr) 0) (then (ret merr)))))
         (if (lt e llen)
           (then (set pos (add e 1)))

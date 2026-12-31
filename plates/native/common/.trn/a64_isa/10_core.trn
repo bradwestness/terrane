@@ -661,7 +661,7 @@
             (do (call cs::record_line_off ctx src (load (get ctx tables) base)))
             (let params_n (load (get ctx tables) (add base 2)))
             (let body_n (load (get ctx tables) (add base 3)))
-            (let max_r (select (call ra::is_leaf_fn src ast body_n) 13 7))
+            (let max_r (select (call ra::is_leaf_fn_ctx ctx src ast body_n) 13 7))
             (let used (call ra::plan_fn_reg_locals ctx src ast params_n body_n max_r))
             (let fsz (call a64_frame_sz ctx))
             (let pcnt (call cs::bind_fn_params ctx src ast params_n))
