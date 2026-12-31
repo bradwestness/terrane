@@ -1,0 +1,240 @@
+; Bounded concurrency-permit Bulkhead & weighted SlidingWindowLimiter (`ext/resilience/bulkhead`).
+(module ext/resilience/bulkhead
+  (use std/core/hash as hsh)
+
+  (struct Bulkhead
+    (field max_concurrent i64)
+    (field stats buf))
+
+  (struct RateLimitDecision
+    (field allowed bool)
+    (field limit i64)
+    (field remaining i64)
+    (field reset_ms i64)
+    (field retry_after_ms i64))
+
+  (struct SlidingWindowLimiter
+    (field limit i64)
+    (field window_ms i64)
+    (field max_keys i64)
+    (field hashes buf)
+    (field win_start buf)
+    (field cur_cnt buf)
+    (field prev_cnt buf))
+
+  (fn bulkhead_new
+    (params (val max_concurrent i64))
+    (eff alloc)
+    (ens (and (ge (get result max_concurrent) 1) (le (get result max_concurrent) 100000)))
+    (ret Bulkhead)
+    (body
+      (let mc (select (lt max_concurrent 1) 1 (select (gt max_concurrent 100000) 100000 max_concurrent)))
+      (let st (alloc 3))
+      (store st 0 0)
+      (store st 1 0)
+      (store st 2 0)
+      (ret (new Bulkhead mc st))))
+
+  (fn bulkhead_try_acquire
+    (params (mut bh Bulkhead))
+    (eff)
+    (ret bool)
+    (body
+      (let st (get bh stats))
+      (if (lt (len st) 3) (then (ret false)))
+      (let inf (load st 0))
+      (let mc (get bh max_concurrent))
+      (if (and (ge inf 0) (lt inf mc) (le mc 100000))
+        (then
+          (store st 0 (add inf 1))
+          (let acq (load st 1))
+          (if (and (ge acq 0) (lt acq 9000000000000000000))
+            (then (store st 1 (add acq 1))))
+          (ret true)))
+      (let rej (load st 2))
+      (if (and (ge rej 0) (lt rej 9000000000000000000))
+        (then (store st 2 (add rej 1))))
+      (ret false)))
+
+  (fn bulkhead_release
+    (params (mut bh Bulkhead))
+    (eff)
+    (ret unit)
+    (body
+      (let st (get bh stats))
+      (if (lt (len st) 3) (then (ret unit)))
+      (let inf (load st 0))
+      (if (gt inf 0) (then (store st 0 (sub inf 1))))
+      (ret unit)))
+
+  (fn bulkhead_in_flight
+    (params (ref bh Bulkhead))
+    (eff)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let st (get bh stats))
+      (if (lt (len st) 3) (then (ret 0)))
+      (let v (load st 0))
+      (ret (select (lt v 0) 0 v))))
+
+  (fn bulkhead_available
+    (params (ref bh Bulkhead))
+    (eff)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let inf (call bulkhead_in_flight bh))
+      (let mc (get bh max_concurrent))
+      (if (or (le mc 0) (ge inf mc)) (then (ret 0)))
+      (ret (sub mc inf))))
+
+  (fn bulkhead_rejected
+    (params (ref bh Bulkhead))
+    (eff)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let st (get bh stats))
+      (if (lt (len st) 3) (then (ret 0)))
+      (let v (load st 2))
+      (ret (select (lt v 0) 0 v))))
+
+  (fn hash_key64
+    (params (ref key bytes))
+    (eff)
+    (ens (and (ge result 1) (le result 9007199254740992)))
+    (ret i64)
+    (body
+      (let h (call hsh::rolling53 key 0 (len key)))
+      (ret (add h 1))))
+
+  (fn sliding_limiter_new
+    (params (val limit i64) (val window_ms i64) (val max_keys i64))
+    (eff alloc)
+    (ens (and (ge (get result limit) 1) (le (get result limit) 1000000)
+              (ge (get result window_ms) 100) (le (get result window_ms) 86400000)
+              (ge (get result max_keys) 1) (le (get result max_keys) 1024)))
+    (ret SlidingWindowLimiter)
+    (body
+      (let lim (select (lt limit 1) 1 (select (gt limit 1000000) 1000000 limit)))
+      (let win (select (lt window_ms 100) 100 (select (gt window_ms 86400000) 86400000 window_ms)))
+      (let mk (select (le max_keys 64) 64 (select (le max_keys 256) 256 1024)))
+      (let hashes (alloc mk))
+      (let ws (alloc mk))
+      (let cc (alloc mk))
+      (let pc (alloc mk))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i mk))) (decreases (sub mk i)) (lt i mk)
+        (store hashes i 0) (store ws i 0) (store cc i 0) (store pc i 0)
+        (set i (add i 1)))
+      (ret (new SlidingWindowLimiter lim win mk hashes ws cc pc))))
+
+  ; Pure LIA slot selection for power-of-2 bucket capacities (64, 256, 1024).
+  (fn slot_for_cap
+    (params (val h i64) (val mk i64))
+    (eff)
+    (req (and (ge h 1) (ge mk 1) (le mk 1024)))
+    (ens (and (ge result 0) (lt result mk)))
+    (ret i64)
+    (body
+      (if (eq mk 64) (then (ret (rem h 64))))
+      (if (eq mk 256) (then (ret (rem h 256))))
+      (if (eq mk 1024) (then (ret (rem h 1024))))
+      (let r (rem h 64))
+      (if (lt r mk) (then (ret r)))
+      (ret 0)))
+
+  ; Pure LIA binary-fraction approximation of floor(prev_c * rem_w / win) to 1/1024 precision.
+  (fn weighted_prev
+    (params (val prev_c i64) (val rem_w i64) (val win i64))
+    (eff)
+    (req (and (ge prev_c 0) (le prev_c 1000000) (ge rem_w 0) (le rem_w win) (ge win 100) (le win 86400000)))
+    (ens (and (ge result 0) (le result 1000000)))
+    (ret i64)
+    (body
+      (if (or (eq prev_c 0) (eq rem_w 0)) (then (ret 0)))
+      (if (ge rem_w win) (then (ret prev_c)))
+      (let_mut r rem_w)
+      (let_mut w win)
+      (let_mut term prev_c)
+      (let_mut acc 0)
+      (let_mut bit 0)
+      (while (inv (and (ge bit 0) (le bit 10)
+                       (ge acc 0) (le acc 1000000)
+                       (ge term 0) (le term 1000000)
+                       (ge r 0) (le r 86400000)
+                       (ge w 0) (le w 86400000)))
+             (decreases (sub 10 bit)) (lt bit 10)
+        (set term (div term 2))
+        (let half_w (div w 2))
+        (if (and (gt half_w 0) (ge r half_w))
+          (then
+            (set r (sub r half_w))
+            (let next_a (add acc term))
+            (set acc (select (le next_a 1000000) next_a 1000000))))
+        (set w half_w)
+        (set bit (add bit 1)))
+      (ret acc)))
+
+  (fn sliding_limiter_check
+    (params (mut lim SlidingWindowLimiter) (ref key bytes) (val now_ms i64))
+    (eff)
+    (ens (and (ge (get result limit) 1) (ge (get result remaining) 0) (ge (get result retry_after_ms) 0)))
+    (ret RateLimitDecision)
+    (body
+      (let cap_lim (select (lt (get lim limit) 1) 1 (select (gt (get lim limit) 1000000) 1000000 (get lim limit))))
+      (let win (select (lt (get lim window_ms) 100) 100 (select (gt (get lim window_ms) 86400000) 86400000 (get lim window_ms))))
+      (let mk (get lim max_keys))
+      (let hashes (get lim hashes))
+      (let ws (get lim win_start))
+      (let cc (get lim cur_cnt))
+      (let pc (get lim prev_cnt))
+      (if (or (lt mk 1) (gt mk 1024) (lt (len hashes) mk) (lt (len ws) mk) (lt (len cc) mk) (lt (len pc) mk))
+        (then (ret (new RateLimitDecision true cap_lim (sub cap_lim 1) win 0))))
+      (let ts0 (select (lt now_ms 0) 0 now_ms))
+      (let ts (select (gt ts0 4000000000000000) 4000000000000000 ts0))
+      (let h (call hash_key64 key))
+      (let slot (call slot_for_cap h mk))
+      (let prev_h (load hashes slot))
+      (let_mut s_ws (load ws slot))
+      (let_mut s_cur (load cc slot))
+      (let_mut s_prev (load pc slot))
+      (if (or (ne prev_h h) (lt s_ws 0) (gt s_ws ts) (lt s_cur 0) (gt s_cur 1000000) (lt s_prev 0) (gt s_prev 1000000))
+        (then
+          (store hashes slot h)
+          (set s_ws ts)
+          (set s_cur 0)
+          (set s_prev 0))
+        (else
+          (let delta (sub ts s_ws))
+          (let two_win (add win win))
+          (if (ge delta two_win)
+            (then
+              (set s_ws ts)
+              (set s_cur 0)
+              (set s_prev 0))
+            (elif (ge delta win)
+              (set s_prev s_cur)
+              (set s_cur 0)
+              (set s_ws (add s_ws win))))))
+      (let elapsed0 (sub ts s_ws))
+      (let elapsed (select (lt elapsed0 0) 0 (select (gt elapsed0 win) win elapsed0)))
+      (let rem_win (sub win elapsed))
+      (let reset_ms (add s_ws win))
+      (let prev_w (call weighted_prev s_prev rem_win win))
+      (let est (add s_cur prev_w))
+      (if (lt est cap_lim)
+        (then
+          (let next_cur (select (lt s_cur 1000000) (add s_cur 1) 1000000))
+          (store ws slot s_ws)
+          (store cc slot next_cur)
+          (store pc slot s_prev)
+          (let rem_after (sub cap_lim (add est 1)))
+          (ret (new RateLimitDecision true cap_lim (select (lt rem_after 0) 0 rem_after) reset_ms 0))))
+      (store ws slot s_ws)
+      (store cc slot s_cur)
+      (store pc slot s_prev)
+      (let retry_ms (select (gt rem_win 0) rem_win 1))
+      (ret (new RateLimitDecision false cap_lim 0 reset_ms retry_ms))))
+)

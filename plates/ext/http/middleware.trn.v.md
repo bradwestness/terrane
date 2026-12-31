@@ -19,6 +19,7 @@ CORS + preflight, constant-time Bearer token authentication, and access log form
 - `std/alloc` (allow: `alloc`)
 - `std/compress` (allow: `alloc`)
 - `std/http` (allow: `alloc`)
+- `ext/resilience` (allow: `alloc`)
 
 ## Limits
 - Wasm size: <= 128 KB
@@ -118,3 +119,38 @@ when `MW_CORS` is enabled and applies `apply_server_middleware` to all downstrea
 
 Wraps `next` in constant-time Bearer token authentication, short-circuiting unauthorized requests
 with a `401 Unauthorized` JSON response without invoking `next`.
+
+### `extract_rate_limit_key(req_headers: bytes, fallback_ip: bytes, trust_proxy: bool) -> bytes`
+
+Extracts a rate-limiting client key from `X-Forwarded-For` (first hop) or `X-Real-IP` when
+`trust_proxy == true`, otherwise returning `fallback_ip` (or `"anonymous"` if empty).
+
+- Returns `len(result) >= 1`
+
+| req_headers | fallback_ip | trust_proxy | returns |
+| --- | --- | --- | --- |
+| "x-forwarded-for: 203.0.113.7, 10.0.0.1\n" | "127.0.0.1" | true | "203.0.113.7" |
+| "x-forwarded-for: 203.0.113.7\n" | "127.0.0.1" | false | "127.0.0.1" |
+| "" | "" | false | "anonymous" |
+
+### `rate_limit_response_429(limit: int, reset_sec: int, retry_after_sec: int) -> bytes`
+
+Builds a `429 Too Many Requests` JSON response envelope carrying `Retry-After`,
+`X-RateLimit-Limit`, `X-RateLimit-Remaining: 0`, and `X-RateLimit-Reset` headers.
+
+- Returns `len(result) >= 8`
+
+### `apply_rate_limit_headers(resp_env: bytes, limit: int, remaining: int, reset_sec: int) -> bytes`
+
+Attaches `X-RateLimit-Limit`, `X-RateLimit-Remaining`, and `X-RateLimit-Reset` headers onto
+response envelope `resp_env`.
+
+- Returns `len(result) >= 8`
+
+### `check_http_rate_limit(lim: ext/resilience/bulkhead::SlidingWindowLimiter, req_headers: bytes, fallback_ip: bytes, trust_proxy: bool, now_ms: int, next_resp: bytes) -> bytes`
+
+Evaluates `lim` against the extracted client IP key at `now_ms`. When allowed, annotates
+`next_resp` with `X-RateLimit-Limit`, `X-RateLimit-Remaining`, and `X-RateLimit-Reset`; when
+exceeded, returns `429 Too Many Requests` with `Retry-After` and `X-RateLimit-*` headers.
+
+- Returns `len(result) >= 8`

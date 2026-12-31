@@ -34797,6 +34797,104 @@ Exercises lazy HWM zeroing and returns `0` on success.
             r = run_cmd([str(out_bin)], cwd=d)
             assert r.stdout == b"SQL_LIVE_OK", r.stdout
 
+    def test_resilience_bulkhead_http_ratelimit_and_client_qol(self) -> None:
+        run_cmd([self.terrane, "verify", "plates/ext/resilience/backoff.trn.v.md"], cwd=self.repo_root)
+        run_cmd([self.terrane, "verify", "plates/ext/resilience/breaker.trn.v.md"], cwd=self.repo_root)
+        run_cmd([self.terrane, "verify", "plates/ext/resilience/bulkhead.trn.v.md"], cwd=self.repo_root)
+        t1 = run_cmd([self.terrane, "test", "plates/ext/resilience"], cwd=self.repo_root)
+        assert b"2/2 test suite(s) passed" in t1.stdout, t1.stdout
+        run_cmd([self.terrane, "verify", "plates/ext/http/middleware.trn.v.md"], cwd=self.repo_root)
+        run_cmd([self.terrane, "verify", "plates/ext/http/client.trn.v.md"], cwd=self.repo_root)
+        t2 = run_cmd([self.terrane, "test", "plates/ext/http", "--filter", "http_v1_2_suite"], cwd=self.repo_root)
+        assert b"1/1 test suite(s) passed" in t2.stdout, t2.stdout
+
+        # Live loopback HTTP E2E for client_post_multipart + CookieJar + url_with_query
+        import http.server
+        import threading
+
+        seen: dict[str, str] = {}
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def log_message(self, fmt: str, *args: object) -> None:
+                pass
+
+            def do_GET(self) -> None:
+                if self.path.startswith("/login"):
+                    seen["login_path"] = self.path
+                    self.send_response(200)
+                    self.send_header("Set-Cookie", "sid=tok42; Path=/; HttpOnly")
+                    self.send_header("Content-Length", "2")
+                    self.end_headers()
+                    self.wfile.write(b"ok")
+                elif self.path.startswith("/me"):
+                    seen["cookie"] = self.headers.get("Cookie", "")
+                    self.send_response(200)
+                    self.send_header("Content-Length", "2")
+                    self.end_headers()
+                    self.wfile.write(b"me")
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+
+            def do_POST(self) -> None:
+                ln = int(self.headers.get("Content-Length", "0"))
+                seen["ct"] = self.headers.get("Content-Type", "")
+                seen["body"] = self.rfile.read(ln).decode("utf-8", errors="replace")
+                self.send_response(201)
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"up")
+
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        port = srv.server_address[1]
+        th = threading.Thread(target=srv.serve_forever, daemon=True)
+        th.start()
+        try:
+            with tempfile.TemporaryDirectory(prefix="trn_http_qol_") as td:
+                d = Path(td)
+                (d / ".trn").mkdir()
+                (d / "_plate.trn.v.md").write_text(
+                    "# http_qol_demo\n\n## Permissions\n- Only: `alloc, clock, fs, io, net, rng`\n\n"
+                    "## Dependencies\n- `std` (allow: `alloc, clock, fs, io, net, rng`)\n- `ext/http` (allow: `alloc, clock, fs, net, rng`)\n\n"
+                    "## Entrypoint\n- `main`\n\n## Limits\n- Wasm size: <= 512 KB\n- Overflow: checked\n",
+                    encoding="utf-8",
+                )
+                (d / "main.trn.v.md").write_text(
+                    "# http_qol_demo/main\n\n## Permissions\n- Only: `alloc, clock, fs, io, net, rng`\n\n"
+                    "## Dependencies\n- `std` (allow: `alloc, clock, fs, io, net, rng`)\n- `ext/http` (allow: `alloc, clock, fs, net, rng`)\n\n"
+                    "## Behavior\n\n### `main() -> int`\n- Returns `result >= 0`\n- Unchecked: `live loopback HTTP QoL test`\n",
+                    encoding="utf-8",
+                )
+                (d / ".trn" / "main.trn").write_text(
+                    "(module http_qol_demo/main\n"
+                    "  (use ext/http/client as hc)\n"
+                    "  (fn main (params) (eff alloc clock fs io net rng) (ens (ge result 0)) (ret i64) (body\n"
+                    f"    (let c (call hc::client_new \"http://127.0.0.1:{port}\"))\n"
+                    "    (let u (call hc::url_with_query_int (call hc::url_with_query \"/login\" \"user\" \"brad\") \"v\" 2))\n"
+                    "    (let r1 (call hc::client_get c u))\n"
+                    "    (if (ne (get r1 status) 200) (then (ret 1)))\n"
+                    "    (let jar (call hc::cookie_jar_store_from_headers (call hc::cookie_jar_new) (get r1 headers)))\n"
+                    "    (let r2 (call hc::client_send_with_cookies c jar \"GET\" \"/me\" \"\" \"\"))\n"
+                    "    (if (ne (get r2 status) 200) (then (ret 2)))\n"
+                    "    (let mf (call hc::multipart_add_file (call hc::multipart_add_field (call hc::multipart_new \"B42\") \"k\" \"v\") \"f\" \"hi.txt\" \"text/plain\" \"HELLO\"))\n"
+                    "    (let r3 (call hc::client_post_multipart c \"/upload\" mf))\n"
+                    "    (if (ne (get r3 status) 201) (then (ret 3)))\n"
+                    "    (do (host io.write_bytes \"HTTP_QOL_OK\"))\n"
+                    "    (ret 0))))\n",
+                    encoding="utf-8",
+                )
+                out_bin = d / exe("http_qol_demo")
+                run_cmd([self.terrane, "build", ".", "--native", "--no-verify", "--plates-dir", str(self.repo_root / "plates"), "-o", str(out_bin)], cwd=d)
+                r = run_cmd([str(out_bin)], cwd=d)
+                assert r.stdout == b"HTTP_QOL_OK", r.stdout
+                assert seen.get("login_path") == "/login?user=brad&v=2", seen
+                assert seen.get("cookie") == "sid=tok42", seen
+                assert "multipart/form-data; boundary=B42" in seen.get("ct", ""), seen
+                assert "filename=\"hi.txt\"" in seen.get("body", "") and "HELLO" in seen.get("body", ""), seen
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -34966,6 +35064,7 @@ Exercises lazy HWM zeroing and returns `0` on success.
             self.test_cli_batteries_and_slipform_init,
             self.test_ext_auth_password_totp_apikeys_and_presets,
             self.test_ext_sql_query_builder_and_cross_dialect_migrate,
+            self.test_resilience_bulkhead_http_ratelimit_and_client_qol,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

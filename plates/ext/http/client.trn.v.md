@@ -12,6 +12,7 @@ and optional Circuit Breaker fail-fast protection.
 ## Dependencies
 - `std/core` (allow: `pure`)
 - `std/alloc` (allow: `alloc`)
+- `std/text` (allow: `alloc`)
 - `std/json` (allow: `alloc`)
 - `std/time` (allow: `clock`)
 - `std/net` (allow: `alloc, fs, net`)
@@ -116,3 +117,101 @@ JSON syntax via `std/json/parser::validate`.
 ### `client_post_json(c: HttpClient, path_or_url: bytes, json_body: bytes) -> ClientResult`
 
 Executes `POST` with `Content-Type: application/json` and `Accept: application/json`.
+
+### `url_with_query(base_url: bytes, key: bytes, value: bytes) -> bytes`
+
+Appends a URL-encoded `key=value` query parameter to `base_url` using `?` or `&`.
+
+- Returns `len(result) >= len(base_url)`
+
+| base_url | key | value | returns |
+| --- | --- | --- | --- |
+| "https://api.test/items" | "q" | "a b" | "https://api.test/items?q=a%20b" |
+| "https://api.test/items?page=1" | "tag" | "go" | "https://api.test/items?page=1&tag=go" |
+
+### `url_with_query_int(base_url: bytes, key: bytes, value: int) -> bytes`
+
+Appends a decimal integer query parameter `key=<value>` to `base_url`.
+
+- Returns `len(result) >= len(base_url)`
+
+| base_url | key | value | returns |
+| --- | --- | --- | --- |
+| "/search" | "limit" | 25 | "/search?limit=25" |
+
+### `multipart_new(boundary: bytes) -> MultipartForm`
+
+Starts an RFC 7578 `multipart/form-data` payload builder using `boundary` (defaulting to
+`"----TerraneBoundary7MA4YWxk"` when empty).
+
+- Returns `len(result.boundary) >= 1`
+
+### `multipart_add_field(mf: MultipartForm, name: bytes, value: bytes) -> MultipartForm`
+
+Appends a text form field part to `mf` (stripping quotes/CR/LF from `name`).
+
+- Returns `len(result.boundary) >= 1`
+
+### `multipart_add_file(mf: MultipartForm, name: bytes, filename: bytes, content_type: bytes, data: bytes) -> MultipartForm`
+
+Appends a binary file upload part to `mf` with `Content-Disposition` filename and `Content-Type`
+(defaulting to `"application/octet-stream"`).
+
+- Returns `len(result.boundary) >= 1`
+
+### `multipart_content_type(mf: MultipartForm) -> bytes`
+
+Returns `"multipart/form-data; boundary=<boundary>"` for the outbound HTTP `Content-Type` header.
+
+- Returns `len(result) >= 31`
+
+### `multipart_finish(mf: MultipartForm) -> bytes`
+
+Returns the finalized multipart request body terminated by `--<boundary>--\r\n`.
+
+- Returns `len(result) >= 6`
+
+### `client_post_multipart(c: HttpClient, path_or_url: bytes, mf: MultipartForm) -> ClientResult`
+
+Executes `POST` with `mf`'s `multipart/form-data; boundary=...` header and finalized body.
+
+- Unchecked: `performs live HTTP multipart POST via client_send`
+
+### `cookie_jar_new() -> CookieJar`
+
+Creates an empty bounded HTTP `CookieJar` (up to `64` name=value cookies).
+
+- Returns `result.count == 0`
+
+### `cookie_jar_set(jar: CookieJar, name: bytes, value: bytes) -> CookieJar`
+
+Inserts or updates cookie `name=value` in `jar` (rejecting empty names and stripping CR/LF/`;`).
+
+- Returns `result.count >= 0 and result.count <= 64`
+
+### `cookie_jar_get(jar: CookieJar, name: bytes) -> bytes`
+
+Returns the stored value for cookie `name` in `jar`, or `""` if absent.
+
+- Returns `len(result) >= 0`
+- Unchecked: `searches CookieJar entries; verified in http_v1_2_suite`
+
+### `cookie_jar_store_from_headers(jar: CookieJar, resp_headers: bytes) -> CookieJar`
+
+Parses every `Set-Cookie: name=value; ...` header line in `resp_headers` (case-insensitive) and
+stores the updated cookie pairs in `jar`.
+
+- Returns `result.count >= 0 and result.count <= 64`
+
+### `cookie_jar_header(jar: CookieJar) -> bytes`
+
+Formats all cookies in `jar` as `"name1=val1; name2=val2"` for the HTTP `Cookie` request header.
+
+- Returns `len(result) >= 0`
+- Unchecked: `formats CookieJar entries; verified in http_v1_2_suite`
+
+### `client_send_with_cookies(c: HttpClient, jar: CookieJar, method: bytes, path_or_url: bytes, req_headers: bytes, body: bytes) -> ClientResult`
+
+Attaches `Cookie: <cookie_jar_header(jar)>` to outbound `req_headers` and executes `client_send`.
+
+- Unchecked: `performs live HTTP request with Cookie header via client_send`

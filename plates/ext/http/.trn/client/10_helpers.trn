@@ -1,0 +1,303 @@
+; HTTP client QoL helpers: typed query-string builder, multipart uploads, and CookieJar (`ext/http/client`, part 2).
+(module ext/http/client
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/text/str as tstr)
+
+  (struct MultipartForm
+    (field boundary bytes)
+    (field body bytes))
+
+  (struct CookieJar
+    (field entries bytes)
+    (field count i64))
+
+  (fn sanitize_hdr_tok
+    (params (ref s bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len s))
+      (let o (call sb::str_buf_new 64))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 s i))
+        (if (and (ne c 13) (ne c 10) (ne c 34) (ne c 59))
+          (then (do (call sb::str_buf_push_u8 o c))))
+        (set i (add i 1)))
+      (ret (call sb::str_buf_finish o))))
+
+  (fn url_with_query
+    (params (ref base_url bytes) (ref key bytes) (ref value bytes))
+    (eff alloc)
+    (ens (ge (len result) (len base_url)))
+    (ret bytes)
+    (body
+      (if (eq (len key) 0) (then (ret base_url)))
+      (let ek (call tstr::url_encode key))
+      (let ev (call tstr::url_encode value))
+      (let has_q (call tstr::contains base_url "?"))
+      (let o (call sb::str_buf_new 128))
+      (do (call sb::str_buf_push_bytes o base_url))
+      (do (call sb::str_buf_push_u8 o (select has_q 38 63)))
+      (do (call sb::str_buf_push_bytes o ek))
+      (do (call sb::str_buf_push_u8 o 61))
+      (do (call sb::str_buf_push_bytes o ev))
+      (let out (call sb::str_buf_finish o))
+      (if (lt (len out) (len base_url)) (then (ret base_url)))
+      (ret out)))
+
+  (fn url_with_query_int
+    (params (ref base_url bytes) (ref key bytes) (val value i64))
+    (eff alloc)
+    (ens (ge (len result) (len base_url)))
+    (ret bytes)
+    (body
+      (let vb (call sb::str_buf_new 24))
+      (do (call sb::str_buf_push_i64 vb value))
+      (ret (call url_with_query base_url key (call sb::str_buf_finish vb)))))
+
+  (fn multipart_new
+    (params (ref boundary bytes))
+    (eff alloc)
+    (ens (ge (len (get result boundary)) 1))
+    (ret MultipartForm)
+    (body
+      (let clean (call sanitize_hdr_tok boundary))
+      (if (gt (len clean) 0) (then (ret (new MultipartForm clean ""))))
+      (ret (new MultipartForm "----TerraneBoundary7MA4YWxk" ""))))
+
+  (fn multipart_add_field
+    (params (ref mf MultipartForm) (ref name bytes) (ref value bytes))
+    (eff alloc)
+    (ens (ge (len (get result boundary)) 1))
+    (ret MultipartForm)
+    (body
+      (let_mut b "----TerraneBoundary7MA4YWxk")
+      (if (gt (len (get mf boundary)) 0) (then (set b (get mf boundary))))
+      (let nm (call sanitize_hdr_tok name))
+      (let o (call sb::str_buf_new 256))
+      (do (call sb::str_buf_push_bytes o (get mf body)))
+      (do (call sb::str_buf_push_bytes o "--"))
+      (do (call sb::str_buf_push_bytes o b))
+      (do (call sb::str_buf_push_bytes o "\r\nContent-Disposition: form-data; name=\""))
+      (do (call sb::str_buf_push_bytes o nm))
+      (do (call sb::str_buf_push_bytes o "\"\r\n\r\n"))
+      (do (call sb::str_buf_push_bytes o value))
+      (do (call sb::str_buf_push_bytes o "\r\n"))
+      (if (gt (len (get mf boundary)) 0)
+        (then (ret (new MultipartForm (get mf boundary) (call sb::str_buf_finish o)))))
+      (ret (new MultipartForm "----TerraneBoundary7MA4YWxk" (call sb::str_buf_finish o)))))
+
+  (fn multipart_add_file
+    (params (ref mf MultipartForm) (ref name bytes) (ref filename bytes) (ref content_type bytes) (ref data bytes))
+    (eff alloc)
+    (ens (ge (len (get result boundary)) 1))
+    (ret MultipartForm)
+    (body
+      (let_mut b "----TerraneBoundary7MA4YWxk")
+      (if (gt (len (get mf boundary)) 0) (then (set b (get mf boundary))))
+      (let nm (call sanitize_hdr_tok name))
+      (let fnm (call sanitize_hdr_tok filename))
+      (let ct0 (call sanitize_hdr_tok content_type))
+      (let ct (select (gt (len ct0) 0) ct0 "application/octet-stream"))
+      (let o (call sb::str_buf_new 256))
+      (do (call sb::str_buf_push_bytes o (get mf body)))
+      (do (call sb::str_buf_push_bytes o "--"))
+      (do (call sb::str_buf_push_bytes o b))
+      (do (call sb::str_buf_push_bytes o "\r\nContent-Disposition: form-data; name=\""))
+      (do (call sb::str_buf_push_bytes o nm))
+      (do (call sb::str_buf_push_bytes o "\"; filename=\""))
+      (do (call sb::str_buf_push_bytes o fnm))
+      (do (call sb::str_buf_push_bytes o "\"\r\nContent-Type: "))
+      (do (call sb::str_buf_push_bytes o ct))
+      (do (call sb::str_buf_push_bytes o "\r\n\r\n"))
+      (do (call sb::str_buf_push_bytes o data))
+      (do (call sb::str_buf_push_bytes o "\r\n"))
+      (if (gt (len (get mf boundary)) 0)
+        (then (ret (new MultipartForm (get mf boundary) (call sb::str_buf_finish o)))))
+      (ret (new MultipartForm "----TerraneBoundary7MA4YWxk" (call sb::str_buf_finish o)))))
+
+  (fn multipart_content_type
+    (params (ref mf MultipartForm))
+    (eff alloc)
+    (ens (ge (len result) 31))
+    (ret bytes)
+    (body
+      (let b (select (gt (len (get mf boundary)) 0) (get mf boundary) "----TerraneBoundary7MA4YWxk"))
+      (let o (call sb::str_buf_new 64))
+      (do (call sb::str_buf_push_bytes o "multipart/form-data; boundary="))
+      (do (call sb::str_buf_push_bytes o b))
+      (let out (call sb::str_buf_finish o))
+      (if (lt (len out) 31) (then (ret "multipart/form-data; boundary=x")))
+      (ret out)))
+
+  (fn multipart_finish
+    (params (ref mf MultipartForm))
+    (eff alloc)
+    (ens (ge (len result) 6))
+    (ret bytes)
+    (body
+      (let b (select (gt (len (get mf boundary)) 0) (get mf boundary) "----TerraneBoundary7MA4YWxk"))
+      (let o (call sb::str_buf_new 256))
+      (do (call sb::str_buf_push_bytes o (get mf body)))
+      (do (call sb::str_buf_push_bytes o "--"))
+      (do (call sb::str_buf_push_bytes o b))
+      (do (call sb::str_buf_push_bytes o "--\r\n"))
+      (let out (call sb::str_buf_finish o))
+      (if (lt (len out) 6) (then (ret "--x--\r\n")))
+      (ret out)))
+
+  (fn client_post_multipart
+    (params (ref c HttpClient) (ref path_or_url bytes) (ref mf MultipartForm))
+    (eff alloc clock rng fs net)
+    (ret ClientResult)
+    (body
+      (let hb (call sb::str_buf_new 96))
+      (do (call sb::str_buf_push_bytes hb "Content-Type: "))
+      (do (call sb::str_buf_push_bytes hb (call multipart_content_type mf)))
+      (ret (call client_send c "POST" path_or_url (call sb::str_buf_finish hb) (call multipart_finish mf)))))
+
+  (fn cookie_jar_new
+    (params)
+    (eff alloc)
+    (ens (eq (get result count) 0))
+    (ret CookieJar)
+    (body (ret (new CookieJar "" 0))))
+
+  ; Stores cookies as newline-delimited `name=value\n` entries (max 64 cookies).
+  (fn cookie_jar_set
+    (params (ref jar CookieJar) (ref name bytes) (ref value bytes))
+    (eff alloc)
+    (ens (and (ge (get result count) 0) (le (get result count) 64)))
+    (ret CookieJar)
+    (body
+      (let nm (call sanitize_hdr_tok name))
+      (let vl (call sanitize_hdr_tok value))
+      (let cur_cnt (select (lt (get jar count) 0) 0 (select (gt (get jar count) 64) 64 (get jar count))))
+      (if (eq (len nm) 0) (then (ret (new CookieJar (get jar entries) cur_cnt))))
+      (let raw (get jar entries))
+      (let n (len raw))
+      (let o (call sb::str_buf_new 192))
+      (let_mut pos 0)
+      (let_mut cnt 0)
+      (let_mut replaced false)
+      (while (inv (and (ge pos 0) (le pos n) (ge cnt 0) (le cnt 64)))
+             (decreases (sub n pos)) (and (lt pos n) (lt cnt 64))
+        (let nl (call cur::index_of_byte raw pos n 10))
+        (let le (select (ge nl 0) nl n))
+        (let eqp (call cur::index_of_byte raw pos le 61))
+        (if (gt eqp pos)
+          (then
+            (let en (subslice_bytes raw pos (sub eqp pos)))
+            (if (call cur::bytes_eq en nm)
+              (then
+                (do (call sb::str_buf_push_bytes o nm))
+                (do (call sb::str_buf_push_u8 o 61))
+                (do (call sb::str_buf_push_bytes o vl))
+                (do (call sb::str_buf_push_u8 o 10))
+                (set replaced true))
+              (else
+                (do (call sb::str_buf_push_slice o raw pos (sub le pos)))
+                (do (call sb::str_buf_push_u8 o 10))))
+            (set cnt (add cnt 1))))
+        (set pos (select (ge nl 0) (add nl 1) n)))
+      (if (and (not replaced) (lt cnt 64))
+        (then
+          (do (call sb::str_buf_push_bytes o nm))
+          (do (call sb::str_buf_push_u8 o 61))
+          (do (call sb::str_buf_push_bytes o vl))
+          (do (call sb::str_buf_push_u8 o 10))
+          (set cnt (add cnt 1))))
+      (ret (new CookieJar (call sb::str_buf_finish o) cnt))))
+
+  (fn cookie_jar_get
+    (params (ref jar CookieJar) (ref name bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let raw (get jar entries))
+      (let n (len raw))
+      (let_mut pos 0)
+      (while (inv (and (ge pos 0) (le pos n))) (decreases (sub n pos)) (lt pos n)
+        (let nl (call cur::index_of_byte raw pos n 10))
+        (let le (select (ge nl 0) nl n))
+        (let eqp (call cur::index_of_byte raw pos le 61))
+        (if (gt eqp pos)
+          (then
+            (if (call cur::bytes_eq (subslice_bytes raw pos (sub eqp pos)) name)
+              (then (ret (subslice_bytes raw (add eqp 1) (sub le (add eqp 1))))))))
+        (set pos (select (ge nl 0) (add nl 1) n)))
+      (ret (alloc_bytes 0))))
+
+  (fn cookie_jar_store_from_headers
+    (params (ref jar CookieJar) (ref resp_headers bytes))
+    (eff alloc)
+    (ens (and (ge (get result count) 0) (le (get result count) 64)))
+    (ret CookieJar)
+    (body
+      (let c0 (select (lt (get jar count) 0) 0 (select (gt (get jar count) 64) 64 (get jar count))))
+      (let_mut out (new CookieJar (get jar entries) c0))
+      (let n (len resp_headers))
+      (let_mut pos 0)
+      (while (inv (and (ge pos 0) (le pos n) (ge (get out count) 0) (le (get out count) 64)))
+             (decreases (sub n pos)) (lt pos n)
+        (let nl (call cur::index_of_byte resp_headers pos n 10))
+        (let le0 (select (ge nl 0) nl n))
+        (let le (select (and (gt le0 pos) (eq (load_u8 resp_headers (sub le0 1)) 13)) (sub le0 1) le0))
+        (let col (call cur::index_of_byte resp_headers pos le 58))
+        (if (gt col pos)
+          (then
+            (let hname (call tstr::to_lower (subslice_bytes resp_headers pos (sub col pos))))
+            (if (call cur::bytes_eq hname "set-cookie")
+              (then
+                (let vs (call cur::trim_start resp_headers (add col 1) le))
+                (let semi (call cur::index_of_byte resp_headers vs le 59))
+                (let pe (select (ge semi 0) semi le))
+                (let eqp (call cur::index_of_byte resp_headers vs pe 61))
+                (if (gt eqp vs)
+                  (then
+                    (let cn (subslice_bytes resp_headers vs (sub eqp vs)))
+                    (let cv (subslice_bytes resp_headers (add eqp 1) (sub pe (add eqp 1))))
+                    (set out (call cookie_jar_set out cn cv))))))))
+        (set pos (select (ge nl 0) (add nl 1) n)))
+      (ret out)))
+
+  (fn cookie_jar_header
+    (params (ref jar CookieJar))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let raw (get jar entries))
+      (let n (len raw))
+      (let o (call sb::str_buf_new 192))
+      (let_mut pos 0)
+      (let_mut first true)
+      (while (inv (and (ge pos 0) (le pos n))) (decreases (sub n pos)) (lt pos n)
+        (let nl (call cur::index_of_byte raw pos n 10))
+        (let le (select (ge nl 0) nl n))
+        (if (gt le pos)
+          (then
+            (if (not first) (then (do (call sb::str_buf_push_bytes o "; "))))
+            (do (call sb::str_buf_push_slice o raw pos (sub le pos)))
+            (set first false)))
+        (set pos (select (ge nl 0) (add nl 1) n)))
+      (ret (call sb::str_buf_finish o))))
+
+  (fn client_send_with_cookies
+    (params (ref c HttpClient) (ref jar CookieJar) (ref method bytes) (ref path_or_url bytes) (ref req_headers bytes) (ref body bytes))
+    (eff alloc clock rng fs net)
+    (ret ClientResult)
+    (body
+      (let ch (call cookie_jar_header jar))
+      (if (eq (len ch) 0)
+        (then (ret (call client_send c method path_or_url req_headers body))))
+      (let hb (call sb::str_buf_new 192))
+      (if (gt (len req_headers) 0)
+        (then
+          (do (call sb::str_buf_push_bytes hb req_headers))
+          (do (call sb::str_buf_push_bytes hb "\r\n"))))
+      (do (call sb::str_buf_push_bytes hb "Cookie: "))
+      (do (call sb::str_buf_push_bytes hb ch))
+      (ret (call client_send c method path_or_url (call sb::str_buf_finish hb) body))))
+)

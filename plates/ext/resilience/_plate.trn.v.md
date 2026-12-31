@@ -5,6 +5,8 @@ First-party, Z3-verified resilience primitives built strictly on `std/`:
   RFC 9110 `Retry-After` delta-seconds parsing, and retryable HTTP status classification
 - `ext/resilience/breaker` — Z3-proved 3-state Circuit Breaker (`CLOSED` / `OPEN` / `HALF_OPEN`
   with single-probe admission) and millitoken-precision Token-Bucket Rate Limiter
+- `ext/resilience/bulkhead` (`Only: alloc`) — Z3-proved bounded concurrency-permit `Bulkhead`
+  and weighted `SlidingWindowLimiter` for per-key / per-IP admission control
 
 ## Permissions
 - Only: `alloc, clock, rng`
