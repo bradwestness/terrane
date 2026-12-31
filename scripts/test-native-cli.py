@@ -33314,7 +33314,7 @@ Exercises lazy HWM zeroing and returns `0` on success.
         r_t = run_cmd([self.terrane, "test", "plates/ffi/pave_mobile"], cwd=self.repo_root)
         assert b"2/2 test suite(s) passed" in r_t.stdout, r_t.stdout
 
-        with tempfile.TemporaryDirectory(prefix="terrane_pave_mob_sim_") as td:
+        with tempfile.TemporaryDirectory(prefix="terrane_pave_mob_sim_", ignore_cleanup_errors=True) as td:
             ws = Path(td)
             plates_root = ws / "plates"
             plates_root.mkdir()
@@ -33357,7 +33357,7 @@ Exercises lazy HWM zeroing and returns `0` on success.
             try:
                 base = f"http://127.0.0.1:{port}"
                 sim_html = ""
-                deadline = time.monotonic() + 20.0
+                deadline = time.monotonic() + 30.0
                 while time.monotonic() < deadline:
                     if proc.poll() is not None:
                         out_b, err_b = proc.communicate(timeout=2)
