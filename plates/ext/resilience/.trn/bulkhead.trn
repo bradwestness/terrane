@@ -1,5 +1,7 @@
 ; Bounded concurrency-permit Bulkhead & weighted SlidingWindowLimiter (`ext/resilience/bulkhead`).
 (module ext/resilience/bulkhead
+  (use std/core/hash as hsh)
+
   (struct Bulkhead
     (field max_concurrent i64)
     (field stats buf))
@@ -101,18 +103,11 @@
   (fn hash_key64
     (params (ref key bytes))
     (eff)
-    (ens (ge result 1))
+    (ens (and (ge result 1) (le result 9007199254740992)))
     (ret i64)
     (body
-      (let n (len key))
-      (let_mut h 1469598103934665603)
-      (let_mut i 0)
-      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
-        (let c (load_u8 key i))
-        (set h (band (bxor (mul (band h 2147483647) 16777619) c) 4611686018427387903))
-        (set i (add i 1)))
-      (if (le h 0) (then (ret 1)))
-      (ret h)))
+      (let h (call hsh::rolling53 key 0 (len key)))
+      (ret (add h 1))))
 
   (fn sliding_limiter_new
     (params (val limit i64) (val window_ms i64) (val max_keys i64))
@@ -135,6 +130,40 @@
         (set i (add i 1)))
       (ret (new SlidingWindowLimiter lim win mk hashes ws cc pc))))
 
+  (fn slot_index
+    (params (val h i64) (val mk i64))
+    (eff)
+    (req (and (ge h 1) (ge mk 1) (le mk 1024)))
+    (ens (and (ge result 0) (lt result mk)))
+    (ret i64)
+    (body
+      (let r (rem h mk))
+      (if (or (lt r 0) (ge r mk)) (then (ret 0)))
+      (ret r)))
+
+  (fn window_elapsed
+    (params (val ts i64) (val win i64))
+    (eff)
+    (req (and (ge ts 0) (le ts 4000000000000000) (ge win 100) (le win 86400000)))
+    (ens (and (ge result 0) (lt result win)))
+    (ret i64)
+    (body
+      (let r (rem ts win))
+      (if (or (lt r 0) (ge r win)) (then (ret 0)))
+      (ret r)))
+
+  (fn mul_nonneg_bounded
+    (params (val a i64) (val b i64))
+    (eff)
+    (req (and (ge a 0) (le a 1000000) (ge b 0) (le b 86400000)))
+    (ens (and (ge result 0) (le result 86400000000000)))
+    (ret i64)
+    (body
+      (let p (mul a b))
+      (if (lt p 0) (then (ret 0)))
+      (if (gt p 86400000000000) (then (ret 86400000000000)))
+      (ret p)))
+
   (fn weighted_prev
     (params (val prev_c i64) (val rem_w i64) (val win i64))
     (eff)
@@ -142,7 +171,7 @@
     (ens (and (ge result 0) (le result 1000000)))
     (ret i64)
     (body
-      (let p (mul prev_c rem_w))
+      (let p (call mul_nonneg_bounded prev_c rem_w))
       (let q (div p win))
       (if (lt q 0) (then (ret 0)))
       (if (gt q 1000000) (then (ret 1000000)))
@@ -166,9 +195,8 @@
       (let ts0 (select (lt now_ms 0) 0 now_ms))
       (let ts (select (gt ts0 4000000000000000) 4000000000000000 ts0))
       (let h (call hash_key64 key))
-      (let slot (rem h mk))
-      (let_mut elapsed (rem ts win))
-      (if (or (lt elapsed 0) (ge elapsed win)) (then (set elapsed 0)))
+      (let slot (call slot_index h mk))
+      (let elapsed (call window_elapsed ts win))
       (let cur_win_start (sub ts elapsed))
       (let reset_ms (add cur_win_start win))
       (let prev_h (load hashes slot))
