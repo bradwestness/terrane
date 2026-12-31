@@ -1,5 +1,6 @@
 ; Opt-in SQLite durable job queue source & transactional outbox sink connector (`ext/weir/conn_jobs`).
 (module ext/weir/conn_jobs
+  (use std/async/atomic as atom)
   (use std/time/clock as clk)
   (use ext/sqlite/db as sq)
   (use ext/jobs/core as jc)
@@ -8,14 +9,17 @@
 
   (fn sqlite_jobs_poll_step
     (params (val ingest env::IngestFn) (ref db_dir bytes) (ref db_file bytes) (ref queue bytes)
-            (ref worker_id bytes) (val lease_ms i64) (ref signal_id bytes))
+            (ref worker_id bytes) (val lease_ms i64) (ref signal_id bytes) (ref migrated atom::AtomicI64))
     (eff alloc async clock fs io net rng)
     (ret i64)
     (body
       (let_mut db (call sq::open_file db_dir db_file))
       (if (not (call sq::is_open db)) (then (ret env::STEP_TRANSIENT)))
-      (if (lt (call sjs::sqlite_jobs_migrate db) 0)
-        (then (let _c0 (call sq::close db)) (ret env::STEP_TRANSIENT)))
+      (if (eq (call atom::atomic_load migrated) 0)
+        (then
+          (if (lt (call sjs::sqlite_jobs_migrate db) 0)
+            (then (let _c0 (call sq::close db)) (ret env::STEP_TRANSIENT)))
+          (do (call atom::atomic_store migrated 1))))
       (let now_ms (call clk::now_ms))
       (let lease (select (lt lease_ms 1000) 1000 (select (gt lease_ms 3600000) 3600000 lease_ms)))
       (let job (call sjs::sqlite_jobs_claim db queue worker_id lease now_ms))
@@ -41,47 +45,67 @@
     (eff alloc async clock fs io net rng)
     (ret env::SourcePollFn)
     (body
+      (let migrated (call atom::atomic_new 0))
       (ret (lambda env::SourcePollFn
              (cap (ingest env::IngestFn) (db_dir bytes) (db_file bytes) (queue bytes)
-                  (worker_id bytes) (lease_ms i64) (signal_id bytes))
+                  (worker_id bytes) (lease_ms i64) (signal_id bytes) (migrated atom::AtomicI64))
              (params)
-             (ret (call sqlite_jobs_poll_step ingest db_dir db_file queue worker_id lease_ms signal_id))))))
+             (ret (call sqlite_jobs_poll_step ingest db_dir db_file queue worker_id lease_ms signal_id migrated))))))
 
   (fn sqlite_outbox_sink_attempt
-    (params (ref db_dir bytes) (ref db_file bytes) (ref topic bytes) (ref r env::RouteResult))
-    (eff alloc clock fs io)
+    (params (ref db_dir bytes) (ref db_file bytes) (ref topic bytes) (ref r env::RouteResult)
+            (ref migrated atom::AtomicI64))
+    (eff alloc async clock fs io)
     (ret i64)
     (body
       (let _k (call env::sink_kind_name env::SINK_JOBS))
       (let_mut db (call sq::open_file db_dir db_file))
       (if (not (call sq::is_open db)) (then (ret -1)))
-      (if (lt (call sjs::sqlite_jobs_migrate db) 0)
-        (then (let _c0 (call sq::close db)) (ret -1)))
+      (if (eq (call atom::atomic_load migrated) 0)
+        (then
+          (if (lt (call sjs::sqlite_jobs_migrate db) 0)
+            (then (let _c0 (call sq::close db)) (ret -1)))
+          (do (call atom::atomic_store migrated 1))))
       (let oid (call sjs::sqlite_outbox_insert db topic (get r out_key) (get r out_payload) "{}" 5 (call clk::now_ms)))
       (let _c1 (call sq::close db))
       (ret (select (gt oid 0) 0 -1))))
 
   (fn sqlite_outbox_sink_once
-    (params (ref db_dir bytes) (ref db_file bytes) (ref topic bytes) (ref r env::RouteResult))
-    (eff alloc clock fs io)
+    (params (ref db_dir bytes) (ref db_file bytes) (ref topic bytes) (ref r env::RouteResult)
+            (ref lock atom::AtomicI64) (ref migrated atom::AtomicI64))
+    (eff alloc async clock fs io)
     (ret i64)
     (body
+      (let_mut spins 0)
+      (let_mut locked false)
+      (while (inv (and (ge spins 0) (le spins 200)))
+             (decreases (sub 200 spins)) (and (not locked) (lt spins 200))
+        (if (call atom::atomic_cas lock 0 1)
+          (then (set locked true) (set spins 200))
+          (else (do (call clk::sleep_ms 2)) (set spins (add spins 1)))))
+      (if (not locked) (then (ret -1)))
       (let_mut attempt 0)
+      (let_mut out_rc -1)
       (while (inv (and (ge attempt 0) (le attempt 6)))
-             (decreases (sub 6 attempt)) (lt attempt 6)
-        (let rc (call sqlite_outbox_sink_attempt db_dir db_file topic r))
-        (if (eq rc 0) (then (ret 0)))
-        (set attempt (add attempt 1))
-        (if (lt attempt 6) (then (do (call clk::sleep_ms 15)))))
-      (ret -1)))
+             (decreases (sub 6 attempt)) (and (lt out_rc 0) (lt attempt 6))
+        (let rc (call sqlite_outbox_sink_attempt db_dir db_file topic r migrated))
+        (if (eq rc 0)
+          (then (set out_rc 0) (set attempt 6))
+          (else
+            (set attempt (add attempt 1))
+            (if (lt attempt 6) (then (do (call clk::sleep_ms 15)))))))
+      (do (call atom::atomic_store lock 0))
+      (ret out_rc)))
 
   (fn sqlite_outbox_sink_write
     (params (ref db_dir bytes) (ref db_file bytes) (ref topic bytes))
     (eff alloc async clock fs io net rng)
     (ret env::SinkWriteFn)
     (body
+      (let lock (call atom::atomic_new 0))
+      (let migrated (call atom::atomic_new 0))
       (ret (lambda env::SinkWriteFn
-             (cap (db_dir bytes) (db_file bytes) (topic bytes))
+             (cap (db_dir bytes) (db_file bytes) (topic bytes) (lock atom::AtomicI64) (migrated atom::AtomicI64))
              (params (val r env::RouteResult))
-             (ret (call sqlite_outbox_sink_once db_dir db_file topic r))))))
+             (ret (call sqlite_outbox_sink_once db_dir db_file topic r lock migrated))))))
 )

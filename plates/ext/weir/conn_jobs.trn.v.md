@@ -10,6 +10,7 @@ job consumer and a durable `SinkWriteFn` outbox/DLQ writer.
 ## Dependencies
 - `std/core` (allow: `pure`)
 - `std/alloc` (allow: `alloc`)
+- `std/async` (allow: `alloc, async`)
 - `std/time` (allow: `alloc, clock`)
 - `ext/sqlite` (allow: `alloc, fs, io`)
 - `ext/jobs` (allow: `alloc, async, clock, fs, http, io, net, rng`)
