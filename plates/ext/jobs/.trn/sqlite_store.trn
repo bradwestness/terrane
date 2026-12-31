@@ -84,6 +84,14 @@
       (if (gt race 0) (then (ret race)))
       (ret -1)))
 
+  (fn has_due_job (params (mut db sq::SqliteDb) (ref queue bytes) (val now i64)) (eff alloc io fs) (ret bool)
+    (body
+      (let sel (call sq::prepare db (call sc::jobs_sql_claim_select_sqlite)))
+      (if (le sel 0) (then (ret false)))
+      (let b1 (call sq::bind_text db sel 1 queue)) (let b2 (select b1 (call sq::bind_int db sel 2 now) false))
+      (let rc (select b2 (call sq::step db sel) -1)) (let _f (call sq::finalize db sel))
+      (ret (and b2 (eq rc sq::SQLITE_ROW)))))
+
   (fn sqlite_jobs_claim
     (params (mut db sq::SqliteDb) (ref queue bytes) (ref worker_id bytes) (val lease_ms i64) (val now_ms i64))
     (eff alloc io fs)
@@ -92,6 +100,7 @@
       (if (or (not (call sq::is_open db)) (not (call jc::valid_queue_name queue)) (eq (len worker_id) 0))
         (then (ret (call jc::job_record_empty))))
       (let now (call safe_now now_ms))
+      (if (not (call has_due_job db queue now)) (then (ret (call jc::job_record_empty))))
       (let lm (call safe_lease lease_ms))
       (let lease_until (add now lm))
       (if (not (call sq::exec db "BEGIN IMMEDIATE;"))
