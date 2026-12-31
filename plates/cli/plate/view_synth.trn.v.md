@@ -12,8 +12,10 @@ path traversal and cycles), enforces format-appropriate compile-time structural 
 balanced tags & void elements for `.trn.html`; strict case-sensitive balanced tags, `<?...?>`, and
 `<![CDATA[...]]>` for `.trn.xml`/`.trn.rss`/`.trn.atom`/`.trn.svg`; disallowing `<script>` in
 `.trn.svg`), validates `@if`/`@elseif`/`@else`/`@endif` comparisons (`==`, `!=`, `<`, `<=`, `>`,
-`>=`, `&&`, `||`, `!`, `len(...)`), typed `@each (item in items) ... @endeach` loops over both
-`ModelName[]` lists and newline-delimited `bytes`, field access (`{{ form.title }}`), form/data
+`>=`, `&&`, `||`, `!`, `len(...)`, `default(val, fallback)`), typed
+`@each (item in items) ... [@empty ...] @endeach` loops over both `ModelName[]` lists and
+newline-delimited `bytes` with scoped loop metadata (`loop.index`/`@loop.index`,
+`loop.first`/`@loop.first`, `loop.last`/`@loop.last`), field access (`{{ form.title }}`), form/data
 directives (`@error(errors, 'field')`, `@invalid(errors, 'field')`, `@checked(expr)`,
 `@selected(expr)`, `@json(expr)`), compile-time `@theme(...)` zero-FOUC theme bootstrap tags in
 `.trn.html`, and compile-time `@asset(...)` / `@svg(...)` / `@wasm(...)` references against

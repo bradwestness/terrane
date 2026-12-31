@@ -32863,6 +32863,110 @@ Exercises lazy HWM zeroing and returns `0` on success.
                 assert rb.returncode != 0 and expected_err in combined, (label, rb.returncode, combined)
                 (app_dir / "views" / "bad.trn.html").unlink()
 
+    def test_tarmac_each_empty_loop_vars_and_default(self) -> None:
+        """End-to-end test for Tarmac @each ... @empty, loop.{index,first,last}, and default(expr, fallback)."""
+        with tempfile.TemporaryDirectory(prefix="terrane_tarmac_loop_") as td:
+            ws = Path(td)
+            plates_root = ws / "plates"
+            plates_root.mkdir()
+            (plates_root / "std").symlink_to(self.repo_root / "plates" / "std")
+            (plates_root / "ext").symlink_to(self.repo_root / "plates" / "ext")
+
+            app_dir = plates_root / "tarmac_loop_demo"
+            (app_dir / ".trn").mkdir(parents=True)
+            (app_dir / "views").mkdir(parents=True)
+            (app_dir / "_plate.trn.v.md").write_text(
+                "# tarmac_loop_demo\n\n"
+                "## Permissions\n- Only: `alloc, io`\n\n"
+                "## Models\n\n"
+                "### `Item`\n"
+                "- `title: string` (required)\n"
+                "- `tag: string` (optional)\n\n"
+                "## Dependencies\n"
+                "- `std` (allow: `alloc, io`)\n\n"
+                "## Entrypoint\n- `tarmac_loop_demo/main::main`\n\n"
+                "## Limits\n- Wasm size: <= 192 KB\n- Memory: <= 4 MB\n- Fuel: <= 5,000,000\n- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (app_dir / "views" / "list.trn.html").write_text(
+                "<!-- @params bio: bytes, items: Item[], lines: bytes -->\n"
+                "<section>\n"
+                "<p id=\"bio\">{{ default(bio, 'Anonymous') }}</p>\n"
+                "<ul>\n"
+                "@each (it in items)\n"
+                "<li data-i=\"{{ loop.index }}\">@if (loop.first)[FIRST]@endif{{ it.title }}:{{ default(it.tag, 'none') }}@if (@loop.last)[LAST]@endif</li>\n"
+                "@empty\n"
+                "<li class=\"empty-models\">No models</li>\n"
+                "@endeach\n"
+                "</ul>\n"
+                "<ol>\n"
+                "@each (ln in lines)\n"
+                "<li data-k=\"{{ @loop.index }}\">@if (@loop.first)^@endif{{ ln }}@if (loop.last)$@endif</li>\n"
+                "@empty\n"
+                "<li class=\"empty-lines\">No lines</li>\n"
+                "@endeach\n"
+                "</ol>\n"
+                "</section>\n",
+                encoding="utf-8",
+            )
+            (app_dir / "main.trn.v.md").write_text(
+                "# tarmac_loop_demo/main\n\n"
+                "## Permissions\n- Only: `alloc, io`\n\n"
+                "## Dependencies\n"
+                "- `std` (allow: `alloc, io`)\n\n"
+                "## Behavior\n\n"
+                "### `main() -> int`\n"
+                "- Returns `result == 0`\n",
+                encoding="utf-8",
+            )
+            (app_dir / ".trn" / "main.trn").write_text(
+                "(module tarmac_loop_demo/main\n"
+                "  (use std/core/cursor as cur)\n"
+                "  (use std/io/console as io)\n"
+                "  (use tarmac_loop_demo/models as m)\n"
+                "  (use tarmac_loop_demo/views/list as v_list)\n"
+                "  (fn main (params) (eff alloc io) (ens (eq result 0)) (ret i64) (body\n"
+                "    (let empty_list (call m::list_new_Item 4))\n"
+                "    (let h_empty (call v_list::render \"\" empty_list \"\\n\\n\"))\n"
+                "    (if (or (lt (call cur::index_of_slice h_empty 0 \"Anonymous\") 0)\n"
+                "            (lt (call cur::index_of_slice h_empty 0 \"empty-models\") 0)\n"
+                "            (lt (call cur::index_of_slice h_empty 0 \"empty-lines\") 0))\n"
+                "      (then (do (call io::print \"FAIL_EMPTY\\n\")) (ret 0)))\n"
+                "    (let xs (call m::list_new_Item 4))\n"
+                "    (do (call m::list_push_Item xs (new m::Item \"Alpha\" \"\")))\n"
+                "    (do (call m::list_push_Item xs (new m::Item \"Beta\" \"v2\")))\n"
+                "    (let h_full (call v_list::render \"Brad\" xs \"one\\ntwo\\n\"))\n"
+                "    (if (or (lt (call cur::index_of_slice h_full 0 \">Brad<\") 0)\n"
+                "            (lt (call cur::index_of_slice h_full 0 \"data-i=\\\"0\\\">[FIRST]Alpha:none<\") 0)\n"
+                "            (lt (call cur::index_of_slice h_full 0 \"data-i=\\\"1\\\">Beta:v2[LAST]<\") 0)\n"
+                "            (ge (call cur::index_of_slice h_full 0 \"empty-models\") 0)\n"
+                "            (lt (call cur::index_of_slice h_full 0 \"data-k=\\\"0\\\">^one<\") 0)\n"
+                "            (lt (call cur::index_of_slice h_full 0 \"data-k=\\\"1\\\">two$<\") 0)\n"
+                "            (ge (call cur::index_of_slice h_full 0 \"empty-lines\") 0))\n"
+                "      (then (do (call io::print \"FAIL_FULL\\n\")) (ret 0)))\n"
+                "    (do (call io::print \"TARMAC_LOOP_OK\\n\"))\n"
+                "    (ret 0))))\n",
+                encoding="utf-8",
+            )
+            run_cmd([self.terrane, "plate", "verify", "tarmac_loop_demo"], cwd=ws)
+            bin_p = ws / exe("tarmac_loop_demo")
+            run_cmd([self.terrane, "build", "tarmac_loop_demo", "--native", "-o", str(bin_p)], cwd=ws)
+            r_ok = run_cmd([str(bin_p)], cwd=ws)
+            assert r_ok.stdout.decode().strip() == "TARMAC_LOOP_OK", r_ok.stdout
+
+            # Compile-time rejections
+            for label, tpl_src, expected_err in [
+                ("loop_outside", "<!-- @params x: bytes -->\n<p>{{ loop.index }}</p>\n", "only valid inside an @each body"),
+                ("loop_in_empty", "<!-- @params xs: bytes -->\n@each (x in xs)<p>{{ x }}</p>@empty<p>{{ loop.index }}</p>@endeach\n", "only valid inside an @each body"),
+                ("dup_empty", "<!-- @params xs: bytes -->\n@each (x in xs)<p>{{ x }}</p>@empty<p>a</p>@empty<p>b</p>@endeach\n", "duplicate '@empty'"),
+                ("bad_default_type", "<!-- @params n: int -->\n<p>{{ default(n, '0') }}</p>\n", "requires string/bytes operands"),
+            ]:
+                (app_dir / "views" / "bad.trn.html").write_text(tpl_src, encoding="utf-8")
+                rb = run_cmd([self.terrane, "build", "plates/tarmac_loop_demo", "--native", "-o", str(ws / f"bad_{label}")], cwd=ws, expect_ok=False)
+                combined = (rb.stdout + rb.stderr).decode("utf-8", "replace")
+                assert rb.returncode != 0 and expected_err in combined, (label, rb.returncode, combined)
+                (app_dir / "views" / "bad.trn.html").unlink()
+
     def test_pave_v1_1_guard_router_and_dom_assertions(self) -> None:
         """End-to-end test for PR C Pave batteries: signed tokens/URLs, trusted proxy, rate limiter 429, RouteTable, and CSS selector DOM assertions."""
         with tempfile.TemporaryDirectory(prefix="terrane_pave_c_") as td:
@@ -33861,6 +33965,7 @@ Exercises lazy HWM zeroing and returns `0` on success.
             self.test_ext_quic_h3_server,
             self.test_declarative_models_binding_and_lists,
             self.test_typed_tarmac_views_and_components,
+            self.test_tarmac_each_empty_loop_vars_and_default,
             self.test_pave_v1_1_guard_router_and_dom_assertions,
             self.test_ext_http_tls_app_and_auto_gzip,
             self.test_slipform_v1_1_batteries_media_and_preview_server,

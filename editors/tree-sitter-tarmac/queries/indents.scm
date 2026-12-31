@@ -4,6 +4,7 @@
   (slot_block)
   (if_block)
   (else_clause)
+  (empty_clause)
   (each_block)
   (params_directive)
 ] @indent.begin
@@ -15,4 +16,7 @@
   ")"
 ] @indent.end @indent.branch
 
-"@else" @indent.branch
+[
+  "@else"
+  "@empty"
+] @indent.branch
