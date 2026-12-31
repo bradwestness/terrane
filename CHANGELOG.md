@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-31
+
 ### Fixed
 - **Linux `SIGPROF` Profiler Crash Safety (`plates/native/x86_64_elf/.trn/emit/{20_linux_cli_net,57_prof}.trn`, `plates/native/arm64_elf/.trn/emit/57_prof.trn`):**
   - Eliminated `%r15` (`arena_base`) repurposing in `x64_emit_rt_fs_list` (using already-saved `%rbx` in the outer wrapper and stack slot `0x1228(%rsp)` for `getdents64` `nread` in the recursive walker), fixing intermittent `SIGSEGV` crashes when `SIGPROF` landed inside `fs.list_files` after `arena_scope` reuse.

@@ -11,12 +11,12 @@
 #
 # Or build directly from a pinned GitHub Release:
 #   docker build -f Containerfile --build-arg BUILD_SOURCE=release \
-#     --build-arg TERRANE_VERSION=1.1.0 -t ghcr.io/bradwestness/terrane:1.1.0 .
+#     --build-arg TERRANE_VERSION=1.2.0 -t ghcr.io/bradwestness/terrane:1.2.0 .
 FROM debian:bookworm-slim AS installer
 
 ARG TARGETARCH
 ARG BUILD_SOURCE=dist
-ARG TERRANE_VERSION=1.1.0
+ARG TERRANE_VERSION=1.2.0
 ARG TERRANE_REPO=bradwestness/terrane
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
