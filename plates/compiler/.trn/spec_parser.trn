@@ -3192,7 +3192,7 @@
   ; Copies the active slice (`16 + rec_count * 6` words) of `out` into a tightly sized `buf`.
   (fn finalize_out
     (params (ref out buf))
-    (eff alloc)
+    (eff)
     (req (ge (len out) HEADER_LEN))
     (ens (ge (len result) HEADER_LEN))
     (ret buf)
@@ -3204,15 +3204,7 @@
         (then
           (let want (add HEADER_LEN (mul recs RECORD_STRIDE)))
           (set total (select (le want (len out)) want (len out)))))
-      (let trimmed (alloc total))
-      (let_mut i 0)
-      (while
-        (inv (and (ge i 0) (le i total) (le total (len out))))
-        (decreases (sub total i))
-        (lt i total)
-        (store trimmed i (load out i))
-        (set i (add i 1)))
-      (ret trimmed)))
+      (ret (subslice_buf out 0 total))))
 
   ; Parses a signed decimal or 0x-hex integer literal in `src[s..e]` (ignoring `_` and `,`) into `st[ST_TMP0]`.
   (fn parse_signed_int
@@ -3692,6 +3684,19 @@
       (ret unit)))
 
   ; Parses a VerifiedMark (`.trn.v.md`) byte slice into the packed header + record `buf`.
+  ; O(1) zero-scan record capacity estimate (`n/12 + 48`, capped at `n/2 + 16`), with exact fallback.
+  (fn est_spec_cap
+    (params (ref src bytes))
+    (eff)
+    (ens (ge result HEADER_LEN))
+    (ret i64)
+    (body
+      (let n (len src))
+      (let max_recs (add (div n 2) 16))
+      (let est (add (div n 12) 48))
+      (let recs (select (lt est max_recs) est max_recs))
+      (ret (add HEADER_LEN (mul recs RECORD_STRIDE)))))
+
   (fn parse_spec_md
     (params (ref src bytes))
     (eff alloc)
@@ -3699,6 +3704,11 @@
     (ret buf)
     (body
       (let n (len src))
+      (let cap0 (call est_spec_cap src))
+      (let out0 (alloc cap0))
+      (do (call parse_spec_into src out0 0))
+      (if (ne (load out0 0) 17)
+        (then (ret (call finalize_out out0))))
       (let cap (add HEADER_LEN (mul (add (div n 2) 16) RECORD_STRIDE)))
       (let out (alloc cap))
       (do (call parse_spec_into src out 0))
@@ -3721,10 +3731,15 @@
     (ret buf)
     (body
       (let n (len src))
-      (let cap (add HEADER_LEN (mul (add (div n 2) 16) RECORD_STRIDE)))
-      (let out (alloc cap))
       (let cm (select core_only 1 0))
+      (let cap0 (call est_spec_cap src))
+      (let_mut out (alloc cap0))
       (do (call parse_spec_into src out cm))
+      (if (eq (load out 0) 17)
+        (then
+          (let cap (add HEADER_LEN (mul (add (div n 2) 16) RECORD_STRIDE)))
+          (set out (alloc cap))
+          (do (call parse_spec_into src out cm))))
       (let hdr (alloc HEADER_LEN))
       (let_mut i 0)
       (while
