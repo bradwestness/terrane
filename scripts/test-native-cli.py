@@ -27351,7 +27351,10 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
         r_ver = run_cmd([self.terrane, "verify", "plates/ext/weir/ui.trn.v.md"], cwd=self.repo_root)
         assert b"verify ok" in r_ver.stdout, r_ver.stderr.decode("utf-8", "replace")
         r_tst = run_cmd([self.terrane, "test", "plates/ext/weir"], cwd=self.repo_root)
-        assert b"7/7 test suite(s) passed" in r_tst.stdout, r_tst.stderr.decode("utf-8", "replace")
+        m_tst = re.search(rb"test ok: (\d+)/(\d+) test suite\(s\) passed", r_tst.stdout)
+        assert m_tst and m_tst.group(1) == m_tst.group(2) and int(m_tst.group(1)) >= 8, (
+            r_tst.stdout.decode("utf-8", "replace") + r_tst.stderr.decode("utf-8", "replace")
+        )
 
         with tempfile.TemporaryDirectory(prefix="terrane-weir-dev-") as td:
             ws = Path(td)
