@@ -48,3 +48,8 @@ Verifies `ext/pave/webview` runtime script tags, declarative `pave-action` bridg
 
 Verifies `ext/pave/router` declarative `RouteTable` (`routes_new`, `routes_add`, `routes_add_group`,
 `routes_resolve`), automatic `HEAD`-on-`GET`, deduplicated `405 Allow` headers, and `404` fallback.
+
+### `test_components_dropdown_and_confirm() -> bool`
+
+Verifies `ext/pave/components` `<pave-dropdown>` and `<pave-confirm>` registration and XSS-escaped
+`pave_dropdown_html` / `pave_confirm_html` builders alongside `ext/pave/webview` append/prepend/OOB/toast helpers.

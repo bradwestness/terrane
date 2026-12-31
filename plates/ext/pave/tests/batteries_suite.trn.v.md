@@ -38,4 +38,8 @@ Verifies `ext/pave/guard::{csp_nonce,csp_header_with_nonce}`, `ext/pave/hyper::p
 
 ### `test_webview_bridge_swap_and_actions() -> bool`
 
-Verifies `ext/pave/webview::{webview_runtime_tags,webview_swap_js,webview_swap_outer_js,webview_set_text_js,webview_theme_js,webview_action_name,webview_action_payload}` including safe JS escaping of quotes, backslashes, newlines, and `</script>` tags.
+Verifies `ext/pave/webview::{webview_runtime_tags,webview_swap_js,webview_swap_outer_js,webview_swap_append_js,webview_swap_prepend_js,webview_swap_oob_js,webview_set_text_js,webview_toast_js,webview_theme_js,webview_action_name,webview_action_payload}` including safe JS escaping of quotes, backslashes, newlines, and `</script>` tags.
+
+### `test_components_dropdown_and_confirm() -> bool`
+
+Verifies `ext/pave/components::{pave_components_js,pave_dropdown_html,pave_confirm_html}` registration of `<pave-dropdown>` and `<pave-confirm>` plus strict XSS escaping of labels and confirmation messages.

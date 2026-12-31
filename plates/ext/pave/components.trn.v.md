@@ -1,8 +1,9 @@
 # ext/pave/components
 
 Light-DOM ("HTML") Web Components kit (`<pave-copy>`, `<pave-dialog>`, `<pave-toast>`,
-`<pave-tabs>`, `<pave-hotkey>`) — the idiomatic Pave escape hatch for the 5% of instant local
-client interactions that do not belong in HATEOAS server round-trips.
+`<pave-tabs>`, `<pave-hotkey>`, `<pave-dropdown>`, `<pave-confirm>`) — the idiomatic Pave escape
+hatch for the 5% of instant local client interactions that do not belong in HATEOAS server
+round-trips.
 
 Zero Node.js, zero npm, zero Shadow DOM CSS barriers: every custom element progressively enhances
 standard server-rendered HTML, inherits page CSS and live dark/light tokens automatically, plays
@@ -32,8 +33,9 @@ and **Pave Desktop** (including `window.paveSend(...)` actions).
 
 ### `pave_components_js() -> bytes`
 
-Returns the compact, idempotent, zero-dependency JavaScript runtime registering the 5 Light-DOM
-custom elements (`<pave-copy>`, `<pave-dialog>`, `<pave-toast>`, `<pave-tabs>`, `<pave-hotkey>`).
+Returns the compact, idempotent, zero-dependency JavaScript runtime registering the 7 Light-DOM
+custom elements (`<pave-copy>`, `<pave-dialog>`, `<pave-toast>`, `<pave-tabs>`, `<pave-hotkey>`,
+`<pave-dropdown>`, `<pave-confirm>`).
 
 - Returns `len(result) >= 256`
 
@@ -84,3 +86,21 @@ keyboard shortcut element.
 | key_combo | target_sel | action | returns |
 | --- | --- | --- | --- |
 | "mod+k" | "#search" | "focus" | "<pave-hotkey key=\"mod+k\" target=\"#search\" action=\"focus\"></pave-hotkey>" |
+
+### `pave_dropdown_html(label: bytes, menu_html: bytes) -> bytes`
+
+Renders an accessible Light-DOM `<pave-dropdown>` toggle button (`aria-expanded="false"`,
+`aria-haspopup="menu"`, XSS-escaped `label`) paired with a hidden `[data-pave-menu]` container
+wrapping compiled `menu_html`.
+
+- Given `len(label) <= 256 and len(menu_html) <= 16384`
+- Returns `len(result) >= 32`
+
+### `pave_confirm_html(message: bytes, confirm_label: bytes, inner_html: bytes) -> bytes`
+
+Renders an accessible Light-DOM `<pave-confirm message="..." confirm-label="...">` wrapper around
+compiled `inner_html` (button or `<form>`) that gates destructive clicks or submissions behind a
+native `<dialog>` confirmation modal instead of `window.confirm()`.
+
+- Given `len(message) <= 512 and len(confirm_label) <= 64 and len(inner_html) <= 8192`
+- Returns `len(result) >= 32`
