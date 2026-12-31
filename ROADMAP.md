@@ -4,9 +4,7 @@ Forward-looking priorities for **Terrane** — 100% self-hosted across Linux (`x
 
 Terrane `1.0` is live with frozen core IR, VerifiedMark binding, `std/` API, CLI, and MCP contracts. Completed work lives in [CHANGELOG.md](CHANGELOG.md).
 
-## Now — Pave 1.2.0 QoL Batteries (Desktop & Mobile)
-- **Pave Desktop QoL Batteries (`plates/ffi/pave_desktop/app`, `terrane init --desktop`):**
-  - Expose `open_file`, `alert`, `toast`, `swap_{append,prepend,oob}`, `clipboard_{get,set}`, `open_url`, `keychain_{get,set,delete}`, `set_title`, `focus`, dynamic custom tray menus, persisted window geometry in `PAVE_DATA_DIR`, OS autostart-at-login, real `SingleInstance` lock + URI/file-open forwarding (`APP_EVENT_OPEN_URI`), and wire `## Models` typed binding into `terrane init --desktop`.
+## Now — Pave 1.2.0 QoL Batteries (Mobile)
 - **Pave Mobile QoL Batteries (`plates/ffi/pave_mobile/`, `terrane init --mobile`, `terrane dev --mobile`):**
   - Add pure `Only: alloc` navigation stack (`mobile_nav_{push,pop}`), pull-to-refresh (`MOBILE_EVENT_REFRESH`), safe-area/soft-keyboard CSS variables, `mobile_app_toast`/`swap_{append,prepend,oob}`, `CMD_NOTIFY_SCHEDULE`, `CMD_BADGE_SET`, `CMD_PICK_FILE`/`CMD_EXPORT_FILE`, `ffi/pave_mobile/testing` + `ext/pave/dom` test harness, `## Models` binding in `terrane init --mobile`, and a live local browser phone-frame simulator (`terrane dev --mobile`).
 

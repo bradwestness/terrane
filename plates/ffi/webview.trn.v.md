@@ -178,6 +178,40 @@ Reads the latest `#pave:<action>` token from the live WebView URI (`webkit_web_v
 Linux, `[WKWebView URL].absoluteString` on macOS) without dereferencing transient callback objects.
 - Unchecked: `dynamic C FFI WebView URI read boundary`
 
+### `webview_set_title(w: WebViewWindow, title: bytes) -> unit`
+Updates the live native window title (`gtk_window_set_title` on Linux, `[NSWindow setTitle:]` on
+macOS, `SetWindowTextA` on Windows).
+- Given `len(title) <= 256`
+- Unchecked: `dynamic C FFI native window title update boundary`
+
+### `webview_focus(w: WebViewWindow) -> unit`
+Raises and focuses the native window (`gtk_window_present` on Linux, `makeKeyAndOrderFront:` on
+macOS, `SetForegroundWindow` on Windows).
+- Unchecked: `dynamic C FFI native window focus boundary`
+
+### `webview_get_size(w: WebViewWindow) -> int`
+Queries the current native window width and height packed as `(width << 32) | height`, or returns
+`0` if headless or unavailable.
+- Returns `result >= 0`
+- Unchecked: `dynamic C FFI native window geometry query boundary`
+
+### `webview_open_external_url(w: WebViewWindow, url: bytes) -> bool`
+Opens a validated `http://` or `https://` URL in the user's default system browser
+(`gtk_show_uri_on_window` on Linux, `NSWorkspace.sharedWorkspace openURL:` on macOS,
+`ShellExecuteA("open", url)` on Windows); rejects all non-HTTP(S) schemes.
+- Given `len(url) <= 2048`
+- Unchecked: `dynamic C FFI default browser open boundary`
+
+### `webview_clipboard_set(w: WebViewWindow, text: bytes) -> bool`
+Writes UTF-8 `text` to the native OS clipboard (GTK3 `GtkClipboard`, macOS `NSPasteboard`, or Win32
+`CF_TEXT` clipboard).
+- Given `len(text) <= 65535`
+- Unchecked: `dynamic C FFI native clipboard write boundary`
+
+### `webview_clipboard_get(w: WebViewWindow) -> bytes`
+Reads UTF-8 text from the native OS clipboard (up to 64 KiB), or returns `""` when empty or headless.
+- Unchecked: `dynamic C FFI native clipboard read boundary`
+
 ### `webview_close(w: WebViewWindow) -> unit`
 Destroys the native window, clears handles, and unloads non-GLib shared libraries (retaining
 WebKitGTK/GTK3 resident on Linux because GLib/GObject libraries register process-global static

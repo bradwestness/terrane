@@ -1,0 +1,254 @@
+; Pave Desktop application shell (core structs, lifecycle, WebView swaps/toasts & accessors).
+(module ffi/pave_desktop/app
+  (use std/time/clock as clk)
+  (use ext/pave/webview as pwv)
+  (use ffi/cabi as c)
+  (use ffi/webview as wv)
+  (use ffi/tray as tr)
+  (use ffi/notify as nf)
+  (use ffi/dialog as dlg)
+  (use ffi/keychain as kc)
+
+  (const APP_EVENT_NONE i64 0)
+  (const APP_EVENT_TOGGLE_WINDOW i64 1)
+  (const APP_EVENT_ACTION i64 2)
+  (const APP_EVENT_THEME_DARK i64 3)
+  (const APP_EVENT_THEME_LIGHT i64 4)
+  (const APP_EVENT_CLOSE i64 5)
+  (const APP_EVENT_QUIT i64 6)
+  (const APP_EVENT_OPEN_URI i64 7)
+  (const TRAY_MODE_NONE i64 0)
+  (const TRAY_MODE_OPTIONAL i64 1)
+  (const TRAY_MODE_REQUIRED i64 2)
+
+  (struct DesktopAppConfig
+    (field app_id bytes)
+    (field title bytes)
+    (field icon_name bytes)
+    (field width i64)
+    (field height i64)
+    (field tray_mode i64)
+    (field hide_on_close bool)
+    (field initial_tooltip bytes))
+
+  (struct DesktopApp
+    (field win wv::WebViewWindow)
+    (field tray tr::TrayIcon)
+    (field ntf nf::Notifier)
+    (field has_tray bool)
+    (field hide_on_close bool)
+    (field visible bool)
+    (field is_dark bool)
+    (field running bool)
+    (field theme_ticks i64)
+    (field last_action bytes)
+    (field last_uri bytes)
+    (field pending_uri bytes)
+    (field ev_buf buf)
+    (field cfg DesktopAppConfig))
+
+  (fn desktop_app_config
+    (params (ref app_id bytes) (ref title bytes) (ref icon_name bytes) (val width i64) (val height i64))
+    (eff alloc)
+    (req (and (le (len app_id) 128) (le (len title) 127) (le (len icon_name) 128)))
+    (ret DesktopAppConfig)
+    (body (ret (new DesktopAppConfig app_id title icon_name width height TRAY_MODE_OPTIONAL true title))))
+
+  (fn desktop_app_bridge_script
+    (params)
+    (eff alloc)
+    (ens (gt (len result) 0))
+    (ret bytes)
+    (body (ret (call pwv::webview_bridge_js))))
+
+  (fn desktop_app_runtime_tags
+    (params)
+    (eff alloc)
+    (ens (ge (len result) 512))
+    (ret bytes)
+    (body (ret (call pwv::webview_runtime_tags))))
+
+  (fn desktop_app_open
+    (params (ref cfg DesktopAppConfig))
+    (eff alloc ffi)
+    (ret DesktopApp)
+    (body
+      (let_mut safe_icon "application-x-executable")
+      (if (and (gt (len (get cfg icon_name)) 0) (le (len (get cfg icon_name)) 128))
+        (then (set safe_icon (get cfg icon_name))))
+      (let_mut safe_tip "Pave Desktop")
+      (if (and (gt (len (get cfg initial_tooltip)) 0) (le (len (get cfg initial_tooltip)) 127))
+        (then (set safe_tip (get cfg initial_tooltip))))
+      (let_mut safe_id "cc.westness.terrane.app")
+      (if (and (gt (len (get cfg app_id)) 0) (le (len (get cfg app_id)) 128))
+        (then (set safe_id (get cfg app_id))))
+      (let_mut safe_title "Pave Desktop")
+      (if (and (gt (len (get cfg title)) 0) (le (len (get cfg title)) 128))
+        (then (set safe_title (get cfg title))))
+      (let tray (call tr::tray_open safe_icon safe_tip))
+      (do (call tr::tray_set_app_info tray safe_id safe_title))
+      (let_mut has_tray false)
+      (if (and (ne (get cfg tray_mode) TRAY_MODE_NONE) (call tr::tray_is_ready tray))
+        (then (set has_tray (call tr::tray_show tray safe_tip))))
+      (let win (call wv::webview_open))
+      (let ntf (call nf::notify_open safe_title))
+      (let ev_buf (alloc 5))
+      (if (or (not (call wv::webview_is_ready win)) (and (eq (get cfg tray_mode) TRAY_MODE_REQUIRED) (not has_tray)))
+        (then (ret (new DesktopApp win tray ntf has_tray false false true false 0 "" "" "" ev_buf cfg))))
+      (do (call wv::webview_set_app_id win safe_id))
+      (if (not (call wv::webview_create_window win safe_title (get cfg width) (get cfg height)))
+        (then (ret (new DesktopApp win tray ntf has_tray false false true false 0 "" "" "" ev_buf cfg))))
+      (do (call wv::webview_set_icon_name win safe_icon))
+      (do (call tr::tray_attach_window tray (call wv::webview_hwnd win)))
+      (let_mut dark_i (call tr::tray_detected_dark_theme tray))
+      (if (lt dark_i 0) (then (set dark_i (call wv::webview_detect_os_dark win))))
+      (let is_dark (ne dark_i 0))
+      (do (call wv::webview_set_dark_theme win is_dark))
+      (let_mut hoc false)
+      (if (and (get cfg hide_on_close) has_tray)
+        (then (set hoc (call wv::webview_enable_hide_on_close win))))
+      (do (call wv::webview_enable_action_bridge win))
+      (ret (new DesktopApp win tray ntf has_tray hoc true is_dark true 0 "" "" "" ev_buf cfg))))
+
+  (fn desktop_app_is_running
+    (params (ref app DesktopApp))
+    (eff alloc ffi)
+    (ret bool)
+    (body
+      (if (not (get app running)) (then (ret false)))
+      (if (and (get app hide_on_close) (get app has_tray) (not (get app visible)))
+        (then (ret true)))
+      (ret (call wv::webview_is_open (get app win)))))
+
+  (fn desktop_app_is_dark
+    (params (ref app DesktopApp))
+    (eff)
+    (ret bool)
+    (body (ret (get app is_dark))))
+
+  (fn desktop_app_last_action
+    (params (ref app DesktopApp))
+    (eff)
+    (ret bytes)
+    (body (ret (get app last_action))))
+
+  (fn desktop_app_action_name
+    (params (ref app DesktopApp))
+    (eff alloc)
+    (ret bytes)
+    (body (ret (call pwv::webview_action_name (get app last_action)))))
+
+  (fn desktop_app_action_payload
+    (params (ref app DesktopApp))
+    (eff alloc)
+    (ret bytes)
+    (body (ret (call pwv::webview_action_payload (get app last_action)))))
+
+  (fn desktop_app_last_uri
+    (params (ref app DesktopApp))
+    (eff)
+    (ret bytes)
+    (body (ret (get app last_uri))))
+
+  (fn desktop_app_push_open_uri
+    (params (mut app DesktopApp) (ref uri bytes))
+    (eff)
+    (req (le (len uri) 2048))
+    (ret unit)
+    (body
+      (if (gt (len uri) 0) (then (set_field app pending_uri uri)))
+      (ret unit)))
+
+  (fn desktop_app_load_html
+    (params (ref app DesktopApp) (ref html bytes))
+    (eff alloc ffi)
+    (req (le (len html) 65535))
+    (ret bool)
+    (body (ret (call wv::webview_load_html (get app win) html "http://127.0.0.1/"))))
+
+  (fn desktop_app_eval_js
+    (params (ref app DesktopApp) (ref script bytes))
+    (eff alloc ffi)
+    (req (le (len script) 65535))
+    (ret bool)
+    (body (ret (call wv::webview_eval_js (get app win) script))))
+
+  (fn desktop_app_swap
+    (params (ref app DesktopApp) (ref target_id bytes) (ref fragment_html bytes))
+    (eff alloc ffi)
+    (req (and (le (len target_id) 128) (le (len fragment_html) 32768)))
+    (ret bool)
+    (body
+      (let js (call pwv::webview_swap_js target_id fragment_html))
+      (if (gt (len js) 65535) (then (ret false)))
+      (ret (call wv::webview_eval_js (get app win) js))))
+
+  (fn desktop_app_swap_outer
+    (params (ref app DesktopApp) (ref target_id bytes) (ref fragment_html bytes))
+    (eff alloc ffi)
+    (req (and (le (len target_id) 128) (le (len fragment_html) 32768)))
+    (ret bool)
+    (body
+      (let js (call pwv::webview_swap_outer_js target_id fragment_html))
+      (if (gt (len js) 65535) (then (ret false)))
+      (ret (call wv::webview_eval_js (get app win) js))))
+
+  (fn desktop_app_swap_append
+    (params (ref app DesktopApp) (ref target_id bytes) (ref fragment_html bytes))
+    (eff alloc ffi)
+    (req (and (le (len target_id) 128) (le (len fragment_html) 32768)))
+    (ret bool)
+    (body
+      (let js (call pwv::webview_swap_append_js target_id fragment_html))
+      (if (gt (len js) 65535) (then (ret false)))
+      (ret (call wv::webview_eval_js (get app win) js))))
+
+  (fn desktop_app_swap_prepend
+    (params (ref app DesktopApp) (ref target_id bytes) (ref fragment_html bytes))
+    (eff alloc ffi)
+    (req (and (le (len target_id) 128) (le (len fragment_html) 32768)))
+    (ret bool)
+    (body
+      (let js (call pwv::webview_swap_prepend_js target_id fragment_html))
+      (if (gt (len js) 65535) (then (ret false)))
+      (ret (call wv::webview_eval_js (get app win) js))))
+
+  (fn desktop_app_swap_oob
+    (params (ref app DesktopApp) (ref fragment_html bytes))
+    (eff alloc ffi)
+    (req (le (len fragment_html) 32768))
+    (ret bool)
+    (body
+      (let js (call pwv::webview_swap_oob_js fragment_html))
+      (if (gt (len js) 65535) (then (ret false)))
+      (ret (call wv::webview_eval_js (get app win) js))))
+
+  (fn desktop_app_set_text
+    (params (ref app DesktopApp) (ref target_id bytes) (ref text bytes))
+    (eff alloc ffi)
+    (req (and (le (len target_id) 128) (le (len text) 4096)))
+    (ret bool)
+    (body
+      (let js (call pwv::webview_set_text_js target_id text))
+      (if (gt (len js) 65535) (then (ret false)))
+      (ret (call wv::webview_eval_js (get app win) js))))
+
+  (fn desktop_app_toast
+    (params (ref app DesktopApp) (ref message bytes) (ref kind bytes))
+    (eff alloc ffi)
+    (req (and (le (len message) 1024) (le (len kind) 32)))
+    (ret bool)
+    (body
+      (let js (call pwv::webview_toast_js message kind 3500))
+      (if (gt (len js) 65535) (then (ret false)))
+      (ret (call wv::webview_eval_js (get app win) js))))
+
+  (fn desktop_app_sync_theme
+    (params (ref app DesktopApp))
+    (eff alloc ffi)
+    (ret bool)
+    (body
+      (let js (call pwv::webview_theme_js (get app is_dark)))
+      (if (gt (len js) 65535) (then (ret false)))
+      (ret (call wv::webview_eval_js (get app win) js))))
+)

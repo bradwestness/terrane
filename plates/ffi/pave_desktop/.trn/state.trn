@@ -1,0 +1,360 @@
+; Pure ffi-free desktop persistence: window.json geometry, OS autostart-at-login, and SingleInstance lock + URI inbox.
+(module ffi/pave_desktop/state
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/fs/file as fsf)
+  (use ext/pave/storage as pstore)
+
+  (struct WindowGeometry
+    (field valid bool)
+    (field width i64)
+    (field height i64)
+    (field x i64)
+    (field y i64))
+
+  (struct SingleInstance
+    (field is_primary bool)
+    (field lock_path bytes)
+    (field inbox_path bytes)
+    (field initial_uri bytes))
+
+  (fn clamp_dim
+    (params (val v i64))
+    (eff)
+    (ens (and (ge result 240) (le result 3840)))
+    (ret i64)
+    (body
+      (if (lt v 240) (then (ret 240)))
+      (if (gt v 3840) (then (ret 3840)))
+      (ret v)))
+
+  (fn geometry_new
+    (params (val width i64) (val height i64) (val x i64) (val y i64))
+    (eff)
+    (ens (and (get result valid) (ge (get result width) 240) (le (get result width) 3840)
+              (ge (get result height) 240) (le (get result height) 3840)))
+    (ret WindowGeometry)
+    (body (ret (new WindowGeometry true (call clamp_dim width) (call clamp_dim height) x y))))
+
+  (fn geometry_encode_json
+    (params (ref g WindowGeometry))
+    (eff alloc)
+    (ens (and (ge (len result) 16) (le (len result) 256)))
+    (ret bytes)
+    (body
+      (let b (call sb::str_buf_new 64))
+      (do (call sb::str_buf_push_bytes b "{\"w\":"))
+      (do (call sb::str_buf_push_i64 b (call clamp_dim (get g width))))
+      (do (call sb::str_buf_push_bytes b ",\"h\":"))
+      (do (call sb::str_buf_push_i64 b (call clamp_dim (get g height))))
+      (do (call sb::str_buf_push_bytes b ",\"x\":"))
+      (do (call sb::str_buf_push_i64 b (get g x)))
+      (do (call sb::str_buf_push_bytes b ",\"y\":"))
+      (do (call sb::str_buf_push_i64 b (get g y)))
+      (do (call sb::str_buf_push_bytes b "}"))
+      (let out (call sb::str_buf_finish b))
+      (if (or (lt (len out) 16) (gt (len out) 256)) (then (ret "{\"w\":640,\"h\":400,\"x\":0,\"y\":0}")))
+      (ret out)))
+
+  (fn parse_json_int_field
+    (params (ref raw bytes) (ref key bytes) (val fallback i64))
+    (eff)
+    (req (and (le (len raw) 4096) (le (len key) 16)))
+    (ret i64)
+    (body
+      (let pos (call cur::index_of_slice raw 0 key))
+      (if (lt pos 0) (then (ret fallback)))
+      (let n (len raw))
+      (let_mut i (add pos (len key)))
+      (if (or (lt i 0) (gt i n)) (then (ret fallback)))
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i))
+             (and (lt i n) (or (eq (load_u8 raw i) 32) (eq (load_u8 raw i) 9)))
+        (set i (add i 1)))
+      (if (ge i n) (then (ret fallback)))
+      (let_mut neg false)
+      (if (eq (load_u8 raw i) 45)
+        (then
+          (set neg true)
+          (set i (add i 1))))
+      (let start i)
+      (let_mut acc 0)
+      (while (inv (and (ge i start) (le i n) (ge acc 0) (le acc 1000000))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 raw i))
+        (if (or (lt c 48) (gt c 57)) (then (break)))
+        (let d (sub c 48))
+        (if (le acc 99999) (then (set acc (add (mul acc 10) d))))
+        (set i (add i 1)))
+      (if (eq i start) (then (ret fallback)))
+      (if neg (then (ret (sub 0 acc))))
+      (ret acc)))
+
+  (fn geometry_decode_json
+    (params (ref raw bytes))
+    (eff)
+    (req (le (len raw) 4096))
+    (ens (or (not (get result valid))
+             (and (ge (get result width) 240) (le (get result width) 3840)
+                  (ge (get result height) 240) (le (get result height) 3840))))
+    (ret WindowGeometry)
+    (body
+      (let w (call parse_json_int_field raw "\"w\":" -1))
+      (let h (call parse_json_int_field raw "\"h\":" -1))
+      (if (or (lt w 1) (lt h 1)) (then (ret (new WindowGeometry false 640 400 0 0))))
+      (let x (call parse_json_int_field raw "\"x\":" 0))
+      (let y (call parse_json_int_field raw "\"y\":" 0))
+      (ret (new WindowGeometry true (call clamp_dim w) (call clamp_dim h) x y))))
+
+  (fn join_path
+    (params (ref dir bytes) (ref name bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let b (call sb::str_buf_new 256))
+      (do (call sb::str_buf_push_bytes b dir))
+      (if (and (gt (len dir) 0) (ne (load_u8 dir (sub (len dir) 1)) 47) (ne (load_u8 dir (sub (len dir) 1)) 92))
+        (then (do (call sb::str_buf_push_u8 b 47))))
+      (do (call sb::str_buf_push_bytes b name))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn geometry_save_dir
+    (params (ref dir bytes) (ref g WindowGeometry))
+    (eff alloc fs)
+    (req (and (ge (len dir) 1) (le (len dir) 1024)))
+    (ret bool)
+    (body
+      (let p (call join_path dir "window.json"))
+      (let data (call geometry_encode_json g))
+      (ret (call fsf::write_atomic p data))))
+
+  (fn geometry_load_dir
+    (params (ref dir bytes))
+    (eff alloc fs)
+    (req (and (ge (len dir) 1) (le (len dir) 1024)))
+    (ret WindowGeometry)
+    (body
+      (let p (call join_path dir "window.json"))
+      (if (not (host fs.exists p)) (then (ret (new WindowGeometry false 640 400 0 0))))
+      (let raw (host fs.read_bytes p))
+      (if (or (eq (len raw) 0) (gt (len raw) 4096)) (then (ret (new WindowGeometry false 640 400 0 0))))
+      (ret (call geometry_decode_json raw))))
+
+  (fn geometry_save
+    (params (ref app_id bytes) (ref g WindowGeometry))
+    (eff alloc io fs)
+    (req (le (len app_id) 128))
+    (ret bool)
+    (body
+      (let dir (call pstore::ensure_app_data_dir app_id))
+      (if (or (eq (len dir) 0) (gt (len dir) 1024)) (then (ret false)))
+      (ret (call geometry_save_dir dir g))))
+
+  (fn geometry_load
+    (params (ref app_id bytes))
+    (eff alloc io fs)
+    (req (le (len app_id) 128))
+    (ret WindowGeometry)
+    (body
+      (let dir (call pstore::app_data_dir app_id))
+      (if (or (eq (len dir) 0) (gt (len dir) 1024)) (then (ret (new WindowGeometry false 640 400 0 0))))
+      (ret (call geometry_load_dir dir))))
+
+  (fn push_clean_line
+    (params (mut b sb::StrBuf) (ref s bytes))
+    (eff alloc)
+    (req (le (len s) 1024))
+    (ret unit)
+    (body
+      (let n (len s))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 s i))
+        (if (and (ne c 10) (ne c 13) (ne c 0)) (then (do (call sb::str_buf_push_u8 b c))))
+        (set i (add i 1)))
+      (ret unit)))
+
+  (fn push_xml_esc
+    (params (mut b sb::StrBuf) (ref s bytes))
+    (eff alloc)
+    (req (le (len s) 1024))
+    (ret unit)
+    (body
+      (let n (len s))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 s i))
+        (if (eq c 38) (then (do (call sb::str_buf_push_bytes b "&amp;")))
+          (elif (eq c 60) (do (call sb::str_buf_push_bytes b "&lt;")))
+          (elif (eq c 62) (do (call sb::str_buf_push_bytes b "&gt;")))
+          (elif (eq c 34) (do (call sb::str_buf_push_bytes b "&quot;")))
+          (elif (and (ne c 0) (ne c 10) (ne c 13)) (do (call sb::str_buf_push_u8 b c))))
+        (set i (add i 1)))
+      (ret unit)))
+
+  (fn autostart_desktop_entry
+    (params (ref app_id bytes) (ref name bytes) (ref exec_path bytes))
+    (eff alloc)
+    (req (and (le (len app_id) 128) (le (len name) 128) (le (len exec_path) 1024)))
+    (ens (ge (len result) 48))
+    (ret bytes)
+    (body
+      (let b (call sb::str_buf_new 256))
+      (do (call sb::str_buf_push_bytes b "[Desktop Entry]\nType=Application\nName="))
+      (do (call push_clean_line b name))
+      (do (call sb::str_buf_push_bytes b "\nExec="))
+      (do (call push_clean_line b exec_path))
+      (do (call sb::str_buf_push_bytes b "\nX-GNOME-Autostart-enabled=true\nStartupWMClass="))
+      (do (call push_clean_line b app_id))
+      (do (call sb::str_buf_push_bytes b "\n"))
+      (let out (call sb::str_buf_finish b))
+      (if (lt (len out) 48) (then (ret "[Desktop Entry]\nType=Application\nName=App\nExec=app\n")))
+      (ret out)))
+
+  (fn autostart_macos_plist
+    (params (ref app_id bytes) (ref exec_path bytes))
+    (eff alloc)
+    (req (and (le (len app_id) 128) (le (len exec_path) 1024)))
+    (ens (ge (len result) 64))
+    (ret bytes)
+    (body
+      (let b (call sb::str_buf_new 512))
+      (do (call sb::str_buf_push_bytes b "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict><key>Label</key><string>"))
+      (do (call push_xml_esc b app_id))
+      (do (call sb::str_buf_push_bytes b "</string><key>ProgramArguments</key><array><string>"))
+      (do (call push_xml_esc b exec_path))
+      (do (call sb::str_buf_push_bytes b "</string></array><key>RunAtLoad</key><true/></dict></plist>\n"))
+      (let out (call sb::str_buf_finish b))
+      (if (lt (len out) 64) (then (ret "<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>RunAtLoad</key><true/></dict></plist>\n")))
+      (ret out)))
+
+  (fn autostart_set_in_dir
+    (params (ref dir bytes) (ref app_id bytes) (ref name bytes) (ref exec_path bytes) (val enabled bool))
+    (eff alloc fs)
+    (req (and (ge (len dir) 1) (le (len dir) 1024) (le (len app_id) 128) (le (len name) 128) (le (len exec_path) 1024)))
+    (ret bool)
+    (body
+      (let slug (call pstore::sanitize_app_slug app_id))
+      (let fb (call sb::str_buf_new 128))
+      (do (call sb::str_buf_push_bytes fb slug))
+      (do (call sb::str_buf_push_bytes fb ".desktop"))
+      (let p (call join_path dir (call sb::str_buf_finish fb)))
+      (if (not enabled)
+        (then
+          (if (host fs.exists p) (then (do (host fs.delete p))))
+          (ret true)))
+      (let entry (call autostart_desktop_entry app_id name exec_path))
+      (ret (call fsf::write_atomic p entry))))
+
+  (fn autostart_set
+    (params (ref app_id bytes) (ref name bytes) (ref exec_path bytes) (val enabled bool))
+    (eff alloc io fs)
+    (req (and (le (len app_id) 128) (le (len name) 128) (le (len exec_path) 1024)))
+    (ret bool)
+    (body
+      (let slug (call pstore::sanitize_app_slug app_id))
+      (let appdata (host io.env_get "APPDATA"))
+      (if (and (gt (len appdata) 0) (le (len appdata) 1024))
+        (then
+          (let dir (call join_path appdata "Microsoft/Windows/Start Menu/Programs/Startup"))
+          (let fb (call sb::str_buf_new 128))
+          (do (call sb::str_buf_push_bytes fb slug))
+          (do (call sb::str_buf_push_bytes fb ".cmd"))
+          (let p (call join_path dir (call sb::str_buf_finish fb)))
+          (if (not enabled)
+            (then
+              (if (host fs.exists p) (then (do (host fs.delete p))))
+              (ret true)))
+          (let cb (call sb::str_buf_new 256))
+          (do (call sb::str_buf_push_bytes cb "@echo off\r\nstart \"\" \""))
+          (do (call push_clean_line cb exec_path))
+          (do (call sb::str_buf_push_bytes cb "\"\r\n"))
+          (ret (call fsf::write_atomic p (call sb::str_buf_finish cb)))))
+      (let home (host io.env_get "HOME"))
+      (if (and (gt (len home) 0) (le (len home) 1024))
+        (then
+          (let mac_lib (call join_path home "Library/Application Support"))
+          (if (host fs.exists mac_lib)
+            (then
+              (let la (call join_path home "Library/LaunchAgents"))
+              (if (not (host fs.exists la)) (then (do (host fs.mkdir la))))
+              (let fb (call sb::str_buf_new 128))
+              (do (call sb::str_buf_push_bytes fb slug))
+              (do (call sb::str_buf_push_bytes fb ".plist"))
+              (let p (call join_path la (call sb::str_buf_finish fb)))
+              (if (not enabled)
+                (then
+                  (if (host fs.exists p) (then (do (host fs.delete p))))
+                  (ret true)))
+              (ret (call fsf::write_atomic p (call autostart_macos_plist app_id exec_path)))))))
+      (let xdg (host io.env_get "XDG_CONFIG_HOME"))
+      (let_mut base "")
+      (if (and (gt (len xdg) 0) (le (len xdg) 1024))
+        (then (set base (call join_path xdg "autostart")))
+        (else
+          (if (and (gt (len home) 0) (le (len home) 1024))
+            (then (set base (call join_path home ".config/autostart"))))))
+      (if (or (eq (len base) 0) (gt (len base) 1024)) (then (ret false)))
+      (if (not (host fs.exists base)) (then (do (host fs.mkdir base))))
+      (ret (call autostart_set_in_dir base app_id name exec_path enabled))))
+
+  (fn single_instance_acquire_dir
+    (params (ref dir bytes) (ref app_id bytes) (ref open_uri bytes))
+    (eff alloc fs)
+    (req (and (ge (len dir) 1) (le (len dir) 1024) (le (len app_id) 128) (le (len open_uri) 2048)))
+    (ret SingleInstance)
+    (body
+      (let slug (call pstore::sanitize_app_slug app_id))
+      (let lb (call sb::str_buf_new 128))
+      (do (call sb::str_buf_push_bytes lb slug))
+      (do (call sb::str_buf_push_bytes lb ".lock"))
+      (let lp (call join_path dir (call sb::str_buf_finish lb)))
+      (let ib (call sb::str_buf_new 128))
+      (do (call sb::str_buf_push_bytes ib slug))
+      (do (call sb::str_buf_push_bytes ib ".inbox"))
+      (let ip (call join_path dir (call sb::str_buf_finish ib)))
+      (if (host fs.exists lp)
+        (then
+          (if (gt (len open_uri) 0)
+            (then (do (call fsf::write_atomic ip open_uri))))
+          (ret (new SingleInstance false lp ip ""))))
+      (do (call fsf::write_atomic lp "locked\n"))
+      (ret (new SingleInstance true lp ip open_uri))))
+
+  (fn single_instance_acquire
+    (params (ref app_id bytes) (ref open_uri bytes))
+    (eff alloc io fs)
+    (req (and (le (len app_id) 128) (le (len open_uri) 2048)))
+    (ret SingleInstance)
+    (body
+      (let dir (call pstore::ensure_app_data_dir app_id))
+      (if (or (eq (len dir) 0) (gt (len dir) 1024))
+        (then (ret (new SingleInstance true "" "" open_uri))))
+      (ret (call single_instance_acquire_dir dir app_id open_uri))))
+
+  (fn single_instance_poll_uri
+    (params (mut si SingleInstance))
+    (eff alloc fs)
+    (ret bytes)
+    (body
+      (let init_u (get si initial_uri))
+      (if (gt (len init_u) 0)
+        (then
+          (set_field si initial_uri "")
+          (ret init_u)))
+      (let ip (get si inbox_path))
+      (if (or (not (get si is_primary)) (eq (len ip) 0)) (then (ret (alloc_bytes 0))))
+      (if (not (host fs.exists ip)) (then (ret (alloc_bytes 0))))
+      (let data (host fs.read_bytes ip))
+      (do (host fs.delete ip))
+      (ret data)))
+
+  (fn single_instance_release
+    (params (mut si SingleInstance))
+    (eff alloc fs)
+    (ret unit)
+    (body
+      (let lp (get si lock_path))
+      (if (and (get si is_primary) (gt (len lp) 0) (host fs.exists lp))
+        (then (do (host fs.delete lp))))
+      (set_field si is_primary false)
+      (ret unit)))
+)

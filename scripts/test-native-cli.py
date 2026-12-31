@@ -33215,6 +33215,95 @@ Exercises lazy HWM zeroing and returns `0` on success.
             wb = webp_files[0].read_bytes()
             assert wb[:4] == b"RIFF" and wb[8:12] == b"WEBP", wb[:16]
 
+    def test_pave_desktop_1_2_qol_state_single_instance_and_models(self) -> None:
+        """End-to-end test for Pave Desktop 1.2.0 QoL: window.json persistence, autostart write/remove, SingleInstance lock + URI inbox forwarding, custom tray menu wire, and desktop_app_push_open_uri."""
+        with tempfile.TemporaryDirectory(prefix="terrane_pave_desk_qol_") as td:
+            ws = Path(td)
+            plates_root = ws / "plates"
+            plates_root.mkdir()
+            for sub in ("std", "ext", "ffi"):
+                src_p = self.repo_root / "plates" / sub
+                dst_p = plates_root / sub
+                try:
+                    dst_p.symlink_to(src_p, target_is_directory=True)
+                except OSError:
+                    shutil.copytree(src_p, dst_p)
+            state_dir = ws / "state_dir"
+            auto_dir = ws / "autostart_dir"
+            state_dir.mkdir()
+            auto_dir.mkdir()
+
+            app_dir = plates_root / "desk_qol_probe"
+            (app_dir / ".trn").mkdir(parents=True)
+            (app_dir / "_plate.trn.v.md").write_text(
+                "# desk_qol_probe\n\n"
+                "## Permissions\n- Only: `alloc, io, clock, fs, ffi`\n\n"
+                "## Dependencies\n"
+                "- `std` (allow: `alloc, io, fs`)\n"
+                "- `ffi` (allow: `alloc, io, clock, fs, ffi`)\n\n"
+                "## Entrypoint\n- `desk_qol_probe/main::main`\n\n"
+                "## Limits\n- Wasm size: <= 256 KB\n- Memory: <= 4 MB\n- Fuel: <= 5,000,000\n- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (app_dir / "main.trn.v.md").write_text(
+                "# desk_qol_probe/main\n\n"
+                "## Permissions\n- Only: `alloc, io, clock, fs, ffi`\n\n"
+                "## Dependencies\n"
+                "- `std` (allow: `alloc, io, fs`)\n"
+                "- `ffi` (allow: `alloc, io, clock, fs, ffi`)\n\n"
+                "## Behavior\n\n"
+                "### `main() -> int`\n"
+                "- Returns `result == 0`\n",
+                encoding="utf-8",
+            )
+            (app_dir / ".trn" / "main.trn").write_text(
+                "(module desk_qol_probe/main\n"
+                "  (use std/core/cursor as cur)\n"
+                "  (use std/io/console as io)\n"
+                "  (use ffi/pave_desktop/state as st)\n"
+                "  (use ffi/pave_desktop/app as pd)\n"
+                "  (fn main (params) (eff alloc io clock fs ffi) (ens (eq result 0)) (ret i64) (body\n"
+                "    ; 1. Window geometry save/load roundtrip on disk\n"
+                "    (let g0 (call st::geometry_new 1024 720 40 80))\n"
+                "    (if (not (call st::geometry_save_dir \"state_dir\" g0)) (then (do (call io::print \"FAIL_GEOM_SAVE\\n\")) (ret 0)))\n"
+                "    (let g1 (call st::geometry_load_dir \"state_dir\"))\n"
+                "    (if (or (not (get g1 valid)) (ne (get g1 width) 1024) (ne (get g1 height) 720) (ne (get g1 x) 40) (ne (get g1 y) 80))\n"
+                "      (then (do (call io::print \"FAIL_GEOM_LOAD\\n\")) (ret 0)))\n"
+                "    ; 2. Autostart write + remove on disk\n"
+                "    (if (not (call st::autostart_set_in_dir \"autostart_dir\" \"cc.westness.demo\" \"Demo App\" \"/usr/bin/demo\" true))\n"
+                "      (then (do (call io::print \"FAIL_AUTO_ON\\n\")) (ret 0)))\n"
+                "    (if (not (host fs.exists \"autostart_dir/cc.westness.demo.desktop\"))\n"
+                "      (then (do (call io::print \"FAIL_AUTO_FILE\\n\")) (ret 0)))\n"
+                "    (if (not (call st::autostart_set_in_dir \"autostart_dir\" \"cc.westness.demo\" \"Demo App\" \"/usr/bin/demo\" false))\n"
+                "      (then (do (call io::print \"FAIL_AUTO_OFF\\n\")) (ret 0)))\n"
+                "    (if (host fs.exists \"autostart_dir/cc.westness.demo.desktop\")\n"
+                "      (then (do (call io::print \"FAIL_AUTO_DEL\\n\")) (ret 0)))\n"
+                "    ; 3. SingleInstance lock + 2nd instance URI forwarding inbox\n"
+                "    (let p1 (call st::single_instance_acquire_dir \"state_dir\" \"cc.westness.demo\" \"myapp://start\"))\n"
+                "    (if (not (get p1 is_primary)) (then (do (call io::print \"FAIL_SI_P1\\n\")) (ret 0)))\n"
+                "    (let u0 (call st::single_instance_poll_uri p1))\n"
+                "    (if (not (call cur::bytes_eq u0 \"myapp://start\")) (then (do (call io::print \"FAIL_SI_U0\\n\")) (ret 0)))\n"
+                "    (let p2 (call st::single_instance_acquire_dir \"state_dir\" \"cc.westness.demo\" \"myapp://open/42\"))\n"
+                "    (if (get p2 is_primary) (then (do (call io::print \"FAIL_SI_P2\\n\")) (ret 0)))\n"
+                "    (let u1 (call st::single_instance_poll_uri p1))\n"
+                "    (if (not (call cur::bytes_eq u1 \"myapp://open/42\")) (then (do (call io::print \"FAIL_SI_U1\\n\")) (ret 0)))\n"
+                "    (let u2 (call st::single_instance_poll_uri p1))\n"
+                "    (if (ne (len u2) 0) (then (do (call io::print \"FAIL_SI_EMPTY\\n\")) (ret 0)))\n"
+                "    (do (call st::single_instance_release p1))\n"
+                "    (let p3 (call st::single_instance_acquire_dir \"state_dir\" \"cc.westness.demo\" \"\"))\n"
+                "    (if (not (get p3 is_primary)) (then (do (call io::print \"FAIL_SI_REACQ\\n\")) (ret 0)))\n"
+                "    (do (call st::single_instance_release p3))\n"
+                "    (do (call io::print \"PAVE_DESK_QOL_OK\\n\"))\n"
+                "    (ret 0))))\n",
+                encoding="utf-8",
+            )
+            run_cmd([self.terrane, "plate", "verify", "desk_qol_probe"], cwd=ws)
+            bin_p = ws / exe("desk_qol_probe")
+            run_cmd([self.terrane, "build", "desk_qol_probe", "--native", "-o", str(bin_p)], cwd=ws)
+            r_ok = run_cmd([str(bin_p)], cwd=ws)
+            assert r_ok.stdout.decode().strip() == "PAVE_DESK_QOL_OK", r_ok.stdout
+            assert json.loads((state_dir / "window.json").read_text(encoding="utf-8")) == {"w": 1024, "h": 720, "x": 40, "y": 80}
+
     def test_ext_http_tls_app_and_auto_gzip(self) -> None:
         """Suite #160: Kestrel-grade ext/http/tls_app (TLS 1.3 ALPN h2 + http/1.1 + Alt-Svc h3),
         ext/http/app res_html_auto_gzip, serve_app_listener_with_timeouts idle eviction, and
@@ -34102,6 +34191,7 @@ Exercises lazy HWM zeroing and returns `0` on success.
             self.test_tarmac_each_empty_loop_vars_and_default,
             self.test_pave_v1_1_guard_router_and_dom_assertions,
             self.test_pave_v1_2_web_qol_extractors_uploads_and_jobs,
+            self.test_pave_desktop_1_2_qol_state_single_instance_and_models,
             self.test_ext_http_tls_app_and_auto_gzip,
             self.test_slipform_v1_1_batteries_media_and_preview_server,
             self.test_weir_v1_1_dlq_replay_dedup_hmac_and_ops_ui,

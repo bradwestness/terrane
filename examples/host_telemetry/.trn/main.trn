@@ -76,7 +76,10 @@
     (body
       (let csv (call core::export_csv_snapshot h_cpu h_mem h_gpu h_tmp cnt))
       (let chosen (call pd::desktop_app_save_file app "Export Telemetry CSV" "telemetry.csv"))
-      (if (gt (len chosen) 0) (then (do (host fs.write_bytes chosen csv))))
+      (if (gt (len chosen) 0)
+        (then
+          (do (host fs.write_bytes chosen csv))
+          (do (call pd::desktop_app_toast app "Exported telemetry.csv" "success"))))
       (ret unit)))
 
   (fn run_desktop_shell
@@ -100,6 +103,7 @@
         (then
           (do (call pd::desktop_app_close app))
           (ret unit)))
+      (do (call pd::desktop_app_tray_menu_set app "Show / Hide Dashboard|__toggle\nExport CSV...|export-csv\n---\nQuit|__quit"))
       (let_mut cnt init_cnt)
       (let_mut ast (call core::alert_state_init))
       (let_mut tick_lim 86400)

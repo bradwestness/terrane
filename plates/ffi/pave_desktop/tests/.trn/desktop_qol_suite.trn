@@ -1,0 +1,53 @@
+; Pure Only: alloc unit tests for Pave Desktop 1.2.0 QoL codecs.
+(module ffi/pave_desktop/tests/desktop_qol_suite
+  (use std/core/cursor as cur)
+  (use ffi/sni_wire as sw)
+  (use ffi/pave_desktop/state as st)
+
+  (fn test_custom_tray_menu_wire
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let spec "Show / Hide|__toggle\nSync Now|sync-now\n---\nQuit|__quit")
+      (let lay (call sw::sni_menu_get_layout_custom spec))
+      (let grp (call sw::sni_menu_get_group_props_custom spec))
+      (if (or (lt (call cur::index_of_slice lay 0 "Sync Now") 0)
+              (lt (call cur::index_of_slice grp 0 "Sync Now") 0)
+              (lt (call cur::index_of_slice lay 0 "separator") 0))
+        (then (ret false)))
+      (if (not (call cur::bytes_eq (call sw::sni_menu_action_for_id spec 1) "__toggle")) (then (ret false)))
+      (if (not (call cur::bytes_eq (call sw::sni_menu_action_for_id spec 2) "sync-now")) (then (ret false)))
+      (if (ne (len (call sw::sni_menu_action_for_id spec 3)) 0) (then (ret false)))
+      (if (not (call cur::bytes_eq (call sw::sni_menu_action_for_id spec 4) "__quit")) (then (ret false)))
+      (ret true)))
+
+  (fn test_geometry_json_and_autostart_manifests
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let g (call st::geometry_new 960 640 -20 48))
+      (let j (call st::geometry_encode_json g))
+      (let g2 (call st::geometry_decode_json j))
+      (if (or (not (get g2 valid)) (ne (get g2 width) 960) (ne (get g2 height) 640)
+              (ne (get g2 x) -20) (ne (get g2 y) 48))
+        (then (ret false)))
+      ; Clamping extreme dimensions and rejecting corrupt JSON
+      (let clamped (call st::geometry_decode_json "{\"w\":50,\"h\":9999,\"x\":10,\"y\":20}"))
+      (if (or (not (get clamped valid)) (ne (get clamped width) 240) (ne (get clamped height) 3840))
+        (then (ret false)))
+      (let bad (call st::geometry_decode_json "{}"))
+      (if (get bad valid) (then (ret false)))
+
+      ; Autostart entry sanitization
+      (let xdg (call st::autostart_desktop_entry "cc.westness.demo" "Demo\nApp" "/usr/bin/demo"))
+      (if (or (lt (call cur::index_of_slice xdg 0 "Name=DemoApp\n") 0)
+              (lt (call cur::index_of_slice xdg 0 "Exec=/usr/bin/demo\n") 0))
+        (then (ret false)))
+      (let plist (call st::autostart_macos_plist "cc.westness.demo" "/Applications/Demo & Co/bin"))
+      (if (or (lt (call cur::index_of_slice plist 0 "<key>RunAtLoad</key><true/>") 0)
+              (lt (call cur::index_of_slice plist 0 "Demo &amp; Co") 0))
+        (then (ret false)))
+      (ret true)))
+)

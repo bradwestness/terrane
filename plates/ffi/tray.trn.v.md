@@ -23,6 +23,7 @@ Capability-gated dynamic C FFI binding to native OS system tray / menu bar icons
 - `TRAY_EVENT_MENU_QUIT = 4`
 - `TRAY_EVENT_THEME_DARK = 5`
 - `TRAY_EVENT_THEME_LIGHT = 6`
+- `TRAY_EVENT_CUSTOM_ACTION = 7`
 - `TRAY_SLOT_ACTIVATE = 2`
 
 ## Permissions
@@ -97,6 +98,17 @@ Attaches a native window handle (`HWND` on Windows) to `t` so `Shell_NotifyIconA
 callbacks to `WM_APP+1` (`0x8001`).
 - Unchecked: `stores native window handle on TrayIcon`
 
+### `tray_set_menu_spec(t: TrayIcon, spec: bytes) -> unit`
+Configures dynamic custom tray menu items as newline-separated `"Label|action"` lines (`"---"` for
+a separator, `"__toggle"` for show/hide, `"__quit"` for quit, or any custom action token returned
+via `TRAY_EVENT_CUSTOM_ACTION` + `tray_last_menu_action`). Emits D-Bus `LayoutUpdated` when active.
+- Given `len(spec) <= 4096`
+- Unchecked: `stores custom menu spec on TrayIcon and notifies D-Bus menu host`
+
+### `tray_last_menu_action(t: TrayIcon) -> bytes`
+Returns the most recent custom tray menu action token dispatched by `tray_poll_event`.
+- Unchecked: `inspects TrayIcon last_menu_action field`
+
 ### `tray_show(t: TrayIcon, tooltip: bytes) -> bool`
 Creates and registers the native tray / menu bar item with initial `tooltip` / title text.
 - Given `len(tooltip) <= 127`
@@ -109,7 +121,7 @@ Updates the live tooltip or menu-bar status label (e.g. `"CPU 34% | RAM 61% | 58
 
 ### `tray_poll_event(t: TrayIcon) -> int`
 Non-blockingly pumps incoming tray/menu/theme D-Bus requests (answering SNI/DBusMenu queries
-automatically) and returns the next `TRAY_EVENT_*` code (`0..=6`).
+automatically) and returns the next `TRAY_EVENT_*` code (`0..=7`).
 - Unchecked: `dynamic C FFI D-Bus tray/menu/theme event pump`
 
 ### `tray_close(t: TrayIcon) -> unit`
