@@ -22878,6 +22878,54 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
                 walloc = {e["fn"] for e in wp["alloc"]}
                 assert any("search_engine::" in fn for fn in walloc), f"expected search_engine allocs in {wp['alloc']}"
 
+                # Regression: high-frequency SIGPROF while hammering fs.list_files + arena_scope reuse
+                # (previously crashed with SIGSEGV when SIGPROF interrupted x64_emit_rt_fs_list while
+                # r15 held an arena pointer or when a stub repurposed rbp/x29).
+                fs_prog = tdp / "prof_fs_list.trn"
+                fs_prog.write_text(
+                    "(module prof_fs_list\n"
+                    "  (fn hammer_list\n"
+                    "    (params (ref dir bytes) (val n i64))\n"
+                    "    (eff alloc fs)\n"
+                    "    (ret i64)\n"
+                    "    (body\n"
+                    "      (let_mut tot 0)\n"
+                    "      (let_mut i 0)\n"
+                    "      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)\n"
+                    "        (arena_scope\n"
+                    "          (let noise (alloc_bytes 2048))\n"
+                    "          (let_mut k 0)\n"
+                    "          (while (inv (and (ge k 0) (le k 2048))) (decreases (sub 2048 k)) (lt k 2048)\n"
+                    "            (store_u8 noise k 170)\n"
+                    "            (set k (add k 1)))\n"
+                    "          (set tot (add tot (len noise))))\n"
+                    "        (arena_scope\n"
+                    "          (let files (host fs.list dir))\n"
+                    "          (set tot (add tot (len files))))\n"
+                    "        (set i (add i 1)))\n"
+                    "      (ret tot)))\n"
+                    "  (fn main\n"
+                    "    (params (ref argv bytes))\n"
+                    "    (eff alloc fs io)\n"
+                    "    (ret i64)\n"
+                    "    (body\n"
+                    "      (let n (call hammer_list \"plates/std\" 250))\n"
+                    "      (do (host io.write_i64 n))\n"
+                    "      (do (host io.write_bytes \"\\n\"))\n"
+                    "      (ret 0))))\n",
+                    encoding="utf-8",
+                )
+                fs_bin = tdp / "prof_fs_list_bin"
+                run_cmd([self.terrane, "emit", str(fs_prog), "-o", str(fs_bin), "--native", "--profile", "--no-verify"], cwd=self.repo_root)
+                fs_env = dict(os.environ)
+                fs_env["TERRANE_PROFILE_HZ"] = "4000"
+                for run_idx in range(5):
+                    r_fs = subprocess.run([str(fs_bin)], cwd=self.repo_root, env=fs_env, capture_output=True, text=True, timeout=30)
+                    assert r_fs.returncode == 0, f"fs_list SIGPROF stress run {run_idx} failed (rc={r_fs.returncode}): {r_fs.stderr}"
+                    assert "=== Terrane Native Profile" in r_fs.stderr, r_fs.stderr
+                    out_n = int(r_fs.stdout.strip())
+                    assert out_n > 250 * 2048, f"unexpected fs_list total bytes: {out_n}"
+
     def test_zero_alloc_hotpath_regression_gates(self) -> None:
         """Suite #104: Deterministic zero-per-request-allocation regression gates via --profile."""
         if platform.system() not in ("Linux", "Darwin"):
