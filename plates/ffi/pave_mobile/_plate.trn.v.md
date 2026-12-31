@@ -20,6 +20,13 @@ Web Components), and a Z3-verified binary TLV command-buffer protocol shared acr
   sanitized `https://pave.local/media/<id>` zero-Base64 WebView media URLs.
 - `ffi/pave_mobile/storage` — correlated secure storage read/delete (`secure_get`, `secure_delete`,
   `MOBILE_EVENT_SECURE_VALUE`) and typed `MOBILE_EVENT_PERM_DENIED` decoders.
+- `ffi/pave_mobile/nav` — pure bounded navigation stack (`mobile_nav_new`, `mobile_nav_push`,
+  `mobile_nav_pop`, `mobile_nav_replace`, `mobile_nav_reset`, `mobile_nav_current`,
+  `mobile_nav_can_go_back`, `mobile_nav_depth`) for Android Back / iOS edge-swipe routing.
+- `ffi/pave_mobile/testing` — zero-device mobile controller test harness combining TLV command
+  batch assertions with `ext/pave/dom` CSS selectors (`mobile_assert_cmd_count`,
+  `mobile_assert_has_cmd`, `mobile_assert_haptic`, `mobile_assert_select_count`,
+  `mobile_assert_select_text`, `mobile_assert_eval_contains`).
 
 Lives under `plates/ffi/` alongside `plates/ffi/pave_desktop/` so platform shell bindings remain
 quarantined while keeping `ffi/pave_mobile/app` itself 100% pure, Z3-verifiable, and testable with
@@ -36,7 +43,7 @@ zero Android/iOS device or emulator required.
 - `ext/pave` (allow: `alloc`)
 
 ## Limits
-- Wasm size: <= 64 KB
+- Wasm size: <= 96 KB
 - Memory: <= 2 MB
 - Fuel: <= 2,000,000
 - Max fn params: <= 10

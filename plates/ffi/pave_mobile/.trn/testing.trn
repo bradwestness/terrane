@@ -1,0 +1,97 @@
+; Pure zero-device Pave Mobile test harness combining TLV batch assertions and ext/pave/dom CSS selectors.
+(module ffi/pave_mobile/testing
+  (use std/core/cursor as cur)
+  (use ext/pave/dom as dom)
+  (use ffi/pave_mobile/app as mob)
+
+  (fn mobile_assert_cmd_count
+    (params (ref batch bytes) (val expected i64))
+    (eff)
+    (req (le (len batch) 262144))
+    (ret bool)
+    (body (ret (eq (call mob::mobile_cmd_count batch) expected))))
+
+  (fn mobile_assert_has_cmd
+    (params (ref batch bytes) (val tag i64))
+    (eff)
+    (req (and (le (len batch) 262144) (ge tag 1) (le tag 255)))
+    (ret bool)
+    (body
+      (let n0 (call mob::mobile_cmd_count batch))
+      (let n (select (gt n0 256) 256 n0))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (if (eq (call mob::mobile_cmd_tag_at batch i) tag) (then (ret true)))
+        (set i (add i 1)))
+      (ret false)))
+
+  (fn mobile_assert_haptic
+    (params (ref batch bytes) (val style i64))
+    (eff alloc)
+    (req (and (le (len batch) 262144) (ge style 1) (le style 5)))
+    (ret bool)
+    (body
+      (let n0 (call mob::mobile_cmd_count batch))
+      (let n (select (gt n0 256) 256 n0))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (if (eq (call mob::mobile_cmd_tag_at batch i) mob::CMD_HAPTIC)
+          (then
+            (let p (call mob::mobile_cmd_payload_at batch i))
+            (if (and (ge (len p) 1) (eq (load_u8 p 0) style)) (then (ret true)))))
+        (set i (add i 1)))
+      (ret false)))
+
+  (fn mobile_batch_last_html
+    (params (ref batch bytes))
+    (eff alloc)
+    (req (le (len batch) 262144))
+    (ret bytes)
+    (body
+      (let n0 (call mob::mobile_cmd_count batch))
+      (let n (select (gt n0 256) 256 n0))
+      (let_mut out "")
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (if (eq (call mob::mobile_cmd_tag_at batch i) mob::CMD_LOAD_HTML)
+          (then (set out (call mob::mobile_cmd_payload_at batch i))))
+        (set i (add i 1)))
+      (ret out)))
+
+  (fn mobile_assert_select_count
+    (params (ref batch bytes) (ref selector bytes) (val expected i64))
+    (eff alloc)
+    (req (le (len batch) 262144))
+    (ret bool)
+    (body
+      (let html (call mobile_batch_last_html batch))
+      (if (eq (len html) 0) (then (ret (eq expected 0))))
+      (ret (eq (call dom::html_select_count html selector) expected))))
+
+  (fn mobile_assert_select_text
+    (params (ref batch bytes) (ref selector bytes) (ref expected bytes))
+    (eff alloc)
+    (req (le (len batch) 262144))
+    (ret bool)
+    (body
+      (let html (call mobile_batch_last_html batch))
+      (if (eq (len html) 0) (then (ret false)))
+      (ret (call cur::bytes_eq (call dom::html_select_text html selector) expected))))
+
+  (fn mobile_assert_eval_contains
+    (params (ref batch bytes) (ref needle bytes))
+    (eff alloc)
+    (req (le (len batch) 262144))
+    (ret bool)
+    (body
+      (let n0 (call mob::mobile_cmd_count batch))
+      (let n (select (gt n0 256) 256 n0))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (if (eq (call mob::mobile_cmd_tag_at batch i) mob::CMD_EVAL_JS)
+          (then
+            (let p (call mob::mobile_cmd_payload_at batch i))
+            (if (ge (call cur::index_of_slice p 0 needle) 0) (then (ret true)))))
+        (set i (add i 1)))
+      (ret false)))
+)

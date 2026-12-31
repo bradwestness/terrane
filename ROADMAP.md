@@ -4,10 +4,6 @@ Forward-looking priorities for **Terrane** — 100% self-hosted across Linux (`x
 
 Terrane `1.0` is live with frozen core IR, VerifiedMark binding, `std/` API, CLI, and MCP contracts. Completed work lives in [CHANGELOG.md](CHANGELOG.md).
 
-## Now — Pave 1.2.0 QoL Batteries (Mobile)
-- **Pave Mobile QoL Batteries (`plates/ffi/pave_mobile/`, `terrane init --mobile`, `terrane dev --mobile`):**
-  - Add pure `Only: alloc` navigation stack (`mobile_nav_{push,pop}`), pull-to-refresh (`MOBILE_EVENT_REFRESH`), safe-area/soft-keyboard CSS variables, `mobile_app_toast`/`swap_{append,prepend,oob}`, `CMD_NOTIFY_SCHEDULE`, `CMD_BADGE_SET`, `CMD_PICK_FILE`/`CMD_EXPORT_FILE`, `ffi/pave_mobile/testing` + `ext/pave/dom` test harness, `## Models` binding in `terrane init --mobile`, and a live local browser phone-frame simulator (`terrane dev --mobile`).
-
 ## Now — Feature Demo Video Series
 - **Terrane Deep-Dive Feature Demo Video Series:** Produce focused 1080p YouTube feature demos (matched to `site/`'s geological/editorial visual theme, with live CLI/app outputs, thumbnails, and site embeds on `site/videos.html`) showcasing Terrane's distinctive capabilities *(Episodes 1–5 are live: Overview, Pave Web, Wasm by Design & HttpArena, 17 KB OCI Containers, and Pave Desktop)*:
   - *Production Diagnostics: Profiler, Spec Coverage & DWARF Crash Symbolication* (`terrane profile --flamegraph/--allocs/--diff` CI zero-alloc regression gates, `terrane coverage` `.trn.v.md` spec + branch LCOV/JSON reporting, and `terrane symbolize` pure-Terrane DWARF v4 / `TRNLINE1` crash trace symbolication).

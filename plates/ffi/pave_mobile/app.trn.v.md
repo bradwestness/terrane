@@ -30,6 +30,8 @@ Every native host shell speaks the same deterministic little-endian TLV wire for
 - `MOBILE_EVENT_LOCATION = 15`
 - `MOBILE_EVENT_MEDIA_RESULT = 16`
 - `MOBILE_EVENT_SECURE_VALUE = 17`
+- `MOBILE_EVENT_REFRESH = 18`
+- `MOBILE_EVENT_INSETS = 19`
 - `CMD_LOAD_HTML = 1`
 - `CMD_EVAL_JS = 2`
 - `CMD_HAPTIC = 3`
@@ -50,6 +52,10 @@ Every native host shell speaks the same deterministic little-endian TLV wire for
 - `CMD_LOCATION_ONCE = 18`
 - `CMD_CAMERA_CAPTURE = 19`
 - `CMD_PICK_PHOTO = 20`
+- `CMD_NOTIFY_SCHEDULE = 21`
+- `CMD_BADGE_SET = 22`
+- `CMD_PICK_FILE = 23`
+- `CMD_EXPORT_FILE = 24`
 - `HAPTIC_LIGHT = 1`
 - `HAPTIC_MEDIUM = 2`
 - `HAPTIC_HEAVY = 3`
@@ -67,7 +73,7 @@ Every native host shell speaks the same deterministic little-endian TLV wire for
 - `ext/pave` (allow: `alloc`)
 
 ## Limits
-- Wasm size: <= 64 KB
+- Wasm size: <= 96 KB
 - Memory: <= 2 MB
 - Fuel: <= 2,000,000
 - Max fn params: <= 10
@@ -183,6 +189,60 @@ Queues a `CMD_EVAL_JS` command safely updating `textContent` of `#<target_id>`.
 - Given `len(target_id) <= 128 and len(text) <= 4096`
 - Returns `(result implies app.cmd_count == old(app.cmd_count) + 1) and (not result implies app.cmd_count == old(app.cmd_count)) and app.cmd_count <= 256`
 - Unchecked: `depends on escaped webview_set_text_js length <= 65535`
+
+### `mobile_app_swap_append(app: MobileApp, target_id: bytes, fragment_html: bytes) -> bool`
+Queues a `CMD_EVAL_JS` command appending (`beforeend`) a compiled HTML fragment inside `#<target_id>`.
+- Given `len(target_id) <= 128 and len(fragment_html) <= 32768`
+- Returns `(result implies app.cmd_count == old(app.cmd_count) + 1) and (not result implies app.cmd_count == old(app.cmd_count)) and app.cmd_count <= 256`
+- Unchecked: `depends on escaped webview_swap_append_js length <= 65535`
+
+### `mobile_app_swap_prepend(app: MobileApp, target_id: bytes, fragment_html: bytes) -> bool`
+Queues a `CMD_EVAL_JS` command prepending (`afterbegin`) a compiled HTML fragment inside `#<target_id>`.
+- Given `len(target_id) <= 128 and len(fragment_html) <= 32768`
+- Returns `(result implies app.cmd_count == old(app.cmd_count) + 1) and (not result implies app.cmd_count == old(app.cmd_count)) and app.cmd_count <= 256`
+- Unchecked: `depends on escaped webview_swap_prepend_js length <= 65535`
+
+### `mobile_app_swap_oob(app: MobileApp, fragment_html: bytes) -> bool`
+Queues a `CMD_EVAL_JS` command applying multi-target `[pave-swap-oob]` updates from `fragment_html`.
+- Given `len(fragment_html) <= 32768`
+- Returns `(result implies app.cmd_count == old(app.cmd_count) + 1) and (not result implies app.cmd_count == old(app.cmd_count)) and app.cmd_count <= 256`
+- Unchecked: `depends on escaped webview_swap_oob_js length <= 65535`
+
+### `mobile_app_toast(app: MobileApp, message: bytes, kind: bytes) -> bool`
+Queues a `CMD_EVAL_JS` command displaying an in-app `<pave-toast>` notification (`kind` e.g.
+`"info"`, `"success"`, `"error"`).
+- Given `len(message) <= 1024 and len(kind) <= 32`
+- Returns `(result implies app.cmd_count == old(app.cmd_count) + 1) and (not result implies app.cmd_count == old(app.cmd_count)) and app.cmd_count <= 256`
+- Unchecked: `depends on escaped webview_toast_js length <= 65535`
+
+### `mobile_app_set_insets_css(app: MobileApp, top_px: int, bottom_px: int, kbd_px: int) -> bool`
+Queues a `CMD_EVAL_JS` command updating `--pave-safe-top`, `--pave-safe-bottom`, and
+`--pave-kbd-height` CSS custom properties on `document.documentElement` (values clamped to `0..=2000`).
+- Returns `(result implies app.cmd_count == old(app.cmd_count) + 1) and (not result implies app.cmd_count == old(app.cmd_count)) and app.cmd_count <= 256`
+- Unchecked: `formats bounded CSS custom-property JS snippet`
+
+### `mobile_app_notify_schedule(app: MobileApp, id: int, delay_sec: int, title: bytes, body: bytes) -> bool`
+Queues a `CMD_NOTIFY_SCHEDULE` command (`[u32_le id][u32_le delay_sec][title\0body]`) to schedule
+a local notification `delay_sec` (`0..=2592000`) seconds from now.
+- Given `0 <= id <= 2147483647 and 0 <= delay_sec <= 2592000 and len(title) <= 256 and len(body) <= 2048`
+- Returns `result == (old(app.cmd_count) < 256) and (result implies app.cmd_count == old(app.cmd_count) + 1) and (not result implies app.cmd_count == old(app.cmd_count))`
+
+### `mobile_app_badge_set(app: MobileApp, count: int) -> bool`
+Queues a `CMD_BADGE_SET` command (`[u32_le count]`, clamped to `0..=9999`) updating the app icon
+badge count (0 clears the badge).
+- Returns `result == (old(app.cmd_count) < 256) and (result implies app.cmd_count == old(app.cmd_count) + 1) and (not result implies app.cmd_count == old(app.cmd_count))`
+
+### `mobile_app_pick_file(app: MobileApp, req_id: int, mime_filter: bytes) -> bool`
+Queues a `CMD_PICK_FILE` command (`[u32_le req_id][mime_filter]`) opening the native document
+picker (Android `ACTION_OPEN_DOCUMENT` / iOS `UIDocumentPickerViewController`).
+- Given `0 <= req_id <= 2147483647 and len(mime_filter) <= 128`
+- Returns `result == (old(app.cmd_count) < 256) and (result implies app.cmd_count == old(app.cmd_count) + 1) and (not result implies app.cmd_count == old(app.cmd_count))`
+
+### `mobile_app_export_file(app: MobileApp, filename: bytes, mime: bytes, content: bytes) -> bool`
+Queues a `CMD_EXPORT_FILE` command (`[filename\0mime\0content]`) launching the native document
+export/save sheet (Android `ACTION_CREATE_DOCUMENT` / iOS `UIDocumentPickerViewController`).
+- Given `len(filename) <= 128 and len(mime) <= 128 and len(content) <= 32768`
+- Returns `result == (old(app.cmd_count) < 256) and (result implies app.cmd_count == old(app.cmd_count) + 1) and (not result implies app.cmd_count == old(app.cmd_count))`
 
 ### `mobile_app_status_bar(app: MobileApp, dark: bool) -> bool`
 Queues a `CMD_STATUS_BAR` command switching Android/iOS status-bar chrome (`1` dark, `0` light).

@@ -33304,6 +33304,107 @@ Exercises lazy HWM zeroing and returns `0` on success.
             assert r_ok.stdout.decode().strip() == "PAVE_DESK_QOL_OK", r_ok.stdout
             assert json.loads((state_dir / "window.json").read_text(encoding="utf-8")) == {"w": 1024, "h": 720, "x": 40, "y": 80}
 
+    def test_pave_mobile_1_2_qol_nav_testing_and_dev_simulator(self) -> None:
+        """End-to-end test for Pave Mobile 1.2.0 QoL: nav stack, testing harness, Android/iOS shell updates, and live `terrane dev --mobile` phone-frame HTTP+TLV simulator."""
+        import base64
+        import socket
+        import urllib.request
+
+        # 1. Pure Only: alloc unit tests on ffi/pave_mobile (including nav + testing + new TLV commands)
+        r_t = run_cmd([self.terrane, "test", "plates/ffi/pave_mobile"], cwd=self.repo_root)
+        assert b"2/2 test suite(s) passed" in r_t.stdout, r_t.stdout
+
+        with tempfile.TemporaryDirectory(prefix="terrane_pave_mob_sim_") as td:
+            ws = Path(td)
+            plates_root = ws / "plates"
+            plates_root.mkdir()
+            for sub in ("std", "ext", "ffi"):
+                src_p = self.repo_root / "plates" / sub
+                dst_p = plates_root / sub
+                try:
+                    dst_p.symlink_to(src_p, target_is_directory=True)
+                except OSError:
+                    shutil.copytree(src_p, dst_p)
+
+            run_cmd([self.terrane, "init", "mob-sim", "--mobile", "--json"], cwd=ws)
+            mproj = ws / "mob-sim"
+            run_cmd([self.terrane, "verify", "."], cwd=mproj)
+            run_cmd([self.terrane, "test", "."], cwd=mproj)
+
+            # 2. Verify updated Android & iOS bundles include 1.2.0 TLV commands & safe-area/keyboard CSS vars
+            and_out = ws / "and_out"
+            ios_out = ws / "ios_out"
+            run_cmd([self.terrane, "bundle", ".", "--target", "android-arm64", "--no-verify", "-o", str(and_out)], cwd=mproj)
+            run_cmd([self.terrane, "bundle", ".", "--target", "ios-arm64", "--no-verify", "-o", str(ios_out)], cwd=mproj)
+            kt_src = next(and_out.rglob("MainActivity.kt")).read_text(encoding="utf-8")
+            sw_src = (ios_out / "Sources" / "PaveMobileViewController.swift").read_text(encoding="utf-8")
+            for needle in ("CMD_NOTIFY_SCHEDULE", "CMD_BADGE_SET", "CMD_PICK_FILE", "CMD_EXPORT_FILE", "--pave-kbd-height"):
+                assert needle in kt_src, f"missing {needle} in MainActivity.kt"
+                assert needle in sw_src, f"missing {needle} in PaveMobileViewController.swift"
+            assert "UIRefreshControl" in sw_src and "EV_REFRESH" in sw_src
+
+            # 3. Live `terrane dev . --mobile --port <free>` browser phone-frame simulator
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                s.bind(("127.0.0.1", 0))
+                port = s.getsockname()[1]
+
+            proc = subprocess.Popen(
+                [self.terrane, "dev", ".", "--mobile", "--port", str(port)],
+                cwd=mproj,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+            try:
+                base = f"http://127.0.0.1:{port}"
+                sim_html = ""
+                deadline = time.monotonic() + 20.0
+                while time.monotonic() < deadline:
+                    if proc.poll() is not None:
+                        out_b, err_b = proc.communicate(timeout=2)
+                        raise AssertionError(f"dev --mobile exited early ({proc.returncode}): {out_b!r} {err_b!r}")
+                    try:
+                        with urllib.request.urlopen(f"{base}/", timeout=1.0) as resp:
+                            sim_html = resp.read().decode("utf-8")
+                            break
+                    except Exception:
+                        time.sleep(0.1)
+                assert "Pave Mobile Simulator" in sim_html and "Pull Refresh" in sim_html and "Deep Link" in sim_html, sim_html[:200]
+
+                # Send MOBILE_EVENT_INIT (kind=1) -> expect CMD_LOAD_HTML with mob-sim & add-step
+                req_init = urllib.request.Request(f"{base}/event?kind=1", data=b"", method="POST")
+                with urllib.request.urlopen(req_init, timeout=5.0) as resp:
+                    b64_init = resp.read().decode("utf-8").strip()
+                raw_init = base64.b64decode(b64_init)
+                cnt = struct.unpack_from("<I", raw_init, 0)[0]
+                assert cnt >= 2, f"expected >=2 init commands, got {cnt}"
+                tag0, ln0 = struct.unpack_from("<BI", raw_init, 4)
+                assert tag0 == 1, f"expected CMD_LOAD_HTML (1), got {tag0}"
+                html0 = raw_init[9 : 9 + ln0].decode("utf-8")
+                assert "mob-sim" in html0 and 'pave-action="add-step"' in html0
+
+                # Send MOBILE_EVENT_ACTION (kind=2) with ## Models StepInput form payload
+                req_act = urllib.request.Request(
+                    f"{base}/event?kind=2",
+                    data=b"add-step?label=MobileBoost&delta=7",
+                    method="POST",
+                )
+                with urllib.request.urlopen(req_act, timeout=5.0) as resp:
+                    b64_act = resp.read().decode("utf-8").strip()
+                raw_act = base64.b64decode(b64_act)
+                assert b"MobileBoost" in raw_act and b"\\u003cstrong\\u003e7\\u003c/strong\\u003e" in raw_act, raw_act
+                assert raw_act.endswith(b"\x03\x01\x00\x00\x00\x04"), raw_act[-16:]
+
+                # Clean stop via POST /__sim/stop
+                req_stop = urllib.request.Request(f"{base}/__sim/stop", data=b"", method="POST")
+                with urllib.request.urlopen(req_stop, timeout=5.0) as resp:
+                    assert resp.read().decode("utf-8").strip() == "stopped"
+                rc = proc.wait(timeout=10.0)
+                assert rc == 0, f"expected clean exit 0 from dev --mobile, got {rc}"
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait(timeout=5.0)
+
     def test_ext_http_tls_app_and_auto_gzip(self) -> None:
         """Suite #160: Kestrel-grade ext/http/tls_app (TLS 1.3 ALPN h2 + http/1.1 + Alt-Svc h3),
         ext/http/app res_html_auto_gzip, serve_app_listener_with_timeouts idle eviction, and
@@ -34192,6 +34293,7 @@ Exercises lazy HWM zeroing and returns `0` on success.
             self.test_pave_v1_1_guard_router_and_dom_assertions,
             self.test_pave_v1_2_web_qol_extractors_uploads_and_jobs,
             self.test_pave_desktop_1_2_qol_state_single_instance_and_models,
+            self.test_pave_mobile_1_2_qol_nav_testing_and_dev_simulator,
             self.test_ext_http_tls_app_and_auto_gzip,
             self.test_slipform_v1_1_batteries_media_and_preview_server,
             self.test_weir_v1_1_dlq_replay_dedup_hmac_and_ops_ui,

@@ -1,0 +1,291 @@
+; Pure, Z3-verified Pave Mobile TLV command-buffer runtime (core codecs, events & view swaps).
+(module ffi/pave_mobile/app
+  (use std/alloc/str_buf as sb)
+  (use std/crypto/encoding as enc)
+  (use std/html/builder as hb)
+  (use ext/pave/webview as pwv)
+
+  (const MOBILE_EVENT_NONE i64 0)
+  (const MOBILE_EVENT_INIT i64 1)
+  (const MOBILE_EVENT_ACTION i64 2)
+  (const MOBILE_EVENT_RESUME i64 3)
+  (const MOBILE_EVENT_PAUSE i64 4)
+  (const MOBILE_EVENT_BACK i64 5)
+  (const MOBILE_EVENT_THEME_DARK i64 6)
+  (const MOBILE_EVENT_THEME_LIGHT i64 7)
+  (const MOBILE_EVENT_DEEP_LINK i64 8)
+  (const MOBILE_EVENT_BIOMETRIC_OK i64 9)
+  (const MOBILE_EVENT_BIOMETRIC_FAIL i64 10)
+  (const MOBILE_EVENT_PERM_DENIED i64 11)
+  (const MOBILE_EVENT_ORIENTATION i64 12)
+  (const MOBILE_EVENT_CONNECTIVITY i64 13)
+  (const MOBILE_EVENT_SENSOR i64 14)
+  (const MOBILE_EVENT_LOCATION i64 15)
+  (const MOBILE_EVENT_MEDIA_RESULT i64 16)
+  (const MOBILE_EVENT_SECURE_VALUE i64 17)
+  (const MOBILE_EVENT_REFRESH i64 18)
+  (const MOBILE_EVENT_INSETS i64 19)
+
+  (const CMD_LOAD_HTML i64 1)
+  (const CMD_EVAL_JS i64 2)
+  (const CMD_HAPTIC i64 3)
+  (const CMD_SHARE i64 4)
+  (const CMD_NOTIFY i64 5)
+  (const CMD_OPEN_URL i64 6)
+  (const CMD_STATUS_BAR i64 7)
+  (const CMD_SECURE_SET i64 8)
+  (const CMD_BIOMETRIC_AUTH i64 9)
+  (const CMD_SECURE_GET i64 10)
+  (const CMD_SECURE_DELETE i64 11)
+  (const CMD_LOCK_ORIENTATION i64 12)
+  (const CMD_KEEP_AWAKE i64 13)
+  (const CMD_TORCH i64 14)
+  (const CMD_CLIPBOARD_SET i64 15)
+  (const CMD_SENSOR_START i64 16)
+  (const CMD_SENSOR_STOP i64 17)
+  (const CMD_LOCATION_ONCE i64 18)
+  (const CMD_CAMERA_CAPTURE i64 19)
+  (const CMD_PICK_PHOTO i64 20)
+  (const CMD_NOTIFY_SCHEDULE i64 21)
+  (const CMD_BADGE_SET i64 22)
+  (const CMD_PICK_FILE i64 23)
+  (const CMD_EXPORT_FILE i64 24)
+
+  (const HAPTIC_LIGHT i64 1)
+  (const HAPTIC_MEDIUM i64 2)
+  (const HAPTIC_HEAVY i64 3)
+  (const HAPTIC_SUCCESS i64 4)
+  (const HAPTIC_ERROR i64 5)
+
+  (struct MobileEvent
+    (field kind i64)
+    (field data bytes))
+
+  (struct MobileApp
+    (field cmd_buf sb::StrBuf)
+    (field cmd_count i64)
+    (field is_dark bool))
+
+  (fn read_u32_le
+    (params (ref src bytes) (val off i64))
+    (eff)
+    (req (and (ge off 0) (le (add off 4) (len src))))
+    (ens (and (ge result 0) (le result 4294967295)))
+    (ret i64)
+    (body
+      (let b0 (load_u8 src off))
+      (let b1 (load_u8 src (add off 1)))
+      (let b2 (load_u8 src (add off 2)))
+      (let b3 (load_u8 src (add off 3)))
+      (ret (bor (bor b0 (shl b1 8)) (bor (shl b2 16) (shl b3 24))))))
+
+  (fn has_nul_byte
+    (params (ref s bytes))
+    (eff)
+    (req (le (len s) 4096))
+    (ret bool)
+    (body
+      (let n (len s))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (if (eq (load_u8 s i) 0) (then (ret true)))
+        (set i (add i 1)))
+      (ret false)))
+
+  (fn slice_copy
+    (params (ref src bytes) (val start i64) (val count i64))
+    (eff alloc)
+    (req (and (ge start 0) (ge count 0) (le (add start count) (len src)) (le count 349528)))
+    (ens (eq (len result) count))
+    (ret bytes)
+    (body
+      (let out (alloc_bytes count))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i count))) (decreases (sub count i)) (lt i count)
+        (store_u8 out i (load_u8 src (add start i)))
+        (set i (add i 1)))
+      (ret out)))
+
+  (fn push_cmd
+    (params (mut app MobileApp) (val tag i64) (ref payload bytes))
+    (eff alloc)
+    (req (and (ge (get app cmd_count) 0) (le (get app cmd_count) 256) (ge tag 1) (le tag 255) (le (len payload) 65535)))
+    (ens (and (eq result (lt (old (get app cmd_count)) 256)) (implies result (eq (get app cmd_count) (add (old (get app cmd_count)) 1))) (implies (not result) (eq (get app cmd_count) (old (get app cmd_count)))) (le (get app cmd_count) 256)))
+    (ret bool)
+    (body
+      (let cur_c (get app cmd_count))
+      (if (ge cur_c 256) (then (ret false)))
+      (let b (get app cmd_buf))
+      (do (call sb::str_buf_push_u8 b tag))
+      (do (call sb::str_buf_push_u32_bytes b payload))
+      (set_field app cmd_count (add cur_c 1))
+      (ret true)))
+
+  (fn push_pair_cmd
+    (params (mut app MobileApp) (val tag i64) (ref first bytes) (ref second bytes))
+    (eff alloc)
+    (req (and (ge (get app cmd_count) 0) (le (get app cmd_count) 256) (ge tag 1) (le tag 255) (le (len first) 256) (le (len second) 4096)))
+    (ens (and (eq result (lt (old (get app cmd_count)) 256)) (implies result (eq (get app cmd_count) (add (old (get app cmd_count)) 1))) (implies (not result) (eq (get app cmd_count) (old (get app cmd_count)))) (le (get app cmd_count) 256)))
+    (ret bool)
+    (body
+      (let cur_c (get app cmd_count))
+      (if (ge cur_c 256) (then (ret false)))
+      (let total (add (len first) (add 1 (len second))))
+      (let b (get app cmd_buf))
+      (do (call sb::str_buf_push_u8 b tag))
+      (do (call sb::str_buf_push_u32_le b total))
+      (do (call sb::str_buf_push_bytes b first))
+      (do (call sb::str_buf_push_u8 b 0))
+      (do (call sb::str_buf_push_bytes b second))
+      (set_field app cmd_count (add cur_c 1))
+      (ret true)))
+
+  (fn mobile_app_bridge_script
+    (params)
+    (eff alloc)
+    (ens (ge (len result) 256))
+    (ret bytes)
+    (body (ret (call pwv::webview_bridge_js))))
+
+  (fn mobile_app_runtime_tags
+    (params)
+    (eff alloc)
+    (ens (ge (len result) 512))
+    (ret bytes)
+    (body (ret (call pwv::webview_runtime_tags))))
+
+  (fn mobile_event_encode
+    (params (val kind i64) (ref payload bytes))
+    (eff alloc)
+    (req (and (ge kind 0) (le kind 255) (le (len payload) 65535)))
+    (ens (eq (len result) (add (len payload) 5)))
+    (ret bytes)
+    (body
+      (let n (len payload))
+      (let out (alloc_bytes (add n 5)))
+      (store_u8 out 0 kind)
+      (store_u8 out 1 (band n 255))
+      (store_u8 out 2 (band (shr n 8) 255))
+      (store_u8 out 3 (band (shr n 16) 255))
+      (store_u8 out 4 0)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (store_u8 out (add i 5) (load_u8 payload i))
+        (set i (add i 1)))
+      (ret out)))
+
+  (fn mobile_event_decode
+    (params (ref raw bytes))
+    (eff alloc)
+    (req (le (len raw) 65540))
+    (ret MobileEvent)
+    (body
+      (let n (len raw))
+      (if (lt n 5)
+        (then (ret (new MobileEvent MOBILE_EVENT_NONE ""))))
+      (let kind (load_u8 raw 0))
+      (let plen (call read_u32_le raw 1))
+      (if (or (gt plen 65535) (gt (add 5 plen) n))
+        (then (ret (new MobileEvent MOBILE_EVENT_NONE ""))))
+      (let out (call slice_copy raw 5 plen))
+      (ret (new MobileEvent kind out))))
+
+  (fn mobile_event_kind
+    (params (ref ev MobileEvent))
+    (eff)
+    (ens (and (ge result 0) (le result 255)))
+    (ret i64)
+    (body
+      (let k (get ev kind))
+      (if (or (lt k 0) (gt k 255)) (then (ret 0)))
+      (ret k)))
+
+  (fn mobile_event_data
+    (params (ref ev MobileEvent))
+    (eff)
+    (ret bytes)
+    (body (ret (get ev data))))
+
+  (fn mobile_event_action_name
+    (params (ref ev MobileEvent))
+    (eff alloc)
+    (ret bytes)
+    (body (ret (call pwv::webview_action_name (get ev data)))))
+
+  (fn mobile_event_action_payload
+    (params (ref ev MobileEvent))
+    (eff alloc)
+    (ret bytes)
+    (body (ret (call pwv::webview_action_payload (get ev data)))))
+
+  (fn mobile_stdio_decode_line
+    (params (ref line bytes))
+    (eff alloc)
+    (req (le (len line) 349528))
+    (ret MobileEvent)
+    (body
+      (let_mut end (len line))
+      (let_mut trimming true)
+      (while (inv (and (ge end 0) (le end (len line)))) (decreases (add end (select trimming 1 0))) (and trimming (gt end 0))
+        (let ch (load_u8 line (sub end 1)))
+        (if (or (eq ch 10) (eq ch 13) (eq ch 32) (eq ch 9))
+          (then (set end (sub end 1)))
+          (else (set trimming false))))
+      (if (eq end 0)
+        (then (ret (new MobileEvent MOBILE_EVENT_NONE ""))))
+      (let trimmed (call slice_copy line 0 end))
+      (if (not (call enc::b64_is_valid trimmed))
+        (then (ret (new MobileEvent MOBILE_EVENT_NONE ""))))
+      (let raw (call enc::b64_decode trimmed))
+      (if (gt (len raw) 65540)
+        (then (ret (new MobileEvent MOBILE_EVENT_NONE ""))))
+      (ret (call mobile_event_decode raw))))
+
+  (fn mobile_stdio_encode_line
+    (params (ref batch bytes))
+    (eff alloc)
+    (req (le (len batch) 262144))
+    (ens (and (ge (len result) 1) (le (len result) 349528)))
+    (ret bytes)
+    (body
+      (let encoded (call enc::b64_encode batch))
+      (let b (call sb::str_buf_new 1024))
+      (do (call sb::str_buf_push_bytes b encoded))
+      (do (call sb::str_buf_push_u8 b 10))
+      (let out (call sb::str_buf_finish b))
+      (if (or (lt (len out) 1) (gt (len out) 349528)) (then (ret "\n")))
+      (ret out)))
+
+  (fn mobile_app_new
+    (params)
+    (eff alloc)
+    (ens (and (eq (get result cmd_count) 0) (eq (get result is_dark) false)))
+    (ret MobileApp)
+    (body
+      (let b (call sb::str_buf_new 1024))
+      (ret (new MobileApp b 0 false))))
+
+  (fn mobile_app_is_dark
+    (params (ref app MobileApp))
+    (eff)
+    (ens (eq result (get app is_dark)))
+    (ret bool)
+    (body (ret (get app is_dark))))
+
+  (fn mobile_app_set_dark
+    (params (mut app MobileApp) (val dark bool))
+    (eff)
+    (ens (eq (get app is_dark) dark))
+    (ret unit)
+    (body
+      (set_field app is_dark dark)
+      (ret unit)))
+
+  (fn mobile_app_pending_count
+    (params (ref app MobileApp))
+    (eff)
+    (req (and (ge (get app cmd_count) 0) (le (get app cmd_count) 256)))
+    (ens (and (eq result (get app cmd_count)) (ge result 0) (le result 256)))
+    (ret i64)
+    (body (ret (get app cmd_count))))
+)
