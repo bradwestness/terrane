@@ -1,0 +1,397 @@
+; Opt-in StrataDB Connect / HTTP-JSON Change Feed source & document sink connector (`ext/weir/conn_stratadb`).
+(module ext/weir/conn_stratadb
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/json/builder as jb)
+  (use std/json/parser as jp)
+  (use std/time/clock as clk)
+  (use std/crypto/encoding as enc)
+  (use std/crypto/rand as rng)
+  (use ext/http/client as hcli)
+  (use ext/weir/envelope as env)
+
+  (struct StrataDbConnConfig
+    (field base_url bytes)
+    (field namespace bytes)
+    (field keyspace bytes)
+    (field consumer_group bytes)
+    (field key_prefix bytes)
+    (field bearer_token bytes)
+    (field from_beginning bool)
+    (field max_items i64)
+    (field wait_ms i64)
+    (field timeout_ms i64))
+
+  (fn trim_slash
+    (params (ref url bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let_mut end (len url))
+      (while (inv (and (ge end 0) (le end (len url)))) (decreases end)
+        (and (gt end 0) (eq (load_u8 url (sub end 1)) 47))
+        (set end (sub end 1)))
+      (ret (subslice_bytes url 0 end))))
+
+  (fn stratadb_config_new
+    (params (ref base_url bytes) (ref namespace bytes) (ref keyspace bytes) (ref consumer_group bytes))
+    (eff alloc)
+    (ens (and (eq (get result max_items) 32) (eq (get result wait_ms) 200) (eq (get result timeout_ms) 5000)))
+    (ret StrataDbConnConfig)
+    (body
+      (let url (call trim_slash base_url))
+      (let ns (select (gt (len namespace) 0) namespace "default"))
+      (let ks (select (gt (len keyspace) 0) keyspace "default"))
+      (let cg (select (gt (len consumer_group) 0) consumer_group "weir"))
+      (ret (new StrataDbConnConfig url ns ks cg "" "" true 32 200 5000))))
+
+  (fn stratadb_config_with_bearer
+    (params (ref cfg StrataDbConnConfig) (ref token bytes))
+    (eff alloc)
+    (ens (eq (len (get result bearer_token)) (len token)))
+    (ret StrataDbConnConfig)
+    (body
+      (ret (new StrataDbConnConfig (get cfg base_url) (get cfg namespace) (get cfg keyspace)
+        (get cfg consumer_group) (get cfg key_prefix) token (get cfg from_beginning)
+        (get cfg max_items) (get cfg wait_ms) (get cfg timeout_ms)))))
+
+  (fn stratadb_config_with_prefix
+    (params (ref cfg StrataDbConnConfig) (ref key_prefix bytes))
+    (eff alloc)
+    (ens (eq (len (get result key_prefix)) (len key_prefix)))
+    (ret StrataDbConnConfig)
+    (body
+      (ret (new StrataDbConnConfig (get cfg base_url) (get cfg namespace) (get cfg keyspace)
+        (get cfg consumer_group) key_prefix (get cfg bearer_token) (get cfg from_beginning)
+        (get cfg max_items) (get cfg wait_ms) (get cfg timeout_ms)))))
+
+  (fn stratadb_config_with_poll
+    (params (ref cfg StrataDbConnConfig) (val from_beginning bool) (val max_items i64)
+            (val wait_ms i64) (val timeout_ms i64))
+    (eff alloc)
+    (ens (and (ge (get result max_items) 1) (le (get result max_items) 1024)
+              (ge (get result wait_ms) 10) (le (get result wait_ms) 5000)
+              (ge (get result timeout_ms) 100) (le (get result timeout_ms) 60000)))
+    (ret StrataDbConnConfig)
+    (body
+      (let mi (select (lt max_items 1) 1 (select (gt max_items 1024) 1024 max_items)))
+      (let wm (select (lt wait_ms 10) 10 (select (gt wait_ms 5000) 5000 wait_ms)))
+      (let tm (select (lt timeout_ms 100) 100 (select (gt timeout_ms 60000) 60000 timeout_ms)))
+      (ret (new StrataDbConnConfig (get cfg base_url) (get cfg namespace) (get cfg keyspace)
+        (get cfg consumer_group) (get cfg key_prefix) (get cfg bearer_token)
+        from_beginning mi wm tm))))
+
+  (fn push_ks_field
+    (params (mut j jb::JsonBuilder) (ref cfg StrataDbConnConfig))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call jb::json_key j "keyspace"))
+      (do (call jb::json_begin_object j))
+      (do (call jb::json_field_str j "namespace" (get cfg namespace)))
+      (do (call jb::json_field_str j "keyspace" (get cfg keyspace)))
+      (do (call jb::json_end_object j))
+      (ret unit)))
+
+  (fn stratadb_build_ensure_consumer_body
+    (params (ref cfg StrataDbConnConfig))
+    (eff alloc)
+    (ens (ge (len result) 2))
+    (ret bytes)
+    (body
+      (let j (call jb::json_new 160))
+      (do (call jb::json_begin_object j))
+      (do (call push_ks_field j cfg))
+      (do (call jb::json_field_str j "consumer_group" (get cfg consumer_group)))
+      (do (call jb::json_field_str j "principal" "weir"))
+      (do (call jb::json_end_object j))
+      (let out (call jb::json_finish j))
+      (if (lt (len out) 2) (then (ret "{}")))
+      (ret out)))
+
+  (fn stratadb_build_subscribe_body
+    (params (ref cfg StrataDbConnConfig) (val use_checkpoint bool))
+    (eff alloc)
+    (ens (ge (len result) 2))
+    (ret bytes)
+    (body
+      (let j (call jb::json_new 192))
+      (do (call jb::json_begin_object j))
+      (do (call push_ks_field j cfg))
+      (do (call jb::json_field_str j "consumer_group" (get cfg consumer_group)))
+      (if use_checkpoint
+        (then (do (call jb::json_field_bool j "from_checkpoint" true)))
+        (else
+          (if (get cfg from_beginning)
+            (then (do (call jb::json_field_bool j "from_beginning" true)))
+            (else (do (call jb::json_field_bool j "from_latest" true))))))
+      (do (call jb::json_field_i64 j "max_items" (get cfg max_items)))
+      (do (call jb::json_field_i64 j "wait_ms" (get cfg wait_ms)))
+      (do (call jb::json_end_object j))
+      (let out (call jb::json_finish j))
+      (if (lt (len out) 2) (then (ret "{}")))
+      (ret out)))
+
+  (fn stratadb_build_checkpoint_body
+    (params (ref cfg StrataDbConnConfig) (ref safe_cursors_raw bytes))
+    (eff alloc)
+    (ens (ge (len result) 2))
+    (ret bytes)
+    (body
+      (let valid_arr (and (gt (len safe_cursors_raw) 0)
+                          (call jp::validate safe_cursors_raw)
+                          (eq (call jp::value_kind safe_cursors_raw 0 (len safe_cursors_raw)) jp::JSON_ARRAY)))
+      (let curs (select valid_arr safe_cursors_raw "[]"))
+      (let j (call jb::json_new 192))
+      (do (call jb::json_begin_object j))
+      (do (call push_ks_field j cfg))
+      (do (call jb::json_field_str j "consumer_group" (get cfg consumer_group)))
+      (do (call jb::json_key j "cursors"))
+      (do (call jb::json_raw j curs))
+      (do (call jb::json_end_object j))
+      (let out (call jb::json_finish j))
+      (if (lt (len out) 2) (then (ret "{}")))
+      (ret out)))
+
+  (fn is_valid_json_array
+    (params (ref s bytes))
+    (eff alloc)
+    (ret bool)
+    (body
+      (let n (len s))
+      (if (lt n 2) (then (ret false)))
+      (if (not (call jp::validate s)) (then (ret false)))
+      (ret (eq (call jp::value_kind s 0 n) jp::JSON_ARRAY))))
+
+  (fn stratadb_build_put_body
+    (params (ref cfg StrataDbConnConfig) (ref out_key bytes) (ref out_payload bytes) (ref idem_key bytes))
+    (eff alloc)
+    (ens (ge (len result) 2))
+    (ret bytes)
+    (body
+      (let j (call jb::json_new 256))
+      (do (call jb::json_begin_object j))
+      (do (call push_ks_field j cfg))
+      (do (call jb::json_key j "key"))
+      (if (call is_valid_json_array out_key)
+        (then (do (call jb::json_raw j out_key)))
+        (else
+          (let k (select (gt (len out_key) 0) out_key (select (gt (len idem_key) 0) idem_key "event")))
+          (do (call jb::json_begin_array j))
+          (if (gt (len (get cfg key_prefix)) 0)
+            (then (do (call jb::json_str j (get cfg key_prefix)))))
+          (do (call jb::json_str j k))
+          (do (call jb::json_end_array j))))
+      (do (call jb::json_key j "json"))
+      (if (and (gt (len out_payload) 0) (call jp::validate out_payload))
+        (then (do (call jb::json_raw j out_payload)))
+        (else
+          (do (call jb::json_begin_object j))
+          (do (call jb::json_field_str j "raw" out_payload))
+          (do (call jb::json_end_object j))))
+      (if (gt (len idem_key) 0)
+        (then (do (call jb::json_field_str j "idempotency_key" idem_key))))
+      (do (call jb::json_end_object j))
+      (let out (call jb::json_finish j))
+      (if (lt (len out) 2) (then (ret "{}")))
+      (ret out)))
+
+  (fn generate_uuid_v7
+    (params)
+    (eff alloc clock rng)
+    (ens (eq (len result) 36))
+    (ret bytes)
+    (body
+      (let ms (call clk::now_ms))
+      (let rnd (call rng::random_bytes 10))
+      (let raw (alloc_bytes 16))
+      (store_u8 raw 0 (band (shr_u ms 40) 255))
+      (store_u8 raw 1 (band (shr_u ms 32) 255))
+      (store_u8 raw 2 (band (shr_u ms 24) 255))
+      (store_u8 raw 3 (band (shr_u ms 16) 255))
+      (store_u8 raw 4 (band (shr_u ms 8) 255))
+      (store_u8 raw 5 (band ms 255))
+      (let r0 (select (gt (len rnd) 0) (load_u8 rnd 0) 0))
+      (let r1 (select (gt (len rnd) 1) (load_u8 rnd 1) 0))
+      (let r2 (select (gt (len rnd) 2) (load_u8 rnd 2) 0))
+      (store_u8 raw 6 (bor 112 (band r0 15)))
+      (store_u8 raw 7 r1)
+      (store_u8 raw 8 (bor 128 (band r2 63)))
+      (let_mut i 3)
+      (while (inv (and (ge i 3) (le i 10))) (decreases (sub 10 i)) (lt i 10)
+        (let rb (select (lt i (len rnd)) (load_u8 rnd i) 0))
+        (store_u8 raw (add i 6) rb)
+        (set i (add i 1)))
+      (let hx (call enc::hex_encode raw))
+      (let out (alloc_bytes 36))
+      (if (ge (len hx) 32)
+        (then
+          (copy_bytes out 0 hx 0 8)
+          (store_u8 out 8 45)
+          (copy_bytes out 9 hx 8 4)
+          (store_u8 out 13 45)
+          (copy_bytes out 14 hx 12 4)
+          (store_u8 out 18 45)
+          (copy_bytes out 19 hx 16 4)
+          (store_u8 out 23 45)
+          (copy_bytes out 24 hx 20 12)))
+      (ret out)))
+
+  (fn strata_rpc_post
+    (params (ref cfg StrataDbConnConfig) (ref path bytes) (ref body bytes))
+    (eff alloc clock fs net rng)
+    (ret hcli::ClientResult)
+    (body
+      (let c0 (call hcli::client_new (get cfg base_url)))
+      (let c1 (call hcli::client_with_timeouts c0 (get cfg timeout_ms) (get cfg timeout_ms)))
+      (let c2 (call hcli::client_with_http2 c1 false))
+      (let c3 (call hcli::client_with_retry c2 1 25 100 false))
+      (let hdrs "Content-Type: application/json\r\nAccept: application/json")
+      (if (gt (len (get cfg bearer_token)) 0)
+        (then
+          (let c4 (call hcli::client_with_bearer c3 (get cfg bearer_token)))
+          (ret (call hcli::client_send c4 "POST" path hdrs body))))
+      (ret (call hcli::client_send c3 "POST" path hdrs body))))
+
+  (fn make_channel_name
+    (params (ref cfg StrataDbConnConfig))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let b (call sb::str_buf_new 64))
+      (do (call sb::str_buf_push_bytes b (get cfg namespace)))
+      (do (call sb::str_buf_push_u8 b 47))
+      (do (call sb::str_buf_push_bytes b (get cfg keyspace)))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn build_change_headers
+    (params (ref item_json bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len item_json))
+      (let kind (call jp::get_string_or item_json "kind" "upsert"))
+      (let cur_raw (call jp::get_raw_at item_json 0 n "cursor" "{}"))
+      (let pid (call jp::get_string_or cur_raw "partition_id" ""))
+      (let pos (call jp::get_i64_or cur_raw "position" 0))
+      (let hb (call sb::str_buf_new 96))
+      (do (call sb::str_buf_push_bytes hb "strata_kind="))
+      (do (call sb::str_buf_push_bytes hb kind))
+      (if (gt (len pid) 0)
+        (then
+          (do (call sb::str_buf_push_bytes hb "\npartition_id="))
+          (do (call sb::str_buf_push_bytes hb pid))))
+      (do (call sb::str_buf_push_bytes hb "\nposition="))
+      (do (call sb::str_buf_push_i64 hb pos))
+      (ret (call sb::str_buf_finish hb))))
+
+  (fn ingest_subscribe_items
+    (params (val ingest env::IngestFn) (ref cfg StrataDbConnConfig) (ref signal_id bytes)
+            (ref resp_body bytes))
+    (eff alloc async clock fs io net rng)
+    (ret i64)
+    (body
+      (let n (len resp_body))
+      (if (or (eq n 0) (not (call jp::validate resp_body))) (then (ret env::STEP_TRANSIENT)))
+      (let items_raw (call jp::get_raw_at resp_body 0 n "items" "[]"))
+      (let in_len (len items_raw))
+      (let cnt (call jp::array_len items_raw 0 in_len))
+      (if (le cnt 0) (then (ret 0)))
+      (let chan (call make_channel_name cfg))
+      (let span (alloc 2))
+      (let_mut i 0)
+      (let_mut delivered 0)
+      (while (inv (and (ge i 0) (le i cnt) (ge delivered 0) (le delivered i))) (decreases (sub cnt i)) (lt i cnt)
+        (let found (call jp::array_get_span items_raw 0 in_len i span))
+        (if (eq found 1)
+          (then
+            (let s (load span 0))
+            (let e (load span 1))
+            (if (and (ge s 0) (lt s e) (le e in_len))
+              (then
+                (let item_json (subslice_bytes items_raw s (sub e s)))
+                (let typ (call jp::get_string_or item_json "type" ""))
+                (if (call cur::bytes_eq typ "change")
+                  (then
+                    (let key_raw (call jp::get_raw_at item_json 0 (len item_json) "key" ""))
+                    (let enc_key (call jp::get_string_or item_json "encoded_key" ""))
+                    (let ev_key (select (gt (len key_raw) 0) key_raw enc_key))
+                    (let hdrs (call build_change_headers item_json))
+                    (let ev (call env::envelope_new signal_id env::SRC_STRATADB chan ev_key "" 1 hdrs item_json (call clk::now_ms)))
+                    (let routed (call_fn ingest ev))
+                    (if (lt routed 0) (then (ret env::STEP_TRANSIENT)))
+                    (set delivered (add delivered 1))))))))
+        (set i (add i 1)))
+      (ret delivered)))
+
+  (fn stratadb_poll_step
+    (params (val ingest env::IngestFn) (ref cfg StrataDbConnConfig)
+            (ref signal_id bytes) (mut ensured buf))
+    (eff alloc async clock fs io net rng)
+    (ret i64)
+    (body
+      (let _sk (call env::source_kind_name env::SRC_STRATADB))
+      (if (and (gt (len ensured) 0) (eq (load ensured 0) 0))
+        (then
+          (let ec_body (call stratadb_build_ensure_consumer_body cfg))
+          (let ec_res (call strata_rpc_post cfg "/strata.v1.StrataAdmin/EnsureConsumer" ec_body))
+          (if (or (not (get ec_res ok)) (and (ne (get ec_res status) 200) (ne (get ec_res status) 409)))
+            (then (ret env::STEP_TRANSIENT)))
+          (store ensured 0 1)))
+      (let sub_body (call stratadb_build_subscribe_body cfg true))
+      (let_mut sub_res (call strata_rpc_post cfg "/strata.v1.StrataFeed/Subscribe" sub_body))
+      (if (and (get sub_res ok) (or (eq (get sub_res status) 400) (eq (get sub_res status) 404)))
+        (then
+          (let fb_body (call stratadb_build_subscribe_body cfg false))
+          (set sub_res (call strata_rpc_post cfg "/strata.v1.StrataFeed/Subscribe" fb_body))))
+      (if (or (not (get sub_res ok)) (ne (get sub_res status) 200))
+        (then
+          (if (gt (len ensured) 0) (then (store ensured 0 0)))
+          (ret env::STEP_TRANSIENT)))
+      (let resp_body (get sub_res body))
+      (let delivered (call ingest_subscribe_items ingest cfg signal_id resp_body))
+      (if (lt delivered 0) (then (ret env::STEP_TRANSIENT)))
+      (if (gt delivered 0)
+        (then
+          (let curs_raw (call jp::get_raw_at resp_body 0 (len resp_body) "safe_cursors" "[]"))
+          (if (gt (call jp::array_len curs_raw 0 (len curs_raw)) 0)
+            (then
+              (let cp_body (call stratadb_build_checkpoint_body cfg curs_raw))
+              (let _cp (call strata_rpc_post cfg "/strata.v1.StrataFeed/Checkpoint" cp_body))))))
+      (ret delivered)))
+
+  (fn stratadb_source_poll
+    (params (val ingest env::IngestFn) (ref cfg StrataDbConnConfig) (ref signal_id bytes))
+    (eff alloc async clock fs io net rng)
+    (ret env::SourcePollFn)
+    (body
+      (let ensured (alloc 1))
+      (store ensured 0 0)
+      (ret (lambda env::SourcePollFn
+             (cap (ingest env::IngestFn) (cfg StrataDbConnConfig)
+                  (signal_id bytes) (ensured buf))
+             (params)
+             (ret (call stratadb_poll_step ingest cfg signal_id ensured))))))
+
+  (fn stratadb_sink_once
+    (params (ref cfg StrataDbConnConfig) (ref r env::RouteResult))
+    (eff alloc clock fs net rng)
+    (ret i64)
+    (body
+      (let _k (call env::sink_kind_name env::SINK_STRATADB))
+      (let idem (call generate_uuid_v7))
+      (let body (call stratadb_build_put_body cfg (get r out_key) (get r out_payload) idem))
+      (let res (call strata_rpc_post cfg "/strata.v1.StrataData/Put" body))
+      (if (and (get res ok) (eq (get res status) 200)) (then (ret 0)))
+      (ret -1)))
+
+  (fn stratadb_sink_write
+    (params (ref cfg StrataDbConnConfig))
+    (eff alloc async clock fs io net rng)
+    (ret env::SinkWriteFn)
+    (body
+      (ret (lambda env::SinkWriteFn
+             (cap (cfg StrataDbConnConfig))
+             (params (val r env::RouteResult))
+             (ret (call stratadb_sink_once cfg r))))))
+)
