@@ -5,10 +5,6 @@ Forward-looking priorities for **Terrane** — 100% self-hosted across Linux (`x
 Terrane `1.0` is live with frozen core IR, VerifiedMark binding, `std/` API, CLI, and MCP contracts. Completed work lives in [CHANGELOG.md](CHANGELOG.md).
 
 ## Now — Weir 1.2.0 QoL Batteries
-- **Weir 1.2.0 Testing, Durable DLQ & Flow Batteries:**
-  - Zero-socket deterministic in-memory `ext/weir/testing` harness (`WeirTestHarness`: inject events, trip/recover sinks, advance virtual clock, assert routing/DLQ/conservation).
-  - Pluggable crash-surviving DLQ + automatic stock checkpointing (`ext/weir/persist` over `ext/sqlite` with poison-pill attempt caps & startup restore).
-  - Flow semantics batteries: conservation-preserving micro-batch sink accumulator (`ext/weir/batch`), material delay / scheduled retry queue & per-key token-bucket rate limiter (`ext/weir/delay`), and IANA timezone-aware DST-safe cron (`weir_host_spawn_cron_tz` via `ext/time/zone`).
 - **Weir 1.2.0 Ops Console v2 & Modernized `terrane init --weir`:**
   - Admin-token-protected live ops mutations (`POST /api/workers/:name/{pause,resume}`, `POST /api/valves/:id/override`, `POST /api/sinks/:id/reset-breaker`, `POST /api/dlq/:id/discard`, `POST /api/inject`).
   - Upgraded `ext/weir/ui`: live color-coded inline SVG topology directly on `/` (zero external Mermaid JS), interactive DLQ inspector table with per-row Replay & Discard, "Send Test Event" panel, and multi-curve `/simulate` (constant, step burst, ramp, sine wave, sink-outage window, A/B damping diff).

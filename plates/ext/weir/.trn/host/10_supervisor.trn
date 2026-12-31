@@ -250,6 +250,34 @@
         (ret (call_fn on_tick))))
       (ret (call weir_host_spawn_source h name signal_id env::SRC_CRON channel policy wrapped))))
 
+  (fn weir_host_spawn_cron_tz
+    (params (ref h WeirHost) (ref name bytes) (ref signal_id bytes) (ref channel bytes)
+            (ref expr cron::CronExpr) (ref tz_id bytes) (ref policy env::WorkerPolicy) (val on_tick env::SourcePollFn))
+    (eff alloc async clock fs io net rng)
+    (ens (and (ge result -1) (lt result MAX_WORKERS)))
+    (ret i64)
+    (body
+      (if (not (call cron::cron_is_valid expr)) (then (ret -1)))
+      (let probe (call cron::cron_next_after_tz expr tz_id 1700000000))
+      (if (lt probe 0) (then (ret -1)))
+      (let tok (get h cancel))
+      (let wrapped (lambda env::SourcePollFn (cap (on_tick env::SourcePollFn) (tok wk::CancelToken) (expr cron::CronExpr) (tz_id bytes)) (params)
+        (let now_s0 (div (call clk::now_ms) 1000))
+        (let now_s (select (lt now_s0 0) 0 (select (gt now_s0 4000000000) 4000000000 now_s0)))
+        (let nxt0 (call cron::cron_next_after_tz expr tz_id now_s))
+        (if (lt nxt0 0) (then (ret env::STEP_FATAL)))
+        (let_mut wait_ms 0)
+        (if (gt nxt0 now_s)
+          (then
+            (let wait_s (sub nxt0 now_s))
+            (if (le wait_s 3600)
+              (then (set wait_ms (mul wait_s 1000)))
+              (else (set wait_ms 3600000)))))
+        (if (gt wait_ms 0)
+          (then (if (not (call sleep_cancelable_tok tok wait_ms)) (then (ret 0)))))
+        (ret (call_fn on_tick))))
+      (ret (call weir_host_spawn_source h name signal_id env::SRC_CRON channel policy wrapped))))
+
   (fn weir_host_stop
     (params (ref h WeirHost) (val drain_timeout_ms i64))
     (eff alloc async clock)

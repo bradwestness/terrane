@@ -1,0 +1,123 @@
+; Unit tests for Weir 1.2.0 testing harness, batcher, delay queue, key rate limiter & DST-safe IANA cron.
+(module ext/weir/tests/weir_v1_2_suite
+  (use std/core/cursor as cur)
+  (use std/json/parser as jp)
+  (use ext/host/cron as cron)
+  (use ext/weir/graph as gr)
+  (use ext/weir/envelope as env)
+  (use ext/weir/testing as wt)
+  (use ext/weir/batch as wb)
+  (use ext/weir/delay as wd)
+
+  (fn make_test_graph
+    (params)
+    (eff alloc)
+    (ret gr::WeirGraph)
+    (body
+      (let_mut g (call gr::graph_new))
+      (let n0 (call gr::graph_add_node g "sig_in" "In" gr::NODE_SIGNAL 1 false))
+      (let n1 (call gr::graph_add_node g "v_main" "Main" gr::NODE_VALVE 0 true))
+      (let _g1 (call gr::graph_set_gate_config g n1 50 80 1))
+      (let n2 (call gr::graph_add_node g "s_buf" "Buf" gr::NODE_STOCK 0 false))
+      (let _s2 (call gr::graph_set_stock_bounds g n2 0 0 100 10))
+      (let n3 (call gr::graph_add_node g "s_out" "Out" gr::NODE_SINK 1 false))
+      (let n4 (call gr::graph_add_node g "s_dlq" "DLQ" gr::NODE_DLQ 1 false))
+      (let _e0 (call gr::graph_add_edge g n0 n1 gr::EDGE_FLOW "in" 1))
+      (let _e1 (call gr::graph_add_edge g n1 n2 gr::EDGE_FLOW "buf" 1))
+      (let _e2 (call gr::graph_add_edge g n1 n4 gr::EDGE_DLQ "shed" 1))
+      (let _e3 (call gr::graph_add_edge g n2 n3 gr::EDGE_FLOW "out" 1))
+      (let _e4 (call gr::graph_add_edge g n2 n1 gr::EDGE_FEEDBACK "fb" 1))
+      (ret g)))
+
+  (fn test_weir_testing_harness
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let g (call make_test_graph))
+      (let_mut h (call wt::weir_test_new g 32))
+      (do (call wt::weir_test_enable_dedup h 5000))
+      (let ev1 (call env::envelope_new "sig_in" env::SRC_WEBHOOK "/w" "k1" "" 2 "" "{\"id\":1}" 1000))
+      (let rr1 (call env::route_result_new "v_main" "s_buf" "s_dlq" "primary" "k1" "{\"id\":1}" "" 2))
+      (let r1 (call wt::weir_test_inject h ev1 rr1 0))
+      (if (lt r1 0) (then (ret false)))
+      ; Duplicate key within 5000ms TTL is dropped
+      (let _r1_dup (call wt::weir_test_inject h ev1 rr1 0))
+      (if (ne (get h total_dedup_dropped) 1) (then (ret false)))
+      (if (not (call wt::weir_test_assert_sink_delivered h 0 1)) (then (ret false)))
+      ; Advance virtual clock past TTL, trip sink 0 -> sheds to DLQ
+      (let _t (call wt::weir_test_advance_ms h 6000))
+      (do (call wt::weir_test_trip_sink h 0))
+      (let ev2 (call env::envelope_new "sig_in" env::SRC_WEBHOOK "/w" "k2" "" 3 "" "{\"id\":2}" 7000))
+      (let rr2 (call env::route_result_new "v_main" "s_buf" "s_dlq" "primary" "k2" "{\"id\":2}" "" 3))
+      (let _r2 (call wt::weir_test_inject h ev2 rr2 0))
+      (if (not (call wt::weir_test_assert_dlq_count h 1)) (then (ret false)))
+      (if (not (call wt::weir_test_assert_routed h "s_dlq" 1)) (then (ret false)))
+      ; Recover sink and replay DLQ
+      (do (call wt::weir_test_recover_sink h 0))
+      (let rep (call wt::weir_test_replay_dlq_all h "v_main" "s_buf" "s_dlq" 0))
+      (if (ne rep 1) (then (ret false)))
+      (if (not (call wt::weir_test_assert_dlq_count h 0)) (then (ret false)))
+      (if (not (call wt::weir_test_assert_sink_delivered h 0 2)) (then (ret false)))
+      (if (not (call wt::weir_test_assert_routed h "s_buf" 2)) (then (ret false)))
+      (ret (call wt::weir_test_assert_conserved h))))
+
+  (fn test_weir_batch_and_delay_limiter
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let_mut b (call wb::batch_new 3 500))
+      (if (call wb::batch_push b "k1" "{\"a\":1}" 2 1000) (then (ret false)))
+      (if (call wb::batch_push b "k2" "{\"a\":2}" 3 1100) (then (ret false)))
+      (if (not (call wb::batch_should_flush b 1500)) (then (ret false)))
+      (if (not (call wb::batch_push b "k3" "{\"a\":3}" 5 1200)) (then (ret false)))
+      (if (not (call wb::batch_is_conserved b)) (then (ret false)))
+      (let arr (call wb::batch_drain_json b))
+      (if (or (not (call jp::validate arr)) (ne (call jp::array_len arr 0 (len arr)) 3)) (then (ret false)))
+      (if (or (ne (get b total_flushed) 3) (ne (get b total_units_flushed) 10) (not (call wb::batch_is_conserved b)))
+        (then (ret false)))
+      ; Delay queue earliest-due ordering
+      (let_mut dq (call wd::delay_new 16))
+      (let id1 (call wd::delay_schedule dq "sig" "k_late" "{\"x\":2}" 1 5000 1))
+      (let id2 (call wd::delay_schedule dq "sig" "k_soon" "{\"x\":1}" 2 2000 1))
+      (if (or (le id1 0) (le id2 0) (ne (call wd::delay_pending dq) 2)) (then (ret false)))
+      (if (ne (call wd::delay_next_due_ms dq) 2000) (then (ret false)))
+      (let p0 (call wd::delay_pop_due dq 1500))
+      (if (ne (get p0 id) 0) (then (ret false)))
+      (let p1 (call wd::delay_pop_due dq 2500))
+      (if (or (ne (get p1 id) id2) (not (call cur::bytes_eq (get p1 key) "k_soon"))) (then (ret false)))
+      (let p2 (call wd::delay_pop_due dq 5000))
+      (if (or (ne (get p2 id) id1) (ne (call wd::delay_pending dq) 0)) (then (ret false)))
+      ; Per-key token bucket rate limiter (burst=2, refill=1/sec)
+      (let_mut lim (call wd::limiter_new 2 1))
+      (if (not (call wd::limiter_allow lim "tenant-a" 1 1000)) (then (ret false)))
+      (if (not (call wd::limiter_allow lim "tenant-a" 1 1000)) (then (ret false)))
+      ; 3rd burst request for tenant-a rejected, while tenant-b is unaffected!
+      (if (call wd::limiter_allow lim "tenant-a" 1 1000) (then (ret false)))
+      (if (not (call wd::limiter_allow lim "tenant-b" 1 1000)) (then (ret false)))
+      ; After 1000ms refill, tenant-a gets 1 token back
+      (if (not (call wd::limiter_allow lim "tenant-a" 1 2000)) (then (ret false)))
+      (ret (and (eq (call wd::limiter_allowed_total lim) 4) (eq (call wd::limiter_rejected_total lim) 1)))))
+
+  (fn test_weir_iana_tz_cron_dst
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      ; 09:00 local in America/Chicago across 2026-03-08 spring-forward (CST -06 -> CDT -05)
+      (let c9 (call cron::cron_parse "0 9 * * *"))
+      ; Reject bare offset
+      (if (ge (call cron::cron_next_after_tz c9 "-06:00" 1772895600) 0) (then (ret false)))
+      ; 2026-03-07T15:00:00Z == 2026-03-07 09:00 CST
+      (if (not (call cron::cron_matches_tz c9 "America/Chicago" 1772895600)) (then (ret false)))
+      ; Next 09:00 is 2026-03-08T14:00:00Z (23 hours = 82800s later!)
+      (let nxt_spring (call cron::cron_next_after_tz c9 "America/Chicago" 1772895600))
+      (if (or (lt nxt_spring 1772895600) (ne (sub nxt_spring 1772895600) 82800)) (then (ret false)))
+      ; Fall-back: 2026-10-31T14:00:00Z == 2026-10-31 09:00 CDT
+      ; Next 09:00 is 2026-11-01T15:00:00Z (25 hours = 90000s later!)
+      (if (not (call cron::cron_matches_tz c9 "America/Chicago" 1793455200)) (then (ret false)))
+      (let nxt_fall (call cron::cron_next_after_tz c9 "America/Chicago" 1793455200))
+      (if (or (lt nxt_fall 1793455200) (ne (sub nxt_fall 1793455200) 90000)) (then (ret false)))
+      (ret true)))
+)
