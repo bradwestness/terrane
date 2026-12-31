@@ -32,7 +32,7 @@
     (body
       (let tc (get st tok_cnt))
       (let tk (get st tok_kind)) (let tp (get st tok_pos)) (let tl (get st tok_len))
-      (if (or (lt tc 0) (ge tc MAX_TOKENS) (lt (len tk) MAX_TOKENS) (lt (len tp) MAX_TOKENS) (lt (len tl) MAX_TOKENS))
+      (if (or (lt tc 0) (ge tc MAX_TOKENS) (ge tc (len tk)) (ge tc (len tp)) (ge tc (len tl)))
         (then
           (let _e (call set_err st "CEL token limit exceeded"))
           (ret false)))
