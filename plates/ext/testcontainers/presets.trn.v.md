@@ -116,3 +116,26 @@ change feed, Web Inspector UI, and `/readyz` on port `8080` (`STRATA_IN_MEMORY=t
 `STRATA_NODE_ID=emulator-1`, `STRATA_ZONE=local`) with native `/usr/local/bin/strata-node
 healthcheck` exec readiness (`WAIT_EXEC`).
 - Returns `result.exposed_port == 8080 and result.wait_kind == 2`
+
+### `tc_mailpit_spec() -> ext/testcontainers/spec::ContainerSpec`
+Returns a `ContainerSpec` for **Mailpit** (`docker.io/axllent/mailpit:latest`) exposing the SMTP
+sink on port `1025` (with Web/REST API UI) and log readiness waiting for `"accessible via"`.
+- Returns `result.exposed_port == 1025 and result.wait_kind == 1`
+
+### `tc_otel_collector_spec() -> ext/testcontainers/spec::ContainerSpec`
+Returns a `ContainerSpec` for the **OpenTelemetry Collector Contrib**
+(`docker.io/otel/opentelemetry-collector-contrib:latest`) exposing OTLP/HTTP on port `4318` with
+log readiness waiting for `"Everything is ready"`.
+- Returns `result.exposed_port == 4318 and result.wait_kind == 1`
+
+### `tc_jaeger_spec() -> ext/testcontainers/spec::ContainerSpec`
+Returns a `ContainerSpec` for **Jaeger All-in-One** (`docker.io/jaegertracing/all-in-one:latest`)
+exposing the query UI/HTTP API on port `16686` with `COLLECTOR_OTLP_ENABLED=true` and log readiness
+waiting for `"Starting HTTP server"`.
+- Returns `result.exposed_port == 16686 and result.wait_kind == 1`
+
+### `tc_azurite_spec() -> ext/testcontainers/spec::ContainerSpec`
+Returns a `ContainerSpec` for **Azurite** (`mcr.microsoft.com/azure-storage/azurite:latest`, Azure
+Storage Blob/Queue/Table emulator) exposing the Blob service on port `10000` with log readiness
+waiting for `"Azurite Blob service is successfully listening"`.
+- Returns `result.exposed_port == 10000 and result.wait_kind == 1`
