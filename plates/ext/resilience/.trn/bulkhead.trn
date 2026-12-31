@@ -135,6 +135,19 @@
         (set i (add i 1)))
       (ret (new SlidingWindowLimiter lim win mk hashes ws cc pc))))
 
+  (fn weighted_prev
+    (params (val prev_c i64) (val rem_w i64) (val win i64))
+    (eff)
+    (req (and (ge prev_c 0) (le prev_c 1000000) (ge rem_w 0) (le rem_w 86400000) (ge win 100) (le win 86400000)))
+    (ens (and (ge result 0) (le result 1000000)))
+    (ret i64)
+    (body
+      (let p (mul prev_c rem_w))
+      (let q (div p win))
+      (if (lt q 0) (then (ret 0)))
+      (if (gt q 1000000) (then (ret 1000000)))
+      (ret q)))
+
   (fn sliding_limiter_check
     (params (mut lim SlidingWindowLimiter) (ref key bytes) (val now_ms i64))
     (eff)
@@ -154,9 +167,9 @@
       (let ts (select (gt ts0 4000000000000000) 4000000000000000 ts0))
       (let h (call hash_key64 key))
       (let slot (rem h mk))
-      (let win_idx (div ts win))
-      (let cur_win_start (mul win_idx win))
-      (let elapsed (sub ts cur_win_start))
+      (let_mut elapsed (rem ts win))
+      (if (or (lt elapsed 0) (ge elapsed win)) (then (set elapsed 0)))
+      (let cur_win_start (sub ts elapsed))
       (let reset_ms (add cur_win_start win))
       (let prev_h (load hashes slot))
       (let_mut s_ws (load ws slot))
@@ -180,7 +193,7 @@
               (set s_ws cur_win_start)))))
       ; Weighted sliding-window count: prev * (win - elapsed) / win + cur
       (let rem_win (sub win elapsed))
-      (let prev_w (div (mul s_prev rem_win) win))
+      (let prev_w (call weighted_prev s_prev rem_win win))
       (let est (add s_cur prev_w))
       (if (lt est cap_lim)
         (then
