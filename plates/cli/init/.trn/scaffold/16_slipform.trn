@@ -1,0 +1,106 @@
+; Slipform static site generator scaffold (`terrane init [name] --slipform`, `cli/init/scaffold`, part 1e).
+(module cli/init/scaffold
+  (const SLIPFORM_AGENTS_SUFFIX bytes "\n## Slipform Static Site Workflow\n- Uses `ext/slipform/{markdown,site_index,feed,serve}` + compile-time verified Tarmac views (`views/**/*.trn.html`).\n- Author posts in `content/*.md` (YAML/TOML frontmatter) and layouts in `views/` (`@theme`, `@extends`, `@slot`, `@yield`, `@raw`).\n- Verify & test: `terrane verify . && terrane test .`\n- Build static site: `terrane run . -- build` (outputs `dist/index.html`, `dist/posts/*/index.html`, `dist/rss.xml`, `dist/sitemap.xml`, `dist/search.json`)\n- Local preview: `terrane run . -- --serve --port 8080`\n")
+
+  (const SLIPFORM_LAYOUT_HTML bytes "<!doctype html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n  @theme('theme', '#f8fafc', '#0f172a')\n  <title>@yield('title', 'Slipform Site')</title>\n  <style>\n    :root{--bg:#f8fafc;--fg:#0f172a;--muted:#475569;--bdr:#e2e8f0;--accent:#2563eb}\n    :root[data-theme=\"dark\"]{--bg:#0f172a;--fg:#e2e8f0;--muted:#94a3b8;--bdr:#1e293b;--accent:#38bdf8}\n    body{margin:0;background:var(--bg);color:var(--fg);font-family:system-ui,sans-serif;line-height:1.65}\n    header,main,footer{max-width:740px;margin:0 auto;padding:1.25rem 1.25rem}\n    header{border-bottom:1px solid var(--bdr);display:flex;justify-content:space-between;align-items:center}\n    a{color:var(--accent)} pre{padding:1rem;border:1px solid var(--bdr);border-radius:8px;overflow:auto}\n    footer{border-top:1px solid var(--bdr);color:var(--muted);font-size:0.9rem}\n  </style>\n</head>\n<body>\n  <header><a href=\"/\"><strong>@yield('site_name', 'Slipform')</strong></a><nav><a href=\"/rss.xml\">RSS</a></nav></header>\n  <main>@yield('content')</main>\n  <footer>Built with <a href=\"https://terrane.westness.cc/docs/Slipform-Static-Sites.html\">Slipform</a> &amp; Tarmac.</footer>\n</body>\n</html>\n")
+
+  (const SLIPFORM_INDEX_HTML bytes "<!-- @params site_name: bytes, post_title: bytes, post_date: bytes, post_excerpt: bytes -->\n@extends('layouts/base.trn.html')\n@slot('title'){{ site_name }}@endslot\n@slot('site_name'){{ site_name }}@endslot\n@slot('content')\n  <h1>{{ site_name }}</h1>\n  <p>Compile-time verified static site powered by Slipform &amp; Tarmac.</p>\n  <article>\n    <h2><a href=\"/posts/hello-slipform/\">{{ post_title }}</a></h2>\n    <p><small>{{ post_date }}</small> &mdash; {{ post_excerpt }}</p>\n  </article>\n@endslot\n")
+
+  (const SLIPFORM_POST_HTML bytes "<!-- @params site_name: bytes, title: bytes, date_iso: bytes, toc_html: raw, body_html: raw -->\n@extends('layouts/base.trn.html')\n@slot('title'){{ title }} &mdash; {{ site_name }}@endslot\n@slot('site_name'){{ site_name }}@endslot\n@slot('content')\n  <p><a href=\"/\">&larr; Back home</a></p>\n  <article>\n    <h1>{{ title }}</h1>\n    <p><small>{{ date_iso }}</small></p>\n    @raw(toc_html)\n    @raw(body_html)\n  </article>\n@endslot\n")
+
+  (const SLIPFORM_HELLO_MD bytes "---\ntitle: \"Hello Slipform\"\ndate: \"2026-04-01\"\ndescription: \"Your first Z3-verified static post built with Slipform and Tarmac.\"\n---\n\n## Welcome\n\nThis site is compiled by a single native Terrane binary with **zero Node.js** and **zero Python**.\n\n> [!TIP]\n> Edit `content/hello-slipform.md` or `views/*.trn.html` and run `terrane run . -- build`.\n\n## Next Steps\n\n- Add Markdown posts under `content/`\n- Customize `views/layouts/base.trn.html`\n- Preview locally with `terrane run . -- --serve --port 8080`\n")
+
+  (fn build_slipform_plate_md
+    (params (ref ident bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let sb (call std/alloc/str_buf::str_buf_new 640))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "# "))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "\n\nSlipform static site generator Plate (`ext/slipform` + compile-time verified Tarmac `views/`).\n\n## Permissions\n- Only: `alloc, async, clock, fs, io, net, rng`\n\n## Dependencies\n- `std` (allow: `alloc, async, clock, fs, io, net, rng`)\n- `ext/slipform` (allow: `alloc, async, clock, fs, io, net, rng`)\n\n## Entrypoint\n- `main`\n\n## Limits\n- Wasm size: <= 512 KB\n- Memory: <= 16 MB\n- Fuel: <= 100,000,000\n- Overflow: checked\n"))
+      (ret (call std/alloc/str_buf::str_buf_finish sb))))
+
+  (fn build_slipform_main_md
+    (params (ref ident bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let sb (call std/alloc/str_buf::str_buf_new 640))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "# "))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "/main\n\nSlipform site builder and local `--serve` preview CLI for `"))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "`.\n\n## Permissions\n- Only: `alloc, async, clock, fs, io, net, rng`\n\n## Dependencies\n- `std` (allow: `alloc, async, clock, fs, io, net, rng`)\n- `ext/slipform` (allow: `alloc, async, clock, fs, io, net, rng`)\n\n## Behavior\n\n### `build_site(out_dir: bytes) -> int`\n\nCompiles Markdown content and Tarmac views into `out_dir` (`index.html`, `posts/hello-slipform/index.html`, `rss.xml`, `sitemap.xml`, `search.json`). Returns `0` on success.\n\n- Returns `result >= 0`\n- Unchecked: `reads content/ and writes static site files under out_dir`\n\n### `main() -> int`\n\nBuilds the static site into `dist/` (or starts the live preview server with `--serve [--port 8080]`).\n\n- Returns `result >= 0`\n- Unchecked: `parses CLI flags and runs build or slipform_serve`\n"))
+      (ret (call std/alloc/str_buf::str_buf_finish sb))))
+
+  (fn build_slipform_main_trn
+    (params (ref slug bytes) (ref ident bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let sb (call std/alloc/str_buf::str_buf_new 3072))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "(module "))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "/main\n  (use "))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "/views/index as v_index)\n  (use "))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "/views/post as v_post)\n  (use std/core/cursor as cur)\n  (use std/alloc/str_buf as sb)\n  (use std/cli/args as cli)\n  (use std/fs/file as fs)\n  (use ext/slipform/markdown as md)\n  (use ext/slipform/site_index as si)\n  (use ext/slipform/feed as feed)\n  (use ext/slipform/serve as srv)\n\n  (fn field_nth\n    (params (ref rec bytes) (val idx i64))\n    (eff alloc)\n    (ret bytes)\n    (body\n      (let n (len rec))\n      (let_mut pos 0)\n      (let_mut k 0)\n      (while (inv (and (ge pos 0) (le pos n) (ge k 0) (le k pos))) (decreases (sub n pos)) (le pos n)\n        (let sep (call cur::index_of_byte rec pos n 30))\n        (let e (select (ge sep 0) sep n))\n        (if (eq k idx) (then (ret (subslice_bytes rec pos (sub e pos)))))\n        (if (lt sep 0) (then (break)))\n        (set pos (add sep 1))\n        (set k (add k 1)))\n      (ret (alloc_bytes 0))))\n\n  (fn join2\n    (params (ref a bytes) (ref b bytes))\n    (eff alloc)\n    (ret bytes)\n    (body\n      (let o (call sb::str_buf_new 128))\n      (do (call sb::str_buf_push_bytes o a))\n      (do (call sb::str_buf_push_bytes o b))\n      (ret (call sb::str_buf_finish o))))\n\n  (fn build_site\n    (params (ref out_dir bytes))\n    (eff alloc io fs)\n    (ens (ge result 0))\n    (ret i64)\n    (body\n      (let raw (call fs::read_bytes \"content/hello-slipform.md\"))\n      (if (eq (len raw) 0)\n        (then (do (host io.write_err \"error: missing content/hello-slipform.md\\n\")) (ret 1)))\n      (let title0 (call md::md_frontmatter_get raw \"title\"))\n      (let title (select (gt (len title0) 0) title0 \"Hello Slipform\"))\n      (let date0 (call md::md_frontmatter_get raw \"date\"))\n      (let date_iso (select (gt (len date0) 0) date0 \"2026-04-01\"))\n      (let desc0 (call md::md_frontmatter_get raw \"description\"))\n      (let desc (select (gt (len desc0) 0) desc0 \"Static post built with Slipform.\"))\n      (let doc (call md::md_render_doc raw \"\" \"\"))\n      (let headings (call field_nth doc 1))\n      (let plain (call field_nth doc 2))\n      (let body_html (call field_nth doc 3))\n      (let toc_html (call si::ssg_render_toc_html headings))\n      (let site_name \""))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb slug))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "\")\n      (let base_url \"https://example.com\")\n      (let idx_html (call v_index::render site_name title date_iso desc))\n      (let post_html (call v_post::render site_name title date_iso toc_html body_html))\n      (let post_dir (call join2 out_dir \"/posts/hello-slipform\"))\n      (let _d0 (host fs.mkdir out_dir))\n      (let _d1 (host fs.mkdir (call join2 out_dir \"/posts\")))\n      (let _d2 (host fs.mkdir post_dir))\n      (if (not (call fs::write_bytes (call join2 out_dir \"/index.html\") idx_html)) (then (ret 1)))\n      (let _w2 (call fs::write_bytes (call join2 post_dir \"/index.html\") post_html))\n      (let row (call feed::feed_item_row title \"https://example.com/posts/hello-slipform/\" date_iso desc site_name))\n      (let rss (call feed::rss_feed_xml site_name base_url \"Slipform static site\" row))\n      (let _w3 (call fs::write_bytes (call join2 out_dir \"/rss.xml\") rss))\n      (let sm0 \"<?xml version=\\\"1.0\\\" encoding=\\\"UTF-8\\\"?>\\n<urlset xmlns=\\\"http://www.sitemaps.org/schemas/sitemap/0.9\\\">\\n</urlset>\\n\")\n      (let sm (call si::ssg_sitemap_append_urls sm0 \"https://example.com/\\nhttps://example.com/posts/hello-slipform/\\n\"))\n      (let _w4 (call fs::write_bytes (call join2 out_dir \"/sitemap.xml\") sm))\n      (let entry (call si::ssg_search_entry_json \"hello-slipform\" \"/posts/hello-slipform/\" title \"Posts\" headings plain))\n      (let sj (call sb::str_buf_new 256))\n      (do (call sb::str_buf_push_u8 sj 91))\n      (do (call sb::str_buf_push_bytes sj entry))\n      (do (call sb::str_buf_push_u8 sj 93))\n      (let _w5 (call fs::write_bytes (call join2 out_dir \"/search.json\") (call sb::str_buf_finish sj)))\n      (do (host io.write_bytes \"slipform build ok -> \"))\n      (do (host io.write_bytes out_dir))\n      (do (host io.write_bytes \"\\n\"))\n      (ret 0)))\n\n  (fn main\n    (params)\n    (eff alloc async clock fs io net rng)\n    (ens (ge result 0))\n    (ret i64)\n    (body\n      (let argv (host io.args))\n      (let out_dir (call cli::option_str argv \"--out\" \"-o\" \"dist\"))\n      (let rc (call build_site out_dir))\n      (if (ne rc 0) (then (ret rc)))\n      (if (call cli::has_flag argv \"--serve\" \"\")\n        (then\n          (let h (call cli::option_str argv \"--host\" \"\" \"127.0.0.1\"))\n          (let p (call cli::option_i64 argv \"--port\" \"-p\" 8080))\n          (let srv_rc (call srv::slipform_serve out_dir h p true))\n          (ret (select (lt srv_rc 0) 1 srv_rc))))\n      (ret 0)))\n)\n"))
+      (ret (call std/alloc/str_buf::str_buf_finish sb))))
+
+  (fn build_slipform_test_md
+    (params (ref ident bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let sb (call std/alloc/str_buf::str_buf_new 512))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "# "))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "/tests/site_suite\n\nSlipform template and Markdown rendering test suite.\n\n## Permissions\n- Only: `alloc`\n\n## Dependencies\n- `std` (allow: `alloc`)\n- `ext/slipform` (allow: `alloc`)\n- `"))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "` (allow: `alloc`)\n\n## Tests\n\n### `test_views_and_markdown() -> bool`\nVerifies that Tarmac `views/index` and `views/post` render escaped titles and Markdown HTML.\n"))
+      (ret (call std/alloc/str_buf::str_buf_finish sb))))
+
+  (fn build_slipform_test_trn
+    (params (ref ident bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let sb (call std/alloc/str_buf::str_buf_new 1024))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "(module "))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "/tests/site_suite\n  (use "))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "/views/index as v_index)\n  (use "))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "/views/post as v_post)\n  (use std/text/str as tstr)\n  (use ext/slipform/markdown as md)\n\n  (fn test_views_and_markdown\n    (params)\n    (eff alloc)\n    (ret bool)\n    (body\n      (let idx (call v_index::render \"Demo\" \"Hello\" \"2026-04-01\" \"Intro\"))\n      (let ok1 (call tstr::contains idx \"Hello\"))\n      (let doc (call md::md_render_doc \"## Heading\\n\\n**Bold**\" \"\" \"\"))\n      (let post (call v_post::render \"Demo\" \"Hello\" \"2026-04-01\" \"\" doc))\n      (let ok2 (call tstr::contains post \"<strong>Bold</strong>\"))\n      (ret (and ok1 ok2))))\n)\n"))
+      (ret (call std/alloc/str_buf::str_buf_finish sb))))
+
+  (fn write_slipform_files
+    (params (ref root bytes) (ref slug bytes) (ref ident bytes) (val force bool) (mut rec_sb std/alloc/str_buf::StrBuf) (mut rec_cnt buf))
+    (eff alloc fs)
+    (req (and (ge (get rec_sb count) 0) (le (get rec_sb count) (len (get rec_sb data))) (ge (len rec_cnt) 1)))
+    (ens (and (ge (get rec_sb count) 0) (le (get rec_sb count) (len (get rec_sb data)))))
+    (ret bytes)
+    (body
+      (let es1 (call write_scaffold_file root "_plate.trn.v.md" (call build_slipform_plate_md ident) force rec_sb rec_cnt))
+      (if (gt (len es1) 0) (then (ret es1)))
+      (let es2 (call write_scaffold_file root "main.trn.v.md" (call build_slipform_main_md ident) force rec_sb rec_cnt))
+      (if (gt (len es2) 0) (then (ret es2)))
+      (let es3 (call write_scaffold_file root ".trn/main.trn" (call build_slipform_main_trn slug ident) force rec_sb rec_cnt))
+      (if (gt (len es3) 0) (then (ret es3)))
+      (let es4 (call write_scaffold_file root "views/layouts/base.trn.html" SLIPFORM_LAYOUT_HTML force rec_sb rec_cnt))
+      (if (gt (len es4) 0) (then (ret es4)))
+      (let es5 (call write_scaffold_file root "views/index.trn.html" SLIPFORM_INDEX_HTML force rec_sb rec_cnt))
+      (if (gt (len es5) 0) (then (ret es5)))
+      (let es6 (call write_scaffold_file root "views/post.trn.html" SLIPFORM_POST_HTML force rec_sb rec_cnt))
+      (if (gt (len es6) 0) (then (ret es6)))
+      (let es7 (call write_scaffold_file root "content/hello-slipform.md" SLIPFORM_HELLO_MD force rec_sb rec_cnt))
+      (if (gt (len es7) 0) (then (ret es7)))
+      (let es8 (call write_scaffold_file root "tests/site_suite.trn.v.md" (call build_slipform_test_md ident) force rec_sb rec_cnt))
+      (if (gt (len es8) 0) (then (ret es8)))
+      (ret (call write_scaffold_file root "tests/.trn/site_suite.trn" (call build_slipform_test_trn ident) force rec_sb rec_cnt))))
+)

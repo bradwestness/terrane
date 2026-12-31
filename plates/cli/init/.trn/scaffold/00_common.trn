@@ -8,6 +8,7 @@
   (const MODE_WEIR i64 5)
   (const MODE_DESKTOP i64 6)
   (const MODE_MOBILE i64 7)
+  (const MODE_SLIPFORM i64 8)
 
   (const WEB_CSS_BODY bytes ":root { color-scheme: light dark; font-family: system-ui, sans-serif; }\nbody { max-width: 720px; margin: 2rem auto; padding: 0 1rem; line-height: 1.5; }\nform { display: flex; gap: 0.5rem; margin: 1rem 0; }\ninput { flex: 1; padding: 0.5rem 0.75rem; }\nbutton { padding: 0.5rem 1rem; cursor: pointer; }\n.pave-indicator { opacity: 0; transition: opacity 150ms ease; }\n.pave-indicator.pave-request, .pave-request .pave-indicator { opacity: 1; }\n.pave-errors { color: #dc2626; padding-left: 1.25rem; }\n")
 

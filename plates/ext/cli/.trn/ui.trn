@@ -1,0 +1,166 @@
+; TTY-aware CLI progress bars, spinners & interactive prompts (`ext/cli/ui`).
+(module ext/cli/ui
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/io/console as con)
+  (use std/text/str as tstr)
+
+  (fn progress_render
+    (params (ref label bytes) (val done i64) (val total i64) (val width i64))
+    (eff alloc)
+    (ens (ge (len result) 10))
+    (ret bytes)
+    (body
+      (let w (select (lt width 4) 4 (select (gt width 60) 60 width)))
+      (let tot (select (lt total 0) 0 (select (gt total 1000000000) 1000000000 total)))
+      (let dn0 (select (lt done 0) 0 (select (gt done 1000000000) 1000000000 done)))
+      (let dn (select (and (gt tot 0) (gt dn0 tot)) tot dn0))
+      (let_mut pct 100)
+      (let_mut filled w)
+      (if (gt tot 0)
+        (then
+          (set pct (div (mul dn 100) tot))
+          (set filled (div (mul dn w) tot))))
+      (if (lt pct 0) (then (set pct 0)))
+      (if (gt pct 100) (then (set pct 100)))
+      (if (lt filled 0) (then (set filled 0)))
+      (if (gt filled w) (then (set filled w)))
+      (let o (call sb::str_buf_new 128))
+      (do (call sb::str_buf_push_u8 o 91))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i w))) (decreases (sub w i)) (lt i w)
+        (do (call sb::str_buf_push_u8 o (select (lt i filled) 35 45)))
+        (set i (add i 1)))
+      (do (call sb::str_buf_push_bytes o "] "))
+      (do (call sb::str_buf_push_i64 o pct))
+      (do (call sb::str_buf_push_bytes o "% ("))
+      (do (call sb::str_buf_push_i64 o dn))
+      (do (call sb::str_buf_push_u8 o 47))
+      (do (call sb::str_buf_push_i64 o tot))
+      (do (call sb::str_buf_push_u8 o 41))
+      (if (gt (len label) 0)
+        (then
+          (do (call sb::str_buf_push_u8 o 32))
+          (do (call sb::str_buf_push_bytes o label))))
+      (let out (call sb::str_buf_finish o))
+      (if (lt (len out) 10) (then (ret "[----] 0% ")))
+      (ret out)))
+
+  (fn spinner_frame
+    (params (val step i64))
+    (eff alloc)
+    (ens (eq (len result) 1))
+    (ret bytes)
+    (body
+      (let s0 (select (lt step 0) 0 step))
+      (let m (rem s0 4))
+      (if (eq m 0) (then (ret "|")))
+      (if (eq m 1) (then (ret "/")))
+      (if (eq m 2) (then (ret "-")))
+      (ret "\\")))
+
+  (fn progress_print
+    (params (ref label bytes) (val done i64) (val total i64) (val width i64))
+    (eff alloc io)
+    (ret unit)
+    (body
+      (let tty (call con::is_tty 2))
+      (if (and (not tty) (lt done total)) (then (ret unit)))
+      (let bar (call progress_render label done total width))
+      (if tty
+        (then
+          (do (host io.write_err "\r"))
+          (do (host io.write_err bar))
+          (if (ge done total) (then (do (host io.write_err "\n")))))
+        (else
+          (do (host io.write_err bar))
+          (do (host io.write_err "\n"))))
+      (ret unit)))
+
+  (fn trim_line
+    (params (ref s bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len s))
+      (let ts (call cur::trim_start s 0 n))
+      (let te (call cur::trim_end s ts n))
+      (ret (subslice_bytes s ts (sub te ts)))))
+
+  (fn prompt_text
+    (params (ref question bytes) (ref default_val bytes))
+    (eff alloc io)
+    (ret bytes)
+    (body
+      (do (host io.write_err question))
+      (if (gt (len default_val) 0)
+        (then
+          (do (host io.write_err " ["))
+          (do (host io.write_err default_val))
+          (do (host io.write_err "]"))))
+      (do (host io.write_err ": "))
+      (let line (call trim_line (call con::read_line)))
+      (if (eq (len line) 0) (then (ret default_val)))
+      (ret line)))
+
+  (fn prompt_confirm
+    (params (ref question bytes) (val default_yes bool))
+    (eff alloc io)
+    (ret bool)
+    (body
+      (do (host io.write_err question))
+      (do (host io.write_err (select default_yes " [Y/n]: " " [y/N]: ")))
+      (let line (call tstr::to_lower (call trim_line (call con::read_line))))
+      (if (eq (len line) 0) (then (ret default_yes)))
+      (if (or (call cur::bytes_eq line "y") (call cur::bytes_eq line "yes")) (then (ret true)))
+      (if (or (call cur::bytes_eq line "n") (call cur::bytes_eq line "no")) (then (ret false)))
+      (ret default_yes)))
+
+  (fn prompt_select
+    (params (ref question bytes) (ref options_nl bytes) (val default_idx i64))
+    (eff alloc io)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (do (host io.write_err question))
+      (do (host io.write_err "\n"))
+      (let n (len options_nl))
+      (let_mut pos 0)
+      (let_mut cnt 0)
+      (while (inv (and (ge pos 0) (le pos n) (ge cnt 0) (le cnt 64)))
+             (decreases (sub n pos)) (and (lt pos n) (lt cnt 64))
+        (let nl (call cur::index_of_byte options_nl pos n 10))
+        (let e (select (ge nl 0) nl n))
+        (let opt (subslice_bytes options_nl pos (sub e pos)))
+        (let b (call sb::str_buf_new 64))
+        (do (call sb::str_buf_push_bytes b "  "))
+        (do (call sb::str_buf_push_i64 b (add cnt 1)))
+        (do (call sb::str_buf_push_bytes b ") "))
+        (do (call sb::str_buf_push_bytes b opt))
+        (do (call sb::str_buf_push_u8 b 10))
+        (do (host io.write_err (call sb::str_buf_finish b)))
+        (set cnt (add cnt 1))
+        (set pos (select (ge nl 0) (add nl 1) n)))
+      (if (eq cnt 0) (then (ret 0)))
+      (let def_c (select (lt default_idx 0) 0 (select (ge default_idx cnt) (sub cnt 1) default_idx)))
+      (do (host io.write_err "Select ["))
+      (let db (call sb::str_buf_new 16))
+      (do (call sb::str_buf_push_i64 db (add def_c 1)))
+      (do (call sb::str_buf_push_bytes db "]: "))
+      (do (host io.write_err (call sb::str_buf_finish db)))
+      (let line (call trim_line (call con::read_line)))
+      (if (and (gt (len line) 0) (call tstr::is_valid_i64 line))
+        (then
+          (let v (call tstr::parse_i64 line))
+          (if (and (ge v 1) (le v cnt)) (then (ret (sub v 1))))))
+      (ret def_c)))
+
+  (fn prompt_password
+    (params (ref question bytes))
+    (eff alloc io)
+    (ret bytes)
+    (body
+      (do (host io.write_err question))
+      (do (host io.write_err ": "))
+      (ret (call trim_line (call con::read_line)))))
+)
