@@ -1,0 +1,189 @@
+; Hardened file upload magic-byte sniffing, BLAKE3 content-addressed storage, and pure-Terrane WebP transcoding (`ext/pave/uploads`).
+(module ext/pave/uploads
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/alloc/blake3 as b3)
+  (use std/fs/file as fsf)
+  (use ext/image/core as icore)
+  (use ext/image/webp as iwebp)
+
+  (const UPLOAD_KIND_UNKNOWN i64 0)
+  (const UPLOAD_KIND_PNG i64 1)
+  (const UPLOAD_KIND_JPEG i64 2)
+  (const UPLOAD_KIND_WEBP i64 3)
+  (const UPLOAD_KIND_GIF i64 4)
+  (const UPLOAD_KIND_PDF i64 5)
+  (const UPLOAD_KIND_TEXT i64 6)
+  (const UPLOAD_ALLOW_IMAGES i64 30)
+  (const UPLOAD_ALLOW_ALL_SAFE i64 126)
+
+  (struct UploadCheck
+    (field ok bool)
+    (field kind i64)
+    (field error bytes))
+
+  (struct UploadSaved
+    (field ok bool)
+    (field kind i64)
+    (field filename bytes)
+    (field path bytes)
+    (field byte_len i64)
+    (field error bytes))
+
+  (fn is_printable_text
+    (params (ref data bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len data))
+      (if (eq n 0) (then (ret false)))
+      (let lim (select (gt n 4096) 4096 n))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i lim))) (decreases (sub lim i)) (lt i lim)
+        (let c (load_u8 data i))
+        (if (and (lt c 32) (ne c 9) (ne c 10) (ne c 13)) (then (ret false)))
+        (if (eq c 127) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  (fn upload_sniff_kind
+    (params (ref data bytes))
+    (eff)
+    (ens (and (ge result 0) (le result 6)))
+    (ret i64)
+    (body
+      (let n (len data))
+      (if (eq n 0) (then (ret UPLOAD_KIND_UNKNOWN)))
+      ; PNG: 89 50 4E 47 0D 0A 1A 0A
+      (if (and (ge n 8)
+               (eq (load_u8 data 0) 137) (eq (load_u8 data 1) 80) (eq (load_u8 data 2) 78) (eq (load_u8 data 3) 71)
+               (eq (load_u8 data 4) 13) (eq (load_u8 data 5) 10) (eq (load_u8 data 6) 26) (eq (load_u8 data 7) 10))
+        (then (ret UPLOAD_KIND_PNG)))
+      ; JPEG: FF D8 FF
+      (if (and (ge n 3) (eq (load_u8 data 0) 255) (eq (load_u8 data 1) 216) (eq (load_u8 data 2) 255))
+        (then (ret UPLOAD_KIND_JPEG)))
+      ; WebP: RIFF....WEBP
+      (if (and (ge n 12) (call cur::slices_eq data 0 4 "RIFF" 0 4) (call cur::slices_eq data 8 4 "WEBP" 0 4))
+        (then (ret UPLOAD_KIND_WEBP)))
+      ; GIF: GIF87a / GIF89a
+      (if (and (ge n 6) (or (call cur::slices_eq data 0 6 "GIF87a" 0 6) (call cur::slices_eq data 0 6 "GIF89a" 0 6)))
+        (then (ret UPLOAD_KIND_GIF)))
+      ; PDF: %PDF-
+      (if (and (ge n 5) (call cur::slices_eq data 0 5 "%PDF-" 0 5))
+        (then (ret UPLOAD_KIND_PDF)))
+      (if (call is_printable_text data) (then (ret UPLOAD_KIND_TEXT)))
+      (ret UPLOAD_KIND_UNKNOWN)))
+
+  (fn upload_kind_ext
+    (params (val kind i64))
+    (eff)
+    (ret bytes)
+    (body
+      (if (eq kind UPLOAD_KIND_PNG) (then (ret ".png")))
+      (if (eq kind UPLOAD_KIND_JPEG) (then (ret ".jpg")))
+      (if (eq kind UPLOAD_KIND_WEBP) (then (ret ".webp")))
+      (if (eq kind UPLOAD_KIND_GIF) (then (ret ".gif")))
+      (if (eq kind UPLOAD_KIND_PDF) (then (ret ".pdf")))
+      (if (eq kind UPLOAD_KIND_TEXT) (then (ret ".txt")))
+      (ret "")))
+
+  (fn upload_kind_mime
+    (params (val kind i64))
+    (eff)
+    (ret bytes)
+    (body
+      (if (eq kind UPLOAD_KIND_PNG) (then (ret "image/png")))
+      (if (eq kind UPLOAD_KIND_JPEG) (then (ret "image/jpeg")))
+      (if (eq kind UPLOAD_KIND_WEBP) (then (ret "image/webp")))
+      (if (eq kind UPLOAD_KIND_GIF) (then (ret "image/gif")))
+      (if (eq kind UPLOAD_KIND_PDF) (then (ret "application/pdf")))
+      (if (eq kind UPLOAD_KIND_TEXT) (then (ret "text/plain; charset=utf-8")))
+      (ret "application/octet-stream")))
+
+  (fn upload_validate
+    (params (ref data bytes) (val max_bytes i64) (val allow_mask i64))
+    (eff alloc)
+    (req (and (ge max_bytes 1) (le max_bytes 67108864)))
+    (ens (and (ge (get result kind) 0) (le (get result kind) 6)))
+    (ret UploadCheck)
+    (body
+      (let n (len data))
+      (if (eq n 0) (then (ret (new UploadCheck false UPLOAD_KIND_UNKNOWN "upload is empty"))))
+      (if (gt n max_bytes) (then (ret (new UploadCheck false UPLOAD_KIND_UNKNOWN "upload exceeds max size"))))
+      (let k (call upload_sniff_kind data))
+      (if (eq k UPLOAD_KIND_UNKNOWN) (then (ret (new UploadCheck false UPLOAD_KIND_UNKNOWN "unsupported file format"))))
+      (let bit (shl 1 k))
+      (if (eq (band allow_mask bit) 0) (then (ret (new UploadCheck false k "file type not allowed"))))
+      (ret (new UploadCheck true k ""))))
+
+  (fn upload_content_name
+    (params (ref data bytes) (val kind i64))
+    (eff alloc)
+    (ens (and (or (lt kind 1) (gt kind 6) (ge (len result) 35))
+              (or (and (ge kind 1) (le kind 6)) (eq (len result) 0))))
+    (ret bytes)
+    (body
+      (if (or (lt kind 1) (gt kind 6)) (then (ret "")))
+      (let hex (call b3::blake3_hex data))
+      (let ext (call upload_kind_ext kind))
+      (let out (call sb::str_buf_new 48))
+      (if (ge (len hex) 32)
+        (then (do (call sb::str_buf_push_slice out hex 0 32)))
+        (else (do (call sb::str_buf_push_bytes out "00000000000000000000000000000000"))))
+      (do (call sb::str_buf_push_bytes out ext))
+      (let res (call sb::str_buf_finish out))
+      (if (lt (len res) 35) (then (ret "00000000000000000000000000000000.bin")))
+      (ret res)))
+
+  (fn join_dir_file
+    (params (ref dir bytes) (ref fname bytes))
+    (eff alloc)
+    (req (and (ge (len dir) 1) (le (len dir) 1024) (le (len fname) 128)))
+    (ret bytes)
+    (body
+      (let dn (len dir))
+      (let out (call sb::str_buf_new (add dn (add (len fname) 4))))
+      (do (call sb::str_buf_push_bytes out dir))
+      (let last (load_u8 dir (sub dn 1)))
+      (if (and (ne last 47) (ne last 92)) (then (do (call sb::str_buf_push_u8 out 47))))
+      (do (call sb::str_buf_push_bytes out fname))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn upload_save_file
+    (params (ref dest_dir bytes) (ref data bytes) (val max_bytes i64) (val allow_mask i64))
+    (eff alloc fs)
+    (req (and (ge (len dest_dir) 1) (le (len dest_dir) 1024) (ge max_bytes 1) (le max_bytes 67108864)))
+    (ret UploadSaved)
+    (body
+      (let chk (call upload_validate data max_bytes allow_mask))
+      (if (not (get chk ok)) (then (ret (new UploadSaved false (get chk kind) "" "" 0 (get chk error)))))
+      (let fname (call upload_content_name data (get chk kind)))
+      (if (or (eq (len fname) 0) (gt (len fname) 128)) (then (ret (new UploadSaved false (get chk kind) "" "" 0 "hash failed"))))
+      (let path (call join_dir_file dest_dir fname))
+      (if (not (call fsf::write_atomic path data))
+        (then (ret (new UploadSaved false (get chk kind) "" "" 0 "failed to write upload"))))
+      (ret (new UploadSaved true (get chk kind) fname path (len data) ""))))
+
+  (fn upload_save_image_webp
+    (params (ref dest_dir bytes) (ref data bytes) (val max_bytes i64) (val max_width i64) (val quality i64))
+    (eff alloc fs)
+    (req (and (ge (len dest_dir) 1) (le (len dest_dir) 1024) (ge max_bytes 1) (le max_bytes 16777216) (ge max_width 16) (le max_width 8192)))
+    (ret UploadSaved)
+    (body
+      ; Allow PNG (1<<1=2), JPEG (1<<2=4), WebP (1<<3=8) => mask 14
+      (let chk (call upload_validate data max_bytes 14))
+      (if (not (get chk ok)) (then (ret (new UploadSaved false (get chk kind) "" "" 0 (get chk error)))))
+      (let img0 (call iwebp::image_decode data))
+      (if (not (get img0 ok)) (then (ret (new UploadSaved false (get chk kind) "" "" 0 "invalid image data"))))
+      (let img (select (gt (get img0 width) max_width) (call icore::image_resize_fit_width img0 max_width) img0))
+      (if (not (get img ok)) (then (ret (new UploadSaved false (get chk kind) "" "" 0 "image resize failed"))))
+      (let q (select (lt quality 1) 1 (select (gt quality 100) 100 quality)))
+      (let webp (call iwebp::webp_encode img q))
+      (if (eq (len webp) 0) (then (ret (new UploadSaved false UPLOAD_KIND_WEBP "" "" 0 "webp encode failed"))))
+      (let fname (call upload_content_name webp UPLOAD_KIND_WEBP))
+      (if (or (eq (len fname) 0) (gt (len fname) 128)) (then (ret (new UploadSaved false UPLOAD_KIND_WEBP "" "" 0 "hash failed"))))
+      (let path (call join_dir_file dest_dir fname))
+      (if (not (call fsf::write_atomic path webp))
+        (then (ret (new UploadSaved false UPLOAD_KIND_WEBP "" "" 0 "failed to write webp"))))
+      (ret (new UploadSaved true UPLOAD_KIND_WEBP fname path (len webp) ""))))
+)

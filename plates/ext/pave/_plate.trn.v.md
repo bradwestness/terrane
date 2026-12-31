@@ -25,7 +25,9 @@ hypermedia web framework:
 - `ext/pave/webview` (`Only: alloc`) — pure zero-FFI WebView view-controller bridge shared by Pave Desktop and Pave Mobile (`webview_runtime_tags`, declarative `pave-action` click/form dispatch, flicker-free `webview_swap_js` / `webview_swap_outer_js` / `webview_set_text_js` honoring `pave-preserve`, `webview_theme_js`, and `webview_action_name` / `webview_action_payload`)
 - `ext/pave/storage` (`Only: alloc, io, fs`) — cross-platform persistent app data directory resolver (`PAVE_DATA_DIR`, Linux `XDG_DATA_HOME`/`~/.local/share`, macOS `~/Library/Application Support`, Windows `%LOCALAPPDATA%`) ensuring SQLite DBs and media survive deploys, `terrane clean`, and app updates
 - `ext/pave/attrs` — Z3-verified `pave-*` HATEOAS & SSE attribute builders extending `std/html/builder::HtmlBuilder` with cross-plate `## Invariants`
-- `ext/pave/dev` — `terrane dev` browser live-reload endpoint and script helpers (`/__dev/boot`)
+- `ext/pave/dev` — `terrane dev` browser live-reload endpoint (`/__dev/boot`) and local-only 404/500 route-table diagnostics page (`dev_error_page_html`)
+- `ext/pave/uploads` (`Only: alloc, fs`) — hardened upload validator with magic-byte content sniffing (`upload_sniff_kind`), content-addressed BLAKE3 storage (`upload_save_file`), and pure-Terrane WebP image transcoding (`upload_save_image_webp`)
+- `ext/pave/jobs` (`Only: alloc`) — lightweight bounded background job queue with retries, exponential backoff, periodic rescheduling, and dead-letter recovery (`JobQueue`)
 - `ext/pave/static` (`Only: alloc, fs, net`) — capability-confined runtime disk static asset server with Z3-proved path-traversal rejection, weak BLAKE3 `ETag`/`304`, and `206 Partial Content` byte-range streaming
 
 ## Permissions

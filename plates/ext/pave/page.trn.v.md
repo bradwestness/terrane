@@ -14,8 +14,8 @@ full-page vs partial-fragment rendering (`page_or_partial`), safe redirects (`re
 - `std/http` (allow: `alloc`)
 
 ## Limits
-- Wasm size: <= 16 KB
-- Fuel: <= 250,000
+- Wasm size: <= 28 KB
+- Fuel: <= 500,000
 - Overflow: checked
 
 ## Behavior
@@ -137,3 +137,56 @@ or clears the cookie (`Max-Age=0`) when `theme` is empty, `"system"`, or anythin
 `"light"`/`"dark"`.
 
 - Returns `len(result) >= len(resp)`
+
+### `query_int_clamped(target: bytes, key: bytes, fallback: int, min_v: int, max_v: int) -> int`
+
+Parses integer query parameter `key` from `target`, returning `fallback` when absent or invalid
+and clamping the resulting integer to `[min_v, max_v]`.
+
+- Given `min_v <= max_v`
+- Returns `result >= min_v and result <= max_v`
+
+| target | key | fallback | min_v | max_v | returns |
+| --- | --- | --- | --- | --- | --- |
+| "/items?page=3" | "page" | 1 | 1 | 100 | 3 |
+| "/items?page=999" | "page" | 1 | 1 | 100 | 100 |
+| "/items?page=abc" | "page" | 5 | 1 | 100 | 5 |
+
+### `query_bool(target: bytes, key: bytes, fallback: bool) -> bool`
+
+Parses boolean query parameter `key` from `target` (`1`/`true`/`yes`/`on` -> `true`,
+`0`/`false`/`no`/`off` -> `false`, case-insensitive), returning `fallback` when absent or unrecognized.
+
+| target | key | fallback | returns |
+| --- | --- | --- | --- |
+| "/items?archived=true" | "archived" | false | true |
+| "/items?archived=0" | "archived" | true | false |
+| "/items" | "archived" | true | true |
+
+### `query_one_of(target: bytes, key: bytes, allowed_csv: bytes, fallback: bytes) -> bytes`
+
+Extracts query parameter `key` from `target` and returns it only when it matches one of the
+comma-separated entries in `allowed_csv` (trimmed), otherwise returning `fallback`.
+
+| target | key | allowed_csv | fallback | returns |
+| --- | --- | --- | --- | --- |
+| "/items?sort=newest" | "sort" | "newest, oldest, title" | "newest" | "newest" |
+| "/items?sort=drop_table" | "sort" | "newest, oldest, title" | "newest" | "newest" |
+
+### `pave_paginate(total_items: int, page: int, per_page: int, max_per_page: int) -> PageSlice`
+
+Computes clamped, SQL-safe pagination metadata (`page`, `per_page`, `total_items`, `total_pages`,
+`offset`, `limit`, `has_prev`, `has_next`) guaranteed never to overflow or produce negative `OFFSET`
+or zero `LIMIT`.
+
+- Given `max_per_page >= 1 and max_per_page <= 1000`
+- Returns `result.limit >= 1 and result.limit <= max_per_page and result.offset >= 0 and result.page >= 1 and result.total_pages >= 1 and result.page <= result.total_pages and result.has_prev == (result.page > 1) and result.has_next == (result.page < result.total_pages)`
+
+### `pave_pagination_html(pg: PageSlice, base_url: bytes, page_param: bytes) -> bytes`
+
+Renders an accessible, XSS-safe `<nav class="pave-pagination" aria-label="Pagination">` bar with
+`Prev` / `Next` links (neutralizing unsafe `base_url` schemes to `"/"`) and `Page X of Y` text,
+or empty bytes when `pg.total_pages <= 1`.
+
+- Given `len(base_url) <= 1024 and len(page_param) <= 64`
+- Returns `(pg.total_pages <= 1 implies len(result) == 0) and (pg.total_pages > 1 implies len(result) > 0)`

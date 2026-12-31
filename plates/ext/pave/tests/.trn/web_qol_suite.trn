@@ -1,0 +1,149 @@
+; Native unit test suite for Pave 1.2.0 Web QoL batteries.
+(module ext/pave/tests/web_qol_suite
+  (fn test_query_extractors_and_pagination
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let p "/items?page=3&limit=999&archived=yes&sort=newest&bad=nope")
+      (if (ne (call ext/pave/page::query_int_clamped p "page" 1 1 50) 3) (then (ret false)))
+      (if (ne (call ext/pave/page::query_int_clamped p "limit" 20 1 100) 100) (then (ret false)))
+      (if (ne (call ext/pave/page::query_int_clamped p "missing" 7 1 50) 7) (then (ret false)))
+      (if (not (call ext/pave/page::query_bool p "archived" false)) (then (ret false)))
+      (if (call ext/pave/page::query_bool p "bad" false) (then (ret false)))
+      (if (not (call ext/pave/page::query_bool "/items?flag=0" "flag" true))
+        (then
+          ; `flag=0` -> false
+          (let ok 1))
+        (else (ret false)))
+      (let s1 (call ext/pave/page::query_one_of p "sort" "newest, oldest, title" "title"))
+      (if (not (call std/core/cursor::bytes_eq s1 "newest")) (then (ret false)))
+      (let s2 (call ext/pave/page::query_one_of p "bad" "newest, oldest, title" "title"))
+      (if (not (call std/core/cursor::bytes_eq s2 "title")) (then (ret false)))
+
+      (let pg (call ext/pave/page::pave_paginate 55 2 20 100))
+      (if (ne (get pg page) 2) (then (ret false)))
+      (if (ne (get pg per_page) 20) (then (ret false)))
+      (if (ne (get pg total_pages) 3) (then (ret false)))
+      (if (ne (get pg offset) 20) (then (ret false)))
+      (if (ne (get pg limit) 20) (then (ret false)))
+      (if (not (get pg has_prev)) (then (ret false)))
+      (if (not (get pg has_next)) (then (ret false)))
+
+      (let nav (call ext/pave/page::pave_pagination_html pg "/notes?q=<x>" "page"))
+      (if (lt (call std/core/cursor::index_of_slice nav 0 "pave-pagination") 0) (then (ret false)))
+      (if (lt (call std/core/cursor::index_of_slice nav 0 "page=1") 0) (then (ret false)))
+      (if (lt (call std/core/cursor::index_of_slice nav 0 "page=3") 0) (then (ret false)))
+      (if (lt (call std/core/cursor::index_of_slice nav 0 "Page 2 of 3") 0) (then (ret false)))
+      (if (ge (call std/core/cursor::index_of_slice nav 0 "<x>") 0) (then (ret false)))
+      (ret true)))
+
+  (fn test_routes_describe_and_dev_error_page
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let rt (call ext/pave/router::routes_new))
+      (do (call ext/pave/router::routes_add rt "GET" "/items" 1))
+      (do (call ext/pave/router::routes_add rt "POST" "/items/:id:int" 2))
+      (let desc (call ext/pave/router::routes_describe rt))
+      (if (gt (len desc) 16384) (then (ret false)))
+      (if (lt (call std/core/cursor::index_of_slice desc 0 "GET /items\n") 0) (then (ret false)))
+      (if (lt (call std/core/cursor::index_of_slice desc 0 "POST /items/:id:int\n") 0) (then (ret false)))
+
+      (let dev_html (call ext/pave/dev::dev_error_page_html 404 "GET" "/missing<script>" "req-42" "no route" desc true))
+      (if (lt (call std/core/cursor::index_of_slice dev_html 0 "404") 0) (then (ret false)))
+      (if (lt (call std/core/cursor::index_of_slice dev_html 0 "req-42") 0) (then (ret false)))
+      (if (lt (call std/core/cursor::index_of_slice dev_html 0 "POST /items/:id:int") 0) (then (ret false)))
+      (if (lt (call std/core/cursor::index_of_slice dev_html 0 "&lt;script&gt;") 0) (then (ret false)))
+      (if (ge (call std/core/cursor::index_of_slice dev_html 0 "<script>") 0) (then (ret false)))
+
+      ; Production mode MUST hide detail and route table
+      (let prod_html (call ext/pave/dev::dev_error_page_html 500 "POST" "/boom" "req-99" "secret stack trace" desc false))
+      (if (lt (call std/core/cursor::index_of_slice prod_html 0 "500") 0) (then (ret false)))
+      (if (lt (call std/core/cursor::index_of_slice prod_html 0 "req-99") 0) (then (ret false)))
+      (if (ge (call std/core/cursor::index_of_slice prod_html 0 "secret stack trace") 0) (then (ret false)))
+      (if (ge (call std/core/cursor::index_of_slice prod_html 0 "POST /items/:id:int") 0) (then (ret false)))
+      (ret true)))
+
+  (fn test_upload_sniff_validate_and_content_name
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let png "\x89PNG\r\n\x1a\n1234")
+      (if (ne (call ext/pave/uploads::upload_sniff_kind png) 1) (then (ret false)))
+      (if (ne (call ext/pave/uploads::upload_sniff_kind "GIF89a1234") 4) (then (ret false)))
+      (if (ne (call ext/pave/uploads::upload_sniff_kind "%PDF-1.7\n") 5) (then (ret false)))
+      (if (ne (call ext/pave/uploads::upload_sniff_kind "plain text\n") 6) (then (ret false)))
+      (if (ne (call ext/pave/uploads::upload_sniff_kind "\x00\x01\x02\x03") 0) (then (ret false)))
+
+      (let ok_chk (call ext/pave/uploads::upload_validate png 1024 30))
+      (if (not (get ok_chk ok)) (then (ret false)))
+      (if (ne (get ok_chk kind) 1) (then (ret false)))
+
+      ; Disallowed kind (PDF against UPLOAD_ALLOW_IMAGES=30)
+      (let bad_kind (call ext/pave/uploads::upload_validate "%PDF-1.7\n" 1024 30))
+      (if (get bad_kind ok) (then (ret false)))
+
+      ; Oversized upload rejected
+      (let too_big (call ext/pave/uploads::upload_validate png 4 30))
+      (if (get too_big ok) (then (ret false)))
+
+      ; Content-addressed filename is deterministic and ends with `.png`
+      (let n1 (call ext/pave/uploads::upload_content_name png 1))
+      (let n2 (call ext/pave/uploads::upload_content_name png 1))
+      (if (not (call std/core/cursor::bytes_eq n1 n2)) (then (ret false)))
+      (if (ne (len n1) 36) (then (ret false)))
+      (if (lt (call std/core/cursor::index_of_slice n1 0 ".png") 32) (then (ret false)))
+      (ret true)))
+
+  (fn test_job_queue_lifecycle_backoff_periodic_and_dead_letter
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let q (call ext/pave/jobs::jobs_new 8))
+      (let j1 (call ext/pave/jobs::jobs_enqueue q "email" "welcome:1" 2000 2))
+      (let j2 (call ext/pave/jobs::jobs_enqueue_periodic q "cleanup" "tmp" 1000 5000 3))
+      (if (or (le j1 0) (le j2 0)) (then (ret false)))
+
+      ; At t=500 nothing is due
+      (let c0 (call ext/pave/jobs::jobs_claim_due q 500))
+      (if (get c0 ok) (then (ret false)))
+
+      ; At t=2500 earliest due is j2 (run_at=1000)
+      (let c1 (call ext/pave/jobs::jobs_claim_due q 2500))
+      (if (not (get c1 ok)) (then (ret false)))
+      (if (ne (get c1 id) j2) (then (ret false)))
+      (if (not (call std/core/cursor::bytes_eq (get c1 kind) "cleanup")) (then (ret false)))
+      ; Completing periodic j2 reschedules it to 2500 + 5000 = 7500
+      (if (not (call ext/pave/jobs::jobs_complete q j2 2500)) (then (ret false)))
+
+      ; Next due at t=2500 is j1
+      (let c2 (call ext/pave/jobs::jobs_claim_due q 2500))
+      (if (not (get c2 ok)) (then (ret false)))
+      (if (ne (get c2 id) j1) (then (ret false)))
+      ; Fail attempt 1 -> backoff 1000ms (due at 3500)
+      (if (not (call ext/pave/jobs::jobs_fail q j1 "smtp timeout" 2500 1000)) (then (ret false)))
+      (let c3 (call ext/pave/jobs::jobs_claim_due q 3000))
+      (if (get c3 ok) (then (ret false)))
+
+      ; Claim attempt 2 at t=3500 and fail -> DEAD (max_attempts=2)
+      (let c4 (call ext/pave/jobs::jobs_claim_due q 3500))
+      (if (not (get c4 ok)) (then (ret false)))
+      (if (ne (get c4 attempt) 2) (then (ret false)))
+      (if (not (call ext/pave/jobs::jobs_fail q j1 "hard bounce" 3500 1000)) (then (ret false)))
+
+      (let st1 (call ext/pave/jobs::jobs_stats q))
+      (if (or (ne (get st1 pending) 1) (ne (get st1 dead) 1) (ne (get st1 running) 0)) (then (ret false)))
+
+      ; Requeue dead job -> pending at t=4000, claim and complete -> DONE
+      (if (not (call ext/pave/jobs::jobs_requeue_dead q j1 4000)) (then (ret false)))
+      (let c5 (call ext/pave/jobs::jobs_claim_due q 4000))
+      (if (or (not (get c5 ok)) (ne (get c5 id) j1)) (then (ret false)))
+      (if (not (call ext/pave/jobs::jobs_complete q j1 4000)) (then (ret false)))
+
+      (let st2 (call ext/pave/jobs::jobs_stats q))
+      (if (or (ne (get st2 pending) 1) (ne (get st2 done) 1) (ne (get st2 dead) 0)) (then (ret false)))
+      (ret true))))

@@ -97,6 +97,41 @@ Extracts and URL-decodes query parameter `key` from `req` (returning `fallback` 
 
 - Unchecked: `extracts and URL-decodes query parameter slice from Request`
 
+### `req_query_int_clamped(req: ext/http/app::Request, key: bytes, fallback: int, min_v: int, max_v: int) -> int`
+
+Parses integer query parameter `key` from `req` clamped to `[min_v, max_v]` (falling back to
+clamped `fallback` when absent or invalid).
+
+- Given `min_v <= max_v`
+- Returns `result >= min_v and result <= max_v`
+
+### `req_query_bool(req: ext/http/app::Request, key: bytes, fallback: bool) -> bool`
+
+Parses boolean query parameter `key` from `req` (`1`/`true`/`yes`/`on` vs `0`/`false`/`no`/`off`),
+returning `fallback` when absent or unrecognized.
+
+- Unchecked: `delegates Request target slice to ext/pave/page::query_bool`
+
+### `req_query_one_of(req: ext/http/app::Request, key: bytes, allowed_csv: bytes, fallback: bytes) -> bytes`
+
+Extracts query parameter `key` from `req` if present in `allowed_csv`, else returns `fallback`.
+
+- Unchecked: `delegates Request target slice to ext/pave/page::query_one_of`
+
+### `req_param_int_clamped(req: ext/http/app::Request, pattern: bytes, name: bytes, fallback: int, min_v: int, max_v: int) -> int`
+
+Extracts typed `:name:int` path parameter from `req` clamped to `[min_v, max_v]`.
+
+- Given `min_v <= max_v`
+- Returns `result >= min_v and result <= max_v`
+
+### `req_paginate(req: ext/http/app::Request, total_items: int, default_per_page: int, max_per_page: int) -> ext/pave/page::PageSlice`
+
+Reads `?page=` and `?per_page=` from `req` and computes a clamped SQL-safe `PageSlice`.
+
+- Given `max_per_page >= 1 and max_per_page <= 1000`
+- Unchecked: `reads Request pagination query parameters and delegates to ext/pave/page::pave_paginate`
+
 ### `req_form_or(req: ext/http/app::Request, key: bytes, fallback: bytes) -> bytes`
 
 Extracts and URL-decodes `application/x-www-form-urlencoded` form field `key` from `req`'s body

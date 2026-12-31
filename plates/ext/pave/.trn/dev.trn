@@ -1,6 +1,7 @@
-; Pave `terrane dev` live-reload helpers (`ext/pave/dev`).
+; Pave `terrane dev` live-reload & local diagnostics helpers (`ext/pave/dev`).
 (module ext/pave/dev
   (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
   (use std/http/server as srv)
 
   (const DEV_RELOAD_JS bytes "(function(){var id=null;setInterval(function(){fetch('/__dev/boot',{cache:'no-store'}).then(function(r){return r.ok?r.text():''}).then(function(t){if(!t)return;if(id===null)id=t;else if(t!==id)location.reload();}).catch(function(){});},500);})();")
@@ -27,4 +28,84 @@
     (eff)
     (ret bytes)
     (body (ret DEV_RELOAD_JS)))
+
+  (fn push_esc
+    (params (mut out sb::StrBuf) (ref s bytes))
+    (eff alloc)
+    (req (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ret unit)
+    (body
+      (let n (len s))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n) (ge (get out count) 0) (le (get out count) (len (get out data))))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 s i))
+        (if (eq c 34) (then (do (call sb::str_buf_push_bytes out "&quot;")))
+          (elif (eq c 38) (do (call sb::str_buf_push_bytes out "&amp;")))
+          (elif (eq c 60) (do (call sb::str_buf_push_bytes out "&lt;")))
+          (elif (eq c 62) (do (call sb::str_buf_push_bytes out "&gt;")))
+          (elif (or (eq c 10) (eq c 9) (and (ge c 32) (ne c 127))) (do (call sb::str_buf_push_u8 out c))))
+        (set i (add i 1)))
+      (ret unit)))
+
+  (fn status_label
+    (params (val st i64))
+    (eff)
+    (ret bytes)
+    (body
+      (if (eq st 400) (then (ret "Bad Request")))
+      (if (eq st 401) (then (ret "Unauthorized")))
+      (if (eq st 403) (then (ret "Forbidden")))
+      (if (eq st 404) (then (ret "Not Found")))
+      (if (eq st 405) (then (ret "Method Not Allowed")))
+      (if (eq st 422) (then (ret "Unprocessable Entity")))
+      (if (eq st 429) (then (ret "Too Many Requests")))
+      (if (eq st 503) (then (ret "Service Unavailable")))
+      (ret "Internal Server Error")))
+
+  (fn dev_error_page_html
+    (params (val status i64) (ref method bytes) (ref target bytes) (ref req_id bytes) (ref detail bytes) (ref routes_text bytes) (val is_dev bool))
+    (eff alloc)
+    (req (and (le (len method) 32) (le (len target) 2048) (le (len req_id) 128) (le (len detail) 4096) (le (len routes_text) 16384)))
+    (ens (ge (len result) 32))
+    (ret bytes)
+    (body
+      (let st (select (and (ge status 400) (le status 599)) status 500))
+      (let lbl (call status_label st))
+      (let out (call sb::str_buf_new 512))
+      (do (call sb::str_buf_push_bytes out "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>"))
+      (do (call sb::str_buf_push_i64 out st))
+      (do (call sb::str_buf_push_u8 out 32))
+      (do (call sb::str_buf_push_bytes out lbl))
+      (do (call sb::str_buf_push_bytes out "</title><style>body{font-family:system-ui,sans-serif;max-width:760px;margin:2rem auto;padding:0 1rem;color:#1e293b}pre{background:#0f172a;color:#e2e8f0;padding:1rem;border-radius:8px;overflow:auto}.meta{color:#64748b;font-family:monospace}</style></head><body><h1>"))
+      (do (call sb::str_buf_push_i64 out st))
+      (do (call sb::str_buf_push_u8 out 32))
+      (do (call sb::str_buf_push_bytes out lbl))
+      (do (call sb::str_buf_push_bytes out "</h1>"))
+      (if (gt (len req_id) 0)
+        (then
+          (do (call sb::str_buf_push_bytes out "<p class=\"meta\">Request ID: "))
+          (do (call push_esc out req_id))
+          (do (call sb::str_buf_push_bytes out "</p>"))))
+      (if is_dev
+        (then
+          (do (call sb::str_buf_push_bytes out "<p class=\"meta\"><strong>"))
+          (do (call push_esc out method))
+          (do (call sb::str_buf_push_bytes out "</strong> "))
+          (do (call push_esc out target))
+          (do (call sb::str_buf_push_bytes out "</p>"))
+          (if (gt (len detail) 0)
+            (then
+              (do (call sb::str_buf_push_bytes out "<h2>Details</h2><pre>"))
+              (do (call push_esc out detail))
+              (do (call sb::str_buf_push_bytes out "</pre>"))))
+          (if (gt (len routes_text) 0)
+            (then
+              (do (call sb::str_buf_push_bytes out "<h2>Registered Routes</h2><pre class=\"pave-dev-routes\">"))
+              (do (call push_esc out routes_text))
+              (do (call sb::str_buf_push_bytes out "</pre>"))))))
+      (do (call sb::str_buf_push_bytes out "</body></html>"))
+      (let res (call sb::str_buf_finish out))
+      (if (lt (len res) 32) (then (ret "<!doctype html><html><body>500 Error</body></html>")))
+      (ret res)))
 )
