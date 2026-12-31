@@ -34647,6 +34647,47 @@ Exercises lazy HWM zeroing and returns `0` on success.
                 except subprocess.TimeoutExpired:
                     proc.kill()
 
+    def test_cli_batteries_and_slipform_init(self) -> None:
+        # 1. Verify & run native tests for ext/cli/{app,table,ui,complete}
+        run_cmd([self.terrane, "verify", "plates/ext/cli"], cwd=self.repo_root)
+        t_res = run_cmd([self.terrane, "test", "plates/ext/cli"], cwd=self.repo_root)
+        assert b"1/1 test suite(s) passed" in t_res.stdout, t_res.stdout
+
+        # 2. Scaffold a new Slipform site via `terrane init <dir> --slipform --json`
+        with tempfile.TemporaryDirectory(prefix="trn_slipform_init_") as td:
+            site_dir = Path(td) / "demo-site"
+            i_res = run_cmd([self.terrane, "init", str(site_dir), "--slipform", "--json"], cwd=self.repo_root)
+            ij = json.loads(i_res.stdout.decode("utf-8"))
+            assert ij["ok"] is True and ij["mode"] == "slipform", ij
+            assert (site_dir / "views" / "layouts" / "base.trn.html").is_file()
+            assert (site_dir / "views" / "index.trn.html").is_file()
+            assert (site_dir / "views" / "post.trn.html").is_file()
+            assert (site_dir / "content" / "hello-slipform.md").is_file()
+
+            # 3. Verify, test, build natively, and run the scaffolded Slipform site builder
+            plates_dir = str(self.repo_root / "plates")
+            run_cmd([self.terrane, "verify", ".", "--plates-dir", plates_dir], cwd=site_dir)
+            st_res = run_cmd([self.terrane, "test", ".", "--plates-dir", plates_dir], cwd=site_dir)
+            assert b"1/1 test suite(s) passed" in st_res.stdout, st_res.stdout
+
+            out_bin = site_dir / exe("demo-site")
+            run_cmd([self.terrane, "build", ".", "--native", "--no-verify", "--plates-dir", plates_dir, "-o", str(out_bin)], cwd=site_dir)
+            b_res = run_cmd([str(out_bin)], cwd=site_dir)
+            assert b"slipform build ok -> dist" in b_res.stdout, b_res.stdout
+
+            idx_html = (site_dir / "dist" / "index.html").read_text(encoding="utf-8")
+            post_html = (site_dir / "dist" / "posts" / "hello-slipform" / "index.html").read_text(encoding="utf-8")
+            rss_xml = (site_dir / "dist" / "rss.xml").read_text(encoding="utf-8")
+            sm_xml = (site_dir / "dist" / "sitemap.xml").read_text(encoding="utf-8")
+            srch_json = json.loads((site_dir / "dist" / "search.json").read_text(encoding="utf-8"))
+
+            assert "demo-site" in idx_html and "Hello Slipform" in idx_html, idx_html
+            assert "Built with" in idx_html and "Slipform" in idx_html, idx_html
+            assert "<strong>zero Node.js</strong>" in post_html and "On this page" in post_html, post_html
+            assert "<rss version=\"2.0\">" in rss_xml and "Hello Slipform" in rss_xml, rss_xml
+            assert "<loc>https://example.com/posts/hello-slipform/</loc>" in sm_xml, sm_xml
+            assert len(srch_json) == 1 and srch_json[0]["slug"] == "hello-slipform", srch_json
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -34813,6 +34854,7 @@ Exercises lazy HWM zeroing and returns `0` on success.
             self.test_stratadb_testcontainers_and_weir_connector,
             self.test_weir_1_2_persist_dlq_checkpoint_and_flow_batteries,
             self.test_weir_1_2_ops_console_v2_mutations_and_multi_curve_sim,
+            self.test_cli_batteries_and_slipform_init,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:
