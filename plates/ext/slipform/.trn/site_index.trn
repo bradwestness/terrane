@@ -1,12 +1,25 @@
 ; Pure, Z3-verified SSG sidebar navigation, TOC, search-index JSON, and sitemap builders (`ext/slipform/site_index`).
 (module ext/slipform/site_index
   (use std/core/ascii as asc)
+  (use std/core/cursor as cur)
   (use std/alloc/str_buf as sb)
   (use std/html/builder as hb)
   (use std/text/str as tstr)
 
   (const ICON_CHEVRON bytes "<svg class=\"docs-nav-chevron\" xmlns=\"http://www.w3.org/2000/svg\" width=\"12\" height=\"12\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"m6 9 6 6 6-6\"/></svg>")
   (const ICON_EXT bytes "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"12\" height=\"12\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M15 3h6v6\"/><path d=\"M10 14 21 3\"/><path d=\"M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6\"/></svg>")
+
+  ; Zero-copy ASCII whitespace trim returning a `subslice_bytes` view (no data copy).
+  (fn trim_view
+    (params (ref src bytes) (val s i64) (val e i64))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len src))))
+    (ens (and (ge (len result) 0) (le (len result) (sub e s))))
+    (ret bytes)
+    (body
+      (let ts (call cur::trim_start src s e))
+      (let te (call cur::trim_end src ts e))
+      (ret (subslice_bytes src ts (sub te ts)))))
 
   (fn push_html_esc
     (params (mut b sb::StrBuf) (ref src bytes) (val start i64) (val end i64))
@@ -15,15 +28,21 @@
     (ret unit)
     (body
       (let_mut i start)
-      (while (inv (and (ge i start) (le i end))) (decreases (sub end i)) (lt i end)
+      (let_mut run start)
+      (while (inv (and (ge run start) (le run i) (le i end))) (decreases (sub end i)) (lt i end)
         (let c (load_u8 src i))
-        (if (eq c 38) (then (do (call sb::str_buf_push_bytes b "&amp;")))
-          (else (if (eq c 60) (then (do (call sb::str_buf_push_bytes b "&lt;")))
-            (else (if (eq c 62) (then (do (call sb::str_buf_push_bytes b "&gt;")))
-              (else (if (eq c 34) (then (do (call sb::str_buf_push_bytes b "&quot;")))
-                (else (if (eq c 39) (then (do (call sb::str_buf_push_bytes b "&#39;")))
-                  (else (do (call sb::str_buf_push_u8 b c))))))))))))
-        (set i (add i 1)))
+        (if (or (eq c 38) (eq c 60) (eq c 62) (eq c 34) (eq c 39))
+          (then
+            (if (gt i run) (then (do (call sb::str_buf_push_slice b src run (sub i run)))))
+            (if (eq c 38) (then (do (call sb::str_buf_push_bytes b "&amp;")))
+              (elif (eq c 60) (do (call sb::str_buf_push_bytes b "&lt;")))
+              (elif (eq c 62) (do (call sb::str_buf_push_bytes b "&gt;")))
+              (elif (eq c 34) (do (call sb::str_buf_push_bytes b "&quot;")))
+              (else (do (call sb::str_buf_push_bytes b "&#39;"))))
+            (set i (add i 1))
+            (set run i))
+          (else (set i (add i 1)))))
+      (if (gt end run) (then (do (call sb::str_buf_push_slice b src run (sub end run)))))
       (ret unit)))
 
   (fn find_ch
@@ -97,7 +116,7 @@
         (set i (select (lt le n) (add le 1) n)))
       (if (eq count 0) (then (ret "")))
       (do (call sb::str_buf_push_bytes b "</ul></div></aside>"))
-      (ret (call sb::str_buf_finish b))))
+      (ret (call sb::str_buf_as_bytes b))))
 
   (fn push_clean_sec_name
     (params (mut b sb::StrBuf) (ref src bytes))
@@ -122,22 +141,19 @@
     (eff alloc)
     (ret bytes)
     (body
-      (let s (call tstr::trim line))
+      (let s (call trim_view line 0 (len line)))
       (if (or (lt (len s) 2) (not (call tstr::starts_with s "- "))) (then (ret "")))
-      (let rest (call tstr::trim (subslice_bytes s 2 (sub (len s) 2))))
+      (let rest (call trim_view s 2 (len s)))
       (let rn (len rest))
       (if (and (call tstr::starts_with rest "[[") (gt rn 4))
         (then
           (let end_w (call tstr::index_of rest "]]"))
           (if (gt end_w 2)
             (then
-              (let inner (subslice_bytes rest 2 (sub end_w 2)))
-              (let bar (call find_ch inner 0 (len inner) 124))
-              (let label (call tstr::trim (subslice_bytes inner 0 bar)))
-              (let_mut slug_src inner)
-              (if (lt (add bar 1) (len inner))
-                (then (set slug_src (subslice_bytes inner (add bar 1) (sub (len inner) (add bar 1))))))
-              (let slug (call tstr::trim slug_src))
+              (let bar (call find_ch rest 2 end_w 124))
+              (let label (call trim_view rest 2 bar))
+              (let slug_s (select (lt (add bar 1) end_w) (add bar 1) 2))
+              (let slug (call trim_view rest slug_s end_w))
               (let b (call sb::str_buf_new 128))
               (do (call sb::str_buf_push_bytes b label))
               (do (call sb::str_buf_push_u8 b 9))
@@ -146,14 +162,14 @@
                 (else (do (call sb::str_buf_push_bytes b slug)) (do (call sb::str_buf_push_bytes b ".html"))))
               (do (call sb::str_buf_push_u8 b 9))
               (do (call sb::str_buf_push_bytes b slug))
-              (ret (call sb::str_buf_finish b))))))
+              (ret (call sb::str_buf_as_bytes b))))))
       (if (and (ge rn 4) (call tstr::starts_with rest "[") (call tstr::ends_with rest ")"))
         (then
           (let mid (call tstr::index_of rest "]("))
           (if (and (gt mid 1) (le (add mid 2) (sub rn 1)))
             (then
-              (let label (call tstr::trim (subslice_bytes rest 1 (sub mid 1))))
-              (let raw_url (call tstr::trim (subslice_bytes rest (add mid 2) (sub (sub rn 1) (add mid 2)))))
+              (let label (call trim_view rest 1 mid))
+              (let raw_url (call trim_view rest (add mid 2) (sub rn 1)))
               (let b (call sb::str_buf_new 128))
               (do (call sb::str_buf_push_bytes b label))
               (do (call sb::str_buf_push_u8 b 9))
@@ -161,7 +177,7 @@
                 (then
                   (do (call sb::str_buf_push_bytes b repo_url))
                   (do (call sb::str_buf_push_bytes b "/tree/main/"))
-                  (do (call sb::str_buf_push_bytes b (subslice_bytes raw_url 3 (sub (len raw_url) 3)))))
+                  (do (call sb::str_buf_push_slice b raw_url 3 (sub (len raw_url) 3))))
                 (else
                   (if (call hb::html_safe_href raw_url)
                     (then (do (call sb::str_buf_push_bytes b raw_url)))
@@ -169,45 +185,83 @@
               (do (call sb::str_buf_push_u8 b 9))
               (if (call known_has_page known_nl raw_url)
                 (then (do (call sb::str_buf_push_bytes b raw_url))))
-              (ret (call sb::str_buf_finish b))))))
+              (ret (call sb::str_buf_as_bytes b))))))
       (ret "")))
+
+  ; Zero-allocation classification of a trimmed sidebar line `sb_md[ts..te)`:
+  ; returns `0` if not an item, `1` if item (slug does not match `active_slug`), `2` if item matching `active_slug`.
+  (fn classify_sidebar_line
+    (params (ref sb_md bytes) (val ts i64) (val te i64) (ref active_slug bytes) (ref known_nl bytes))
+    (eff)
+    (req (and (ge ts 0) (le ts te) (le te (len sb_md))))
+    (ret i64)
+    (body
+      (if (or (lt (sub te ts) 2) (ne (load_u8 sb_md ts) 45) (ne (load_u8 sb_md (add ts 1)) 32))
+        (then (ret 0)))
+      (let rs (call cur::trim_start sb_md (add ts 2) te))
+      (let re (call cur::trim_end sb_md rs te))
+      (let rn (sub re rs))
+      (if (and (gt rn 4) (eq (load_u8 sb_md rs) 91) (eq (load_u8 sb_md (add rs 1)) 91))
+        (then
+          (let end_w (call cur::index_of_slice sb_md rs "]]"))
+          (if (and (gt end_w (add rs 2)) (le end_w re))
+            (then
+              (let bar (call find_ch sb_md (add rs 2) end_w 124))
+              (let sl_raw_s (select (lt (add bar 1) end_w) (add bar 1) (add rs 2)))
+              (let sl_s (call cur::trim_start sb_md sl_raw_s end_w))
+              (let sl_e (call cur::trim_end sb_md sl_s end_w))
+              (if (call slice_eq sb_md sl_s (sub sl_e sl_s) active_slug) (then (ret 2)))
+              (ret 1)))))
+      (if (and (ge rn 4) (eq (load_u8 sb_md rs) 91) (eq (load_u8 sb_md (sub re 1)) 41))
+        (then
+          (let mid (call cur::index_of_slice sb_md rs "]("))
+          (if (and (gt mid (add rs 1)) (le (add mid 2) (sub re 1)))
+            (then
+              (let us (call cur::trim_start sb_md (add mid 2) (sub re 1)))
+              (let ue (call cur::trim_end sb_md us (sub re 1)))
+              (let ulen (sub ue us))
+              (if (and (gt ulen 0) (call slice_eq sb_md us ulen active_slug)
+                       (call known_has_page known_nl active_slug))
+                (then (ret 2)))
+              (ret 1)))))
+      (ret 0)))
 
   (fn section_contains_slug
     (params (ref sb_md bytes) (val sec_start i64) (ref active_slug bytes) (ref known_nl bytes))
-    (eff alloc)
+    (eff)
     (req (and (ge sec_start 0) (le sec_start (len sb_md))))
     (ret bool)
     (body
       (let n (len sb_md)) (let_mut i sec_start)
       (while (inv (and (ge i sec_start) (le i n))) (decreases (sub n i)) (lt i n)
         (let le (call find_ch sb_md i n 10))
-        (let line (subslice_bytes sb_md i (sub le i)))
-        (let t (call tstr::trim line))
-        (if (or (call tstr::starts_with t "### ") (call is_sidebar_sep t)) (then (ret false)))
-        (let item (call parse_sidebar_item t known_nl ""))
-        (if (gt (len item) 0)
-          (then
-            (let t1 (call find_ch item 0 (len item) 9))
-            (let_mut t2 (len item))
-            (if (lt t1 (len item)) (then (set t2 (call find_ch item (add t1 1) (len item) 9))))
-            (if (and (lt t2 (len item))
-                     (call slice_eq item (add t2 1) (sub (len item) (add t2 1)) active_slug))
-              (then (ret true)))))
+        (let ts (call cur::trim_start sb_md i le))
+        (let te (call cur::trim_end sb_md ts le))
+        (let tlen (sub te ts))
+        (if (or (and (ge tlen 4) (call cur::slices_eq sb_md ts 4 "### " 0 4))
+                (and (ge tlen 3) (call cur::slices_eq sb_md ts 3 "---" 0 3)))
+          (then (ret false)))
+        (if (eq (call classify_sidebar_line sb_md ts te active_slug known_nl) 2)
+          (then (ret true)))
         (set i (select (lt le n) (add le 1) n)))
       (ret false)))
 
   (fn section_item_count
     (params (ref sb_md bytes) (val sec_start i64) (ref known_nl bytes))
-    (eff alloc)
+    (eff)
     (req (and (ge sec_start 0) (le sec_start (len sb_md))))
     (ret i64)
     (body
       (let n (len sb_md)) (let_mut i sec_start) (let_mut cnt 0)
       (while (inv (and (ge i sec_start) (le i n) (ge cnt 0) (le cnt (sub i sec_start)))) (decreases (sub n i)) (lt i n)
         (let le (call find_ch sb_md i n 10))
-        (let t (call tstr::trim (subslice_bytes sb_md i (sub le i))))
-        (if (or (call tstr::starts_with t "### ") (call is_sidebar_sep t)) (then (ret cnt)))
-        (if (gt (len (call parse_sidebar_item t known_nl "")) 0) (then (set cnt (add cnt 1))))
+        (let ts (call cur::trim_start sb_md i le))
+        (let te (call cur::trim_end sb_md ts le))
+        (let tlen (sub te ts))
+        (if (or (and (ge tlen 4) (call cur::slices_eq sb_md ts 4 "### " 0 4))
+                (and (ge tlen 3) (call cur::slices_eq sb_md ts 3 "---" 0 3)))
+          (then (ret cnt)))
+        (if (gt (call classify_sidebar_line sb_md ts te "" known_nl) 0) (then (set cnt (add cnt 1))))
         (set i (select (lt le n) (add le 1) n)))
       (ret cnt)))
 
@@ -222,7 +276,7 @@
       (let_mut i 0) (let_mut sec_idx 0) (let_mut in_sec false) (let_mut in_details false)
       (while (inv (and (ge i 0) (le i n) (ge sec_idx 0) (le sec_idx i))) (decreases (sub n i)) (lt i n)
         (let le (call find_ch sidebar_md i n 10))
-        (let t (call tstr::trim (subslice_bytes sidebar_md i (sub le i))))
+        (let t (call trim_view sidebar_md i le))
         (let next_i (select (lt le n) (add le 1) n))
         (let is_h3 (and (ge (len t) 4) (call tstr::starts_with t "### ")))
         (let is_sep (call is_sidebar_sep t))
@@ -234,7 +288,7 @@
                 (if in_details (then (do (call sb::str_buf_push_bytes b "</details>")))
                   (else (do (call sb::str_buf_push_bytes b "</div>"))))))
             (let_mut sec_name "Ecosystem")
-            (if is_h3 (then (set sec_name (call tstr::trim (subslice_bytes t 4 (sub (len t) 4))))))
+            (if is_h3 (then (set sec_name (call trim_view t 4 (len t)))))
             (let has_act (call section_contains_slug sidebar_md next_i active_slug known_pages_nl))
             (let cnt (call section_item_count sidebar_md next_i known_pages_nl))
             (set in_sec true)
@@ -283,7 +337,7 @@
           (do (call sb::str_buf_push_bytes b "</ul>"))
           (if in_details (then (do (call sb::str_buf_push_bytes b "</details>")))
             (else (do (call sb::str_buf_push_bytes b "</div>"))))))
-      (ret (call sb::str_buf_finish b))))
+      (ret (call sb::str_buf_as_bytes b))))
 
   (fn ssg_sidebar_nav_meta
     (params (ref sidebar_md bytes) (ref active_slug bytes) (ref known_pages_nl bytes))
@@ -301,9 +355,9 @@
       (let_mut i 0)
       (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
         (let le (call find_ch sidebar_md i n 10))
-        (let t (call tstr::trim (subslice_bytes sidebar_md i (sub le i))))
+        (let t (call trim_view sidebar_md i le))
         (if (and (ge (len t) 4) (call tstr::starts_with t "### "))
-          (then (set cur_sec (call tstr::trim (subslice_bytes t 4 (sub (len t) 4)))))
+          (then (set cur_sec (call trim_view t 4 (len t))))
           (else
             (let item (call parse_sidebar_item t known_pages_nl ""))
             (let in_len (len item))
@@ -347,7 +401,7 @@
       (do (call sb::str_buf_push_bytes b next_label))
       (do (call sb::str_buf_push_u8 b 30))
       (do (call sb::str_buf_push_bytes b next_href))
-      (ret (call sb::str_buf_finish b))))
+      (ret (call sb::str_buf_as_bytes b))))
 
   (fn ssg_search_entry_json
     (params (ref slug bytes) (ref href bytes) (ref title bytes) (ref section bytes)
@@ -382,7 +436,7 @@
       (let cap (select (lt (len plain) 2400) (len plain) 2400))
       (do (call sb::str_buf_push_json_str_slice b plain 0 cap))
       (do (call sb::str_buf_push_u8 b 125))
-      (ret (call sb::str_buf_finish b))))
+      (ret (call sb::str_buf_as_bytes b))))
 
   (fn ssg_sitemap_append_urls
     (params (ref sitemap_xml bytes) (ref urls_nl bytes))
@@ -397,7 +451,7 @@
       (let un (len urls_nl)) (let_mut i 0)
       (while (inv (and (ge i 0) (le i un))) (decreases (sub un i)) (lt i un)
         (let le (call find_ch urls_nl i un 10))
-        (let url (call tstr::trim (subslice_bytes urls_nl i (sub le i))))
+        (let url (call trim_view urls_nl i le))
         (if (gt (len url) 0)
           (then
             (let needle_b (call sb::str_buf_new 256))
@@ -411,20 +465,36 @@
                 (do (call sb::str_buf_push_bytes b "</loc>\n  </url>\n"))))))
         (set i (select (lt le un) (add le 1) un)))
       (do (call sb::str_buf_push_slice b sitemap_xml close_idx (sub (len sitemap_xml) close_idx)))
-      (ret (call sb::str_buf_finish b))))
+      (ret (call sb::str_buf_as_bytes b))))
+
+  (fn ends_with_ci
+    (params (ref s bytes) (ref suffix bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let sn (len s))
+      (let xn (len suffix))
+      (if (gt xn sn) (then (ret false)))
+      (let off (sub sn xn))
+      (let_mut k 0)
+      (while (inv (and (ge k 0) (le k xn))) (decreases (sub xn k)) (lt k xn)
+        (let a (load_u8 s (add off k)))
+        (let b (load_u8 suffix k))
+        (if (and (ne a b) (ne (call asc::to_lower a) b)) (then (ret false)))
+        (set k (add k 1)))
+      (ret true)))
 
   (fn has_asset_ext
     (params (ref p bytes))
-    (eff alloc)
+    (eff)
     (ret bool)
     (body
-      (let low (call tstr::to_lower p))
-      (if (or (call tstr::ends_with low ".css") (call tstr::ends_with low ".js")
-              (call tstr::ends_with low ".svg") (call tstr::ends_with low ".png")
-              (call tstr::ends_with low ".jpg") (call tstr::ends_with low ".jpeg")
-              (call tstr::ends_with low ".webp") (call tstr::ends_with low ".xml")
-              (call tstr::ends_with low ".json") (call tstr::ends_with low ".ico")
-              (call tstr::ends_with low ".wasm"))
+      (if (or (call ends_with_ci p ".css") (call ends_with_ci p ".js")
+              (call ends_with_ci p ".svg") (call ends_with_ci p ".png")
+              (call ends_with_ci p ".jpg") (call ends_with_ci p ".jpeg")
+              (call ends_with_ci p ".webp") (call ends_with_ci p ".xml")
+              (call ends_with_ci p ".json") (call ends_with_ci p ".ico")
+              (call ends_with_ci p ".wasm"))
         (then (ret true)))
       (ret false)))
 
@@ -470,9 +540,11 @@
       (let out (call sb::str_buf_new 256))
       (let_mut i 0)
       (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (le (add i 6) n)
-        (if (call slice_eq html i 6 "href=\"")
-          (then
-            (let vs (add i 6))
+        (let hit (call cur::index_of_slice html i "href=\""))
+        (if (lt hit 0)
+          (then (set i n))
+          (else
+            (let vs (add hit 6))
             (let ve (call find_ch html vs n 34))
             (if (and (lt ve n) (gt ve vs))
               (then
@@ -508,7 +580,6 @@
                             (do (call sb::str_buf_push_bytes out ": broken link '"))
                             (do (call sb::str_buf_push_bytes out href))
                             (do (call sb::str_buf_push_bytes out "'\n"))))))))))
-            (set i (select (lt ve n) (add ve 1) n)))
-          (else (set i (add i 1)))))
-      (ret (call sb::str_buf_finish out))))
+            (set i (select (lt ve n) (add ve 1) n)))))
+      (ret (call sb::str_buf_as_bytes out))))
 )

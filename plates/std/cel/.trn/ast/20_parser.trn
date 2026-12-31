@@ -166,7 +166,7 @@
           (if (ne ac 1) (then (ret (call set_err st "has() requires exactly 1 select argument"))))
           (let tid (load tmp 0))
           (let nkb (get st n_kind)) (let nab (get st n_aux))
-          (if (or (lt tid 0) (ge tid MAX_NODES) (lt (len nkb) MAX_NODES) (lt (len nab) MAX_NODES) (ne (load nkb tid) NK_SELECT))
+          (if (or (lt tid 0) (ge tid MAX_NODES) (ge tid (len nkb)) (ge tid (len nab)) (ne (load nkb tid) NK_SELECT))
             (then (ret (call set_err st "has() argument must be a field selection"))))
           (store nab tid 1)
           (ret tid)))
@@ -446,13 +446,18 @@
     (ens (ge (len result) 1))
     (ret bytes)
     (body
+      (let slen (len src))
+      (let want (select (gt slen 2046) 2048 (select (lt slen 14) 16 (add slen 2))))
+      (let tok_cap (select (gt want MAX_TOKENS) MAX_TOKENS want))
+      (let node_cap (select (gt want MAX_NODES) MAX_NODES want))
+      (let extra_cap (select (gt want MAX_EXTRA) MAX_EXTRA want))
       (let st (new CelParser
         src
-        (alloc MAX_TOKENS) (alloc MAX_TOKENS) (alloc MAX_TOKENS) 0 0
-        (alloc MAX_NODES) (alloc MAX_NODES) (alloc MAX_NODES) (alloc MAX_NODES)
-        (alloc MAX_NODES) (alloc MAX_NODES) (alloc MAX_NODES) 0
-        (alloc MAX_EXTRA) 0
-        (call sb::str_buf_new 256)
+        (alloc tok_cap) (alloc tok_cap) (alloc tok_cap) 0 0
+        (alloc node_cap) (alloc node_cap) (alloc node_cap) (alloc node_cap)
+        (alloc node_cap) (alloc node_cap) (alloc node_cap) 0
+        (alloc extra_cap) 0
+        (call sb::str_buf_new (select (gt slen 256) 256 (select (lt slen 32) 32 slen)))
         ""))
       (if (not (call tokenize_cel st))
         (then
