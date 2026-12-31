@@ -1,0 +1,32 @@
+; Native test suite for ext/config 1.2.0 QoL batteries.
+(module ext/config/tests/config_v1_2_suite
+  (use std/alloc/str_buf as sb)
+  (use std/text/str as ts)
+  (use ext/config/parse as cp)
+
+  (fn test_config_parsers_and_redacted_dump
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let ok_d (and (eq (call cp::parse_duration_ms "30s") 30000)
+                     (eq (call cp::parse_duration_ms "5m") 300000)
+                     (eq (call cp::parse_duration_ms "250ms") 250)
+                     (eq (call cp::parse_duration_ms "bad") -1)))
+      (let ok_b (and (eq (call cp::parse_byte_size "16MB") 16000000)
+                     (eq (call cp::parse_byte_size "4KiB") 4096)
+                     (eq (call cp::parse_byte_size "1GiB") 1073741824)
+                     (eq (call cp::parse_byte_size "-1MB") -1)))
+      (let ok_u (and (call cp::is_valid_http_url "https://api.westness.cc/v1")
+                     (not (call cp::is_valid_http_url "ftp://bad"))
+                     (not (call cp::is_valid_http_url "https://"))))
+      (let rb (call sb::str_buf_new 256))
+      (do (call sb::str_buf_push_bytes rb (call cp::config_dump_row "http.port" "flag" "8080" false)))
+      (do (call sb::str_buf_push_bytes rb (call cp::config_dump_row "db.password" "env" "s3cr3t!" true)))
+      (let dump (call cp::config_dump_redacted (call sb::str_buf_finish rb)))
+      (let ok_dump (and (call ts::contains dump "http.port")
+                        (call ts::contains dump "8080")
+                        (call ts::contains dump "[REDACTED]")
+                        (not (call ts::contains dump "s3cr3t!"))))
+      (ret (and ok_d ok_b ok_u ok_dump))))
+)

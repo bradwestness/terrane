@@ -34895,6 +34895,67 @@ Exercises lazy HWM zeroing and returns `0` on success.
             srv.shutdown()
             srv.server_close()
 
+    def test_config_parsers_dump_and_log_scoped_sampler(self) -> None:
+        v1 = run_cmd([self.terrane, "verify", "plates/ext/config"], cwd=self.repo_root)
+        assert b"4/4 spec(s) passed" in v1.stdout, v1.stdout
+        t1 = run_cmd([self.terrane, "test", "plates/ext/config"], cwd=self.repo_root)
+        assert b"2/2 test suite(s) passed" in t1.stdout, t1.stdout
+        v2 = run_cmd([self.terrane, "verify", "plates/ext/log"], cwd=self.repo_root)
+        assert b"3/3 spec(s) passed" in v2.stdout, v2.stdout
+        t2 = run_cmd([self.terrane, "test", "plates/ext/log"], cwd=self.repo_root)
+        assert b"2/2 test suite(s) passed" in t2.stdout, t2.stdout
+
+        # Live native E2E exercising ext/config/loader duration/byte_size/http_url + ext/log/logger scoped & sampled emission
+        with tempfile.TemporaryDirectory(prefix="trn_cfg_log_") as td:
+            d = Path(td)
+            (d / ".trn").mkdir()
+            (d / "_plate.trn.v.md").write_text(
+                "# cfg_log_demo\n\n## Permissions\n- Only: `alloc, clock, fs, io`\n\n"
+                "## Dependencies\n- `std` (allow: `alloc, clock, fs, io`)\n"
+                "- `ext/config` (allow: `alloc, fs, io`)\n- `ext/otel` (allow: `alloc`)\n- `ext/log` (allow: `alloc, clock, io`)\n\n"
+                "## Entrypoint\n- `main`\n\n## Limits\n- Wasm size: <= 512 KB\n- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (d / "main.trn.v.md").write_text(
+                "# cfg_log_demo/main\n\n## Permissions\n- Only: `alloc, clock, fs, io`\n\n"
+                "## Dependencies\n- `std` (allow: `alloc, clock, fs, io`)\n"
+                "- `ext/config` (allow: `alloc, fs, io`)\n- `ext/otel` (allow: `alloc`)\n- `ext/log` (allow: `alloc, clock, io`)\n\n"
+                "## Behavior\n\n### `main() -> int`\n- Returns `result >= 0`\n- Unchecked: `live config & log E2E`\n",
+                encoding="utf-8",
+            )
+            (d / ".trn" / "main.trn").write_text(
+                "(module cfg_log_demo/main\n"
+                "  (use std/text/str as ts)\n"
+                "  (use ext/config/loader as cfg)\n"
+                "  (use ext/otel/context as octx)\n"
+                "  (use ext/log/record as rec)\n"
+                "  (use ext/log/sampler as smp)\n"
+                "  (use ext/log/logger as lg)\n"
+                "  (fn main (params) (eff alloc clock fs io) (ens (ge result 0)) (ret i64) (body\n"
+                "    (let c (call cfg::config_new \"\" \"\"))\n"
+                "    (let _ok (call cfg::config_load_dotenv_str c \"TIMEOUT=45s\\nMAX_BODY=8MiB\\nAPI_URL=https://api.example.com/v1\\n\"))\n"
+                "    (let tms (call cfg::config_get_duration_ms c \"timeout\" \"TIMEOUT\" \"\" 5000 100 600000))\n"
+                "    (let msz (call cfg::config_get_byte_size c \"max_body\" \"MAX_BODY\" \"\" 1024 64 104857600))\n"
+                "    (let url (call cfg::config_get_http_url c \"api_url\" \"API_URL\" \"\" \"\" true))\n"
+                "    (if (or (ne tms 45000) (ne msz 8388608) (not (call ts::starts_with url \"https://\")) (not (call cfg::config_is_ok c))) (then (ret 1)))\n"
+                "    (let logger (call lg::logger_new rec::LVL_INFO lg::SINK_MEMORY \"svc\" \"demo\"))\n"
+                "    (let sampler (call smp::log_sampler_new 1 1000 64))\n"
+                "    (let sc (call smp::scoped_with_trace (call smp::scoped_with_str (call smp::scoped_new) \"tenant\" \"acme\") (call octx::trace_ctx_new 1 2 3 0 1) \"req-7\"))\n"
+                "    (let _e0 (call lg::logger_info_scoped logger \"started\" sc))\n"
+                "    (let e1 (call lg::logger_error_sampled logger sampler \"db_err\" 100 \"db fail\" sc))\n"
+                "    (let e2 (call lg::logger_error_sampled logger sampler \"db_err\" 200 \"db fail\" sc))\n"
+                "    (let e3 (call lg::logger_error_sampled logger sampler \"db_err\" 1500 \"db fail\" sc))\n"
+                "    (let mem (call lg::logger_memory_output logger))\n"
+                "    (if (or (not e1) e2 (not e3) (not (call ts::contains mem \"\\\"tenant\\\":\\\"acme\\\"\")) (not (call ts::contains mem \"\\\"suppressed_count\\\":1\"))) (then (ret 2)))\n"
+                "    (do (host io.write_bytes \"CFG_LOG_OK\"))\n"
+                "    (ret 0))))\n",
+                encoding="utf-8",
+            )
+            out_bin = d / exe("cfg_log_demo")
+            run_cmd([self.terrane, "build", ".", "--native", "--no-verify", "--plates-dir", str(self.repo_root / "plates"), "-o", str(out_bin)], cwd=d)
+            r = run_cmd([str(out_bin)], cwd=d)
+            assert r.stdout == b"CFG_LOG_OK", r.stdout
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -35065,6 +35126,7 @@ Exercises lazy HWM zeroing and returns `0` on success.
             self.test_ext_auth_password_totp_apikeys_and_presets,
             self.test_ext_sql_query_builder_and_cross_dialect_migrate,
             self.test_resilience_bulkhead_http_ratelimit_and_client_qol,
+            self.test_config_parsers_dump_and_log_scoped_sampler,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:
