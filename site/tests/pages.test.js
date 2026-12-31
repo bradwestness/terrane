@@ -37,6 +37,14 @@ Deno.test("videos.html embeds the Terrane YouTube playlist and featured episodes
     "videos.html missing direct Episode 3 YouTube link",
   );
   assert(
+    html.includes("https://www.youtube-nocookie.com/embed/9wnkiaQYSqQ?rel=0"),
+    "videos.html missing Episode 4 OCI Containers embed",
+  );
+  assert(
+    html.includes("https://youtu.be/9wnkiaQYSqQ"),
+    "videos.html missing direct Episode 4 YouTube link",
+  );
+  assert(
     html.includes('href="videos.html" aria-current="page"'),
     "videos.html missing active nav indicator",
   );

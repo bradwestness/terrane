@@ -1,6 +1,6 @@
 # Docker, Compose & Daemonless OCI Images
 
-Terrane compiles to **100% static, zero-libc ELF64 binaries** for `linux/amd64` and `linux/arm64` from any host OS (Linux, macOS, or Windows). Combined with Terrane's pure-Terrane OCI Distribution v1.1 engine (`plates/cli/oci`), you get three ergonomic container workflows out of the box—with no `musl` cross-toolchains, no `cargo-chef` caching hacks, and `< 1 MB` `FROM scratch` production images.
+Terrane compiles to **100% static, zero-libc ELF64 binaries** for `linux/amd64` and `linux/arm64` from any host OS (Linux, macOS, or Windows). Combined with Terrane's pure-Terrane OCI Distribution v1.1 engine (`plates/cli/oci`), you get three ergonomic container workflows out of the box—with no `musl` cross-toolchains, no `cargo-chef` caching hacks, and `< 1 MB` `FROM scratch` production images (see also the [17 KB `FROM scratch` Containers Walkthrough Video](https://youtu.be/9wnkiaQYSqQ)).
 
 ---
 
