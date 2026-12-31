@@ -211,6 +211,22 @@ non-object/non-array root.
 | "123" | 1 | "" |
 | "[1,2" | 1 | "" |
 
+### `json_rt_scratch_new() -> JsonRtScratch`
+Allocates a reusable worker-owned `JsonRtScratch` (lazily-grown AST arrays, traversal stacks, and
+output `StrBuf`) so `transform_json_doc_into` handles repeated `POST /json` requests with zero
+per-request heap allocations.
+
+- Returns `result.ast.cap == 0 and len(result.p_stk_id) == 65`
+
+### `transform_json_doc_into(raw: bytes, base_off: int, slen: int, k: int, jsc: JsonRtScratch) -> int`
+Zero-allocation reusable-scratch variant of `transform_json_doc` operating directly on slice
+`raw[base_off..base_off+slen)` and writing canonical JSON into `jsc.out.data[0..result)`. Returns
+bytes written (`>= 2`) on success or `-1` on invalid JSON.
+
+- Given `0 <= base_off and 0 <= slen and base_off <= len(raw) and slen <= len(raw) - base_off`
+- When `slen < 2`, returns `result == -1`
+- Returns `result == -1 or (2 <= result and result <= len(jsc.out.data))`
+
 ### `grpc_sum_handle(frame: bytes) -> bytes`
 Decodes a 5-byte length-prefixed gRPC frame carrying Protobuf `benchmark.SumRequest { int32 a = 1; int32 b = 2; }`,
 computes `result = a + b`, and returns the 5-byte length-prefixed gRPC frame carrying Protobuf
