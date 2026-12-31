@@ -171,6 +171,34 @@
     (ret i64)
     (body (ret (div (get tb tokens_milli) 1000))))
 
+  ; Pure QF_LIA exact clamped multiplication: min(cap_m, elapsed * rate) for rate <= 1_000_000 (< 2^20).
+  (fn mul_refill_clamped
+    (params (val elapsed i64) (val rate i64) (val cap_m i64))
+    (eff)
+    (req (and (ge elapsed 0) (le elapsed 1000000000) (ge rate 1) (le rate 1000000) (ge cap_m 1000) (le cap_m 1000000000)))
+    (ens (and (ge result 0) (le result cap_m)))
+    (ret i64)
+    (body
+      (if (ge elapsed cap_m) (then (ret cap_m)))
+      (let_mut a elapsed)
+      (let_mut b rate)
+      (let_mut acc 0)
+      (let_mut step 0)
+      (while (inv (and (ge step 0) (le step 21) (ge a 0) (le a cap_m) (ge b 0) (le b 1000000) (ge acc 0) (le acc cap_m)))
+             (decreases (sub 21 step)) (and (gt b 0) (lt step 21))
+        (if (eq (rem b 2) 1)
+          (then
+            (let s (add acc a))
+            (if (ge s cap_m) (then (ret cap_m)))
+            (set acc s)))
+        (set b (div b 2))
+        (if (gt b 0)
+          (then
+            (let a2 (add a a))
+            (if (ge a2 cap_m) (then (set a cap_m)) (else (set a a2)))))
+        (set step (add step 1)))
+      (ret acc)))
+
   (fn bucket_allow
     (params (mut tb TokenBucket) (val cost i64) (val now_ms i64))
     (eff)
@@ -193,7 +221,7 @@
           (if (ge elapsed 1000000000)
             (then (set_field tb tokens_milli cap_m))
             (else
-              (let added (mul elapsed (get tb rate_per_sec)))
+              (let added (call mul_refill_clamped elapsed (get tb rate_per_sec) cap_m))
               (let deficit (sub cap_m (get tb tokens_milli)))
               (if (ge added deficit)
                 (then (set_field tb tokens_milli cap_m))
