@@ -12,9 +12,10 @@ Terrane `1.0` is live with frozen core IR, VerifiedMark binding, `std/` API, CLI
   - *Weir & Verified Rules Engine on Kafka* (`ext/weir` + `ext/rules` + `examples/ruleflow` — `terrane init --weir`, agent-assisted `weir-architect` MCP design loop, live `terrane dev` hot-reload, interactive `/simulate` What-If UI, per-rule `.trn.v.md` Z3 proofs, `ext/kafka`, `ext/cel`, and live Kafka Testcontainers).
   - *Follow-up demos:* Deterministic Simulation Testing (`std/sim`) + enterprise Testcontainers, and the agent-first MCP Oracle (`terrane-mcp`).
 
-## Next — Upstream Benchmarks & Hardware Crypto Acceleration
-- **Upstream Benchmark PR Follow-Through (`HttpArena` & `the-benchmarker/web-frameworks`):** Track open upstream submissions (`http-arena/HttpArena#2188` and `the-benchmarker/web-frameworks#11071`), update the upstream HttpArena submission to Terrane `v1.1.0` (25 profiles including `baseline-h3`, `static-h3`, and Linux kTLS offload) once `v1.1.0` is published, and record published official leaderboard results.
-- **Native Hardware Crypto & Batched UDP Codegen (`v1.2.0`):** Add native x86-64 AES-NI/PCLMULQDQ & ARM64 Crypto instructions plus batched `recvmmsg`/`sendmmsg` and UDP GSO (`UDP_SEGMENT`) in `plates/native/` so userspace TLS 1.3 and QUIC/HTTP/3 saturate multi-gigabit workloads even on hosts without Linux kTLS.
+## Next — Toolchain Concurrency, Upstream Benchmarks & Hardware Crypto Acceleration
+- **PID-Scoped Temporary Paths & Concurrent Toolchain Isolation (`plates/tools/common/os`, `terrane-{verify,build,test}`):** Scope `tools/common/os::temp_path` (currently fixed `/tmp/<name>` on Unix and `.terrane_tmp_<name>` on Windows) with a per-process PID / unique nonce (plus atomic temp-file writes for `.terrane/cache/` shards) so multiple concurrent `terrane verify`, `terrane build`, and `terrane test` invocations across separate repositories on the same host never collide on shared temp files.
+- **Upstream Benchmark PR Follow-Through (`HttpArena` & `the-benchmarker/web-frameworks`):** Track open upstream submissions (`http-arena/HttpArena#2188` and `the-benchmarker/web-frameworks#11071`), update the upstream HttpArena submission to Terrane `v1.2.0` (with 1-RTT QUIC/HTTP/3 coalescing, zero-alloc HTTP/2 & gRPC, compression/JSON speedups, and kTLS startup probing), and record published official leaderboard results.
+- **Native Hardware Crypto & Batched UDP Codegen (`v1.3.0`):** Add native x86-64 AES-NI/PCLMULQDQ & ARM64 Crypto instructions plus batched `recvmmsg`/`sendmmsg` and UDP GSO (`UDP_SEGMENT`) in `plates/native/` so userspace TLS 1.3 and QUIC/HTTP/3 saturate multi-gigabit workloads even on hosts without Linux kTLS.
 
 ## Later — Post-1.0 Ecosystem & Launch Media
 
