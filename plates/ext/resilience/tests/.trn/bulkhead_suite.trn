@@ -1,0 +1,37 @@
+; Native test suite for ext/resilience/bulkhead.
+(module ext/resilience/tests/bulkhead_suite
+  (use ext/resilience/bulkhead as bh)
+
+  (fn test_bulkhead_permits_and_sliding_window
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let b (call bh::bulkhead_new 2))
+      (let a1 (call bh::bulkhead_try_acquire b))
+      (let a2 (call bh::bulkhead_try_acquire b))
+      (let a3 (call bh::bulkhead_try_acquire b))
+      (let ok_b1 (and a1 a2 (not a3) (eq (call bh::bulkhead_in_flight b) 2) (eq (call bh::bulkhead_available b) 0) (eq (call bh::bulkhead_rejected b) 1)))
+      (do (call bh::bulkhead_release b))
+      (let a4 (call bh::bulkhead_try_acquire b))
+      (do (call bh::bulkhead_release b))
+      (do (call bh::bulkhead_release b))
+      (do (call bh::bulkhead_release b))
+      (let ok_b2 (and a4 (eq (call bh::bulkhead_in_flight b) 0) (eq (call bh::bulkhead_available b) 2)))
+      ; Sliding window: 2 requests per 1000ms
+      (let lim (call bh::sliding_limiter_new 2 1000 32))
+      (let d1 (call bh::sliding_limiter_check lim "10.0.0.1" 1000))
+      (let d2 (call bh::sliding_limiter_check lim "10.0.0.1" 1200))
+      (let d3 (call bh::sliding_limiter_check lim "10.0.0.1" 1300))
+      ; Other key unaffected
+      (let d_other (call bh::sliding_limiter_check lim "10.0.0.2" 1300))
+      ; Halfway into next window (t=2500ms): prev weight = 2 * 500 / 1000 = 1 -> 1 allowed, 2nd rejected
+      (let d4 (call bh::sliding_limiter_check lim "10.0.0.1" 2500))
+      (let d5 (call bh::sliding_limiter_check lim "10.0.0.1" 2500))
+      (let ok_sw (and (get d1 allowed) (eq (get d1 remaining) 1)
+                      (get d2 allowed) (eq (get d2 remaining) 0)
+                      (not (get d3 allowed)) (gt (get d3 retry_after_ms) 0)
+                      (get d_other allowed)
+                      (get d4 allowed) (not (get d5 allowed))))
+      (ret (and ok_b1 ok_b2 ok_sw))))
+)

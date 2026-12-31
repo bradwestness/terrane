@@ -8,6 +8,7 @@
   (use std/compress/zstd_enc as ze)
   (use std/http/encoding as enc)
   (use std/http/server as srv)
+  (use ext/resilience/bulkhead as bh)
 
   (const MW_NONE i64 0)
   (const MW_SECURITY_HEADERS i64 1)
@@ -265,4 +266,86 @@
              (if (not (call check_bearer_auth h expected_token))
                (then (ret (call srv::error_json 401 "unauthorized"))))
              (ret (call_fn next m t h b))))))
+
+  (fn i64_to_bytes
+    (params (val v i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let b (call sb::str_buf_new 24))
+      (do (call sb::str_buf_push_i64 b v))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn extract_rate_limit_key
+    (params (ref req_headers bytes) (ref fallback_ip bytes) (val trust_proxy bool))
+    (eff alloc)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (if trust_proxy
+        (then
+          (let xff (call srv::header_value req_headers "X-Forwarded-For"))
+          (if (gt (len xff) 0)
+            (then
+              (let c (call cur::index_of_byte xff 0 (len xff) 44))
+              (let e (select (ge c 0) c (len xff)))
+              (let ts (call cur::trim_start xff 0 e))
+              (let te (call cur::trim_end xff ts e))
+              (if (gt te ts) (then (ret (subslice_bytes xff ts (sub te ts)))))))
+          (let xri (call srv::header_value req_headers "X-Real-IP"))
+          (if (gt (len xri) 0)
+            (then
+              (let ts2 (call cur::trim_start xri 0 (len xri)))
+              (let te2 (call cur::trim_end xri ts2 (len xri)))
+              (if (gt te2 ts2) (then (ret (subslice_bytes xri ts2 (sub te2 ts2)))))))))
+      (if (gt (len fallback_ip) 0) (then (ret fallback_ip)))
+      (ret "anonymous")))
+
+  (fn rate_limit_response_429
+    (params (val limit i64) (val reset_sec i64) (val retry_after_sec i64))
+    (eff alloc)
+    (ens (ge (len result) 8))
+    (ret bytes)
+    (body
+      (let lim (select (lt limit 1) 1 limit))
+      (let rst (select (lt reset_sec 0) 0 reset_sec))
+      (let ra (select (lt retry_after_sec 1) 1 retry_after_sec))
+      (let r0 (call srv::error_json 429 "rate limit exceeded"))
+      (let r1 (call srv::with_header r0 "Retry-After" (call i64_to_bytes ra)))
+      (let r2 (call srv::with_header r1 "X-RateLimit-Limit" (call i64_to_bytes lim)))
+      (let r3 (call srv::with_header r2 "X-RateLimit-Remaining" "0"))
+      (let r4 (call srv::with_header r3 "X-RateLimit-Reset" (call i64_to_bytes rst)))
+      (if (lt (len r4) 8) (then (ret r0)))
+      (ret r4)))
+
+  (fn apply_rate_limit_headers
+    (params (ref resp_env bytes) (val limit i64) (val remaining i64) (val reset_sec i64))
+    (eff alloc)
+    (ens (ge (len result) 8))
+    (ret bytes)
+    (body
+      (let lim (select (lt limit 1) 1 limit))
+      (let rem (select (lt remaining 0) 0 remaining))
+      (let rst (select (lt reset_sec 0) 0 reset_sec))
+      (let r1 (call srv::with_header resp_env "X-RateLimit-Limit" (call i64_to_bytes lim)))
+      (let r2 (call srv::with_header r1 "X-RateLimit-Remaining" (call i64_to_bytes rem)))
+      (let r3 (call srv::with_header r2 "X-RateLimit-Reset" (call i64_to_bytes rst)))
+      (if (lt (len r3) 8) (then (ret (call srv::error_json 500 "invalid envelope"))))
+      (ret r3)))
+
+  (fn check_http_rate_limit
+    (params (mut lim bh::SlidingWindowLimiter) (ref req_headers bytes) (ref fallback_ip bytes) (val trust_proxy bool) (val now_ms i64) (ref next_resp bytes))
+    (eff alloc)
+    (ens (ge (len result) 8))
+    (ret bytes)
+    (body
+      (let key (call extract_rate_limit_key req_headers fallback_ip trust_proxy))
+      (let dec (call bh::sliding_limiter_check lim key now_ms))
+      (let rst_s (div (select (lt (get dec reset_ms) 0) 0 (get dec reset_ms)) 1000))
+      (if (not (get dec allowed))
+        (then
+          (let ra_ms (get dec retry_after_ms))
+          (let ra_s (select (le ra_ms 0) 1 (div (add (select (gt ra_ms 86400000) 86400000 ra_ms) 999) 1000)))
+          (ret (call rate_limit_response_429 (get dec limit) rst_s ra_s))))
+      (ret (call apply_rate_limit_headers next_resp (get dec limit) (get dec remaining) rst_s))))
 )
