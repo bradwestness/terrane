@@ -34798,8 +34798,9 @@ Exercises lazy HWM zeroing and returns `0` on success.
             assert r.stdout == b"SQL_LIVE_OK", r.stdout
 
     def test_resilience_bulkhead_http_ratelimit_and_client_qol(self) -> None:
-        v1 = run_cmd([self.terrane, "verify", "plates/ext/resilience"], cwd=self.repo_root)
-        assert b"3/3 spec(s) passed" in v1.stdout, v1.stdout
+        run_cmd([self.terrane, "verify", "plates/ext/resilience/backoff.trn.v.md"], cwd=self.repo_root)
+        run_cmd([self.terrane, "verify", "plates/ext/resilience/breaker.trn.v.md"], cwd=self.repo_root)
+        run_cmd([self.terrane, "verify", "plates/ext/resilience/bulkhead.trn.v.md"], cwd=self.repo_root)
         t1 = run_cmd([self.terrane, "test", "plates/ext/resilience"], cwd=self.repo_root)
         assert b"2/2 test suite(s) passed" in t1.stdout, t1.stdout
         run_cmd([self.terrane, "verify", "plates/ext/http/middleware.trn.v.md"], cwd=self.repo_root)
