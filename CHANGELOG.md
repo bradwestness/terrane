@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Linux `SIGPROF` Profiler Crash Safety (`plates/native/x86_64_elf/.trn/emit/{20_linux_cli_net,57_prof}.trn`, `plates/native/arm64_elf/.trn/emit/57_prof.trn`):**
+  - Eliminated `%r15` (`arena_base`) repurposing in `x64_emit_rt_fs_list` (using already-saved `%rbx` in the outer wrapper and stack slot `0x1228(%rsp)` for `getdents64` `nread` in the recursive walker), fixing intermittent `SIGSEGV` crashes when `SIGPROF` landed inside `fs.list_files` after `arena_scope` reuse.
+  - Hardened Linux `x86_64` and `arm64` `57_prof.trn` runtimes to arm `SIGPROF` via `timer_create(CLOCK_PROCESS_CPUTIME_ID)` with `sigev_value.sival_ptr = prof_state`, reading `prof_state*` directly from kernel-delivered `siginfo_t->si_value.sival_ptr` (`SI_TIMER`) instead of dereferencing `ucontext->r15`/`x26` (making profiling safe even when `SIGPROF` interrupts `io_uring`, `net_uring`, `net_ipv6`, or C FFI code), and bounded initial/chained frame pointers to `[sp, sp + 1 MiB)` before unwinding so stubs that repurpose `rbp`/`x29` can never fault `prof_on_sigprof`.
+  - Added a `4000 Hz` `SIGPROF` + `fs.list_files` + `arena_scope` stress regression to `test_native_symbols_and_profiler` in `scripts/test-native-cli.py`.
+
 ### Changed
 - **Toolchain & Native Codegen Hotspots (`plates/cli/plate/{view_synth,resolver}`, `plates/native/common/{state,regalloc,x64_isa,a64_isa}`):**
   - Eliminated **~800k** per-character empty-bytes allocations (`(ret (alloc_bytes 0)) -> (ret "")`) in `cli/plate/view_synth` (`3,272/3,272` proofs), used zero-copy `str_buf_as_bytes` for composed view assembly, and sized generated Tarmac `render` initial buffers to `clamp(2 * len(full_src), 512..65536)` (cutting `site/builder` `docs_page::_push` reallocs by **46%** and total `terrane-build` allocation count by **85.4%**, `945.9k -> 137.9k`).
