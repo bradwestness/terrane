@@ -7,16 +7,20 @@
   (use ext/http/server as xsrv)
   (use httparena/core as core)
 
-  ; Zero-allocation fast-path HPACK check over `src[poff..poff+plen)`: returns `true` iff the block
-  ; contains only static indices (<= 61) and literal headers (no dynamic index >= 62).
-  ; When `allow_inc` is true (peer ACKed our SETTINGS_HEADER_TABLE_SIZE=0 or sent a 0x20 size=0 update),
-  ; 0x40..0x7f literal-with-incremental-indexing headers with static/literal names are also stateless (RFC 7541 §4.4).
-  (fn h2_hpack_is_static_slice
-    (params (ref src bytes) (val poff i64) (val plen i64) (val allow_inc0 bool))
+  ; Zero-allocation single-pass static HPACK parser over `src[poff..poff+plen)`.
+  ; Populates `hp0.hdr_meta[0..7]`: `[0]=method (1=GET,2=POST,0=other), [1]=path_in_src, [2]=p_off, [3]=p_len, [4]=ae_in_src, [5]=ae_off, [6]=ae_len`.
+  ; Returns `true` if handled without dynamic table (static indices <= 61 + stateless literals), `false` to fall back to `hp::hpack_decode`.
+  (fn h2_parse_headers_fast
+    (params (mut hp0 H2Pool) (ref src bytes) (val poff i64) (val plen i64) (val allow_inc0 bool))
     (eff)
     (req (and (ge poff 0) (ge plen 0) (le poff (len src)) (le plen (sub (len src) poff))))
     (ret bool)
     (body
+      (if (or (lt (len (get hp0 hdr_meta)) 8) (lt (len (get hp0 path_tmp)) 512) (lt (len (get hp0 ae_tmp)) 128))
+        (then (ret false)))
+      (store (get hp0 hdr_meta) 0 0) (store (get hp0 hdr_meta) 1 0)
+      (store (get hp0 hdr_meta) 2 0) (store (get hp0 hdr_meta) 3 0)
+      (store (get hp0 hdr_meta) 4 0) (store (get hp0 hdr_meta) 5 0) (store (get hp0 hdr_meta) 6 0)
       (let end_p (add poff plen))
       (let_mut allow_inc allow_inc0)
       (let_mut i poff)
@@ -27,35 +31,37 @@
           (then
             (let idx (band b0 127))
             (if (or (eq idx 0) (gt idx 61)) (then (ret false)))
+            (if (eq idx 2) (then (store (get hp0 hdr_meta) 0 1))
+              (elif (eq idx 3) (store (get hp0 hdr_meta) 0 2))
+              (elif (eq idx 4)
+                (store_u8 (get hp0 path_tmp) 0 47)
+                (store (get hp0 hdr_meta) 1 0) (store (get hp0 hdr_meta) 2 0) (store (get hp0 hdr_meta) 3 1))
+              (elif (eq idx 16)
+                (copy_bytes (get hp0 ae_tmp) 0 "gzip, deflate" 0 13)
+                (store (get hp0 hdr_meta) 4 0) (store (get hp0 hdr_meta) 5 0) (store (get hp0 hdr_meta) 6 13)))
             (set i (add i 1)))
-          (elif (ne (band b0 64) 0)
-            (if (not allow_inc) (then (ret false)))
-            (let inc_idx (band b0 63))
-            (if (ge inc_idx 62) (then (ret false)))
-            (set i (add i 1))
-            (if (eq inc_idx 0)
-              (then
-                (if (ge i end_p) (then (ret false)))
-                (let inl (band (load_u8 src i) 127))
-                (if (or (eq inl 127) (gt (add 1 inl) (sub end_p i))) (then (ret false)))
-                (set i (add (add i 1) inl))))
-            (if (ge i end_p) (then (ret false)))
-            (let ivl (band (load_u8 src i) 127))
-            (if (or (eq ivl 127) (gt (add 1 ivl) (sub end_p i))) (then (ret false)))
-            (set i (add (add i 1) ivl)))
           (elif (eq b0 32)
             (set allow_inc true)
             (set i (add i 1)))
-          (elif (ne (band b0 32) 0) (ret false))
+          (elif (and (eq (band b0 64) 0) (ne (band b0 32) 0)) (ret false))
           (else
-            (let nidx (band b0 15))
-            (set i (add i 1))
-            (if (eq nidx 15)
+            (let_mut nidx 0)
+            (if (ne (band b0 64) 0)
               (then
-                (if (ge i end_p) (then (ret false)))
-                (let ext (load_u8 src i))
-                (if (or (ne (band ext 128) 0) (gt (add 15 ext) 61)) (then (ret false)))
-                (set i (add i 1))))
+                (if (not allow_inc) (then (ret false)))
+                (set nidx (band b0 63))
+                (if (ge nidx 62) (then (ret false)))
+                (set i (add i 1)))
+              (else
+                (set nidx (band b0 15))
+                (set i (add i 1))
+                (if (eq nidx 15)
+                  (then
+                    (if (ge i end_p) (then (ret false)))
+                    (let ext (load_u8 src i))
+                    (if (or (ne (band ext 128) 0) (gt (add 15 ext) 61)) (then (ret false)))
+                    (set nidx (add 15 ext))
+                    (set i (add i 1))))))
             (if (eq nidx 0)
               (then
                 (if (ge i end_p) (then (ret false)))
@@ -63,75 +69,100 @@
                 (if (or (eq nl0 127) (gt (add 1 nl0) (sub end_p i))) (then (ret false)))
                 (set i (add (add i 1) nl0))))
             (if (ge i end_p) (then (ret false)))
-            (let vl0 (band (load_u8 src i) 127))
+            (let vb (load_u8 src i))
+            (let vh (ne (band vb 128) 0))
+            (let vl0 (band vb 127))
             (if (or (eq vl0 127) (gt (add 1 vl0) (sub end_p i))) (then (ret false)))
-            (set i (add (add i 1) vl0))))
+            (let voff (add i 1))
+            (set i (add voff vl0))
+            (if (eq nidx 4)
+              (then
+                (if (not vh)
+                  (then
+                    (store (get hp0 hdr_meta) 1 1) (store (get hp0 hdr_meta) 2 voff) (store (get hp0 hdr_meta) 3 vl0))
+                  (else
+                    (let dl (call hp::huffman_decode_slice_into src voff vl0 (get hp0 path_tmp) 0 512))
+                    (if (lt dl 0) (then (ret false)))
+                    (store (get hp0 hdr_meta) 1 0) (store (get hp0 hdr_meta) 2 0) (store (get hp0 hdr_meta) 3 dl))))
+              (elif (eq nidx 16)
+                (if (not vh)
+                  (then
+                    (store (get hp0 hdr_meta) 4 1) (store (get hp0 hdr_meta) 5 voff) (store (get hp0 hdr_meta) 6 vl0))
+                  (else
+                    (let al (call hp::huffman_decode_slice_into src voff vl0 (get hp0 ae_tmp) 0 128))
+                    (if (lt al 0) (then (ret false)))
+                    (store (get hp0 hdr_meta) 4 0) (store (get hp0 hdr_meta) 5 0) (store (get hp0 hdr_meta) 6 al)))))))
         (set g (add g 1)))
       (ret (eq i end_p))))
 
-  ; Scoped static-only HPACK dispatch over `src[poff..poff+plen)` (ZERO permanent arena retention!).
-  ; Handles `/baseline2`, `/baseline11`, `/json/{count}?m=`, `/static/{file}`, `/spec`, and `POST /benchmark.BenchmarkService/GetSum`.
-  ; Returns `>= out_pos` on handled GET, `-3` if POST gRPC stream registered, `-4` if fallback needed, `-1` if `dst` full, `-2` on error.
-  (fn h2_handle_headers_static_scoped
-    (params (ref hp0 H2Pool) (val sid i64) (val end_s bool) (ref src bytes) (val poff i64) (val plen i64)
-            (ref sh ServerShared) (mut dst bytes) (val out_pos i64) (val out_lim i64))
+  ; Zero-allocation fast dispatch for parsed static HPACK headers (`hp0.hdr_meta`).
+  ; Returns `>= out_pos` on handled GET, `-3` if POST gRPC stream registered, `-4` if fallback needed, `-1` if `dst` full.
+  (fn h2_dispatch_parsed_fast
+    (params (ref hp0 H2Pool) (val sid i64) (val end_s bool) (ref src bytes)
+            (ref sh ServerShared) (mut sc WorkerScratch) (mut dst bytes) (val out_pos i64) (val out_lim i64))
     (eff alloc fs)
-    (req (and (ge poff 0) (ge plen 0) (le poff (len src)) (le plen (sub (len src) poff))
-              (ge out_pos 0) (le out_pos out_lim) (le out_lim (len dst))))
+    (req (and (ge out_pos 0) (le out_pos out_lim) (le out_lim (len dst))))
     (ens (or (lt result 0) (and (ge result out_pos) (le result out_lim))))
     (ret i64)
     (body
-      (let_mut res -2)
-      (arena_scope
-        (let tmp_tbl (call hp::hpack_table_new 0))
-        (let dec (call hp::hpack_decode tmp_tbl (subslice_bytes src poff plen)))
-        (if (get dec ok)
-          (then
-            (let hdrs (get dec headers))
-            (let mth (call h2_hdr_val hdrs ":method"))
-            (let pth (call h2_hdr_val hdrs ":path"))
-            (if end_s
+      (if (lt (len (get hp0 hdr_meta)) 8) (then (ret -4)))
+      (let mth (load (get hp0 hdr_meta) 0))
+      (let pin (load (get hp0 hdr_meta) 1))
+      (let p_off (load (get hp0 hdr_meta) 2))
+      (let tlen (load (get hp0 hdr_meta) 3))
+      (let pbuf (select (eq pin 1) src (get hp0 path_tmp)))
+      (if (or (lt p_off 0) (lt tlen 0) (gt p_off (len pbuf)) (gt tlen (sub (len pbuf) p_off))) (then (ret -4)))
+      (if (not end_s)
+        (then
+          (if (and (eq mth 2) (eq tlen 34) (call cur::slices_eq pbuf p_off 34 "/benchmark.BenchmarkService/GetSum" 0 34))
+            (then (ret -3)))
+          (ret out_pos)))
+      (let p_end (add p_off tlen))
+      (let qidx (call cur::index_of_byte pbuf p_off p_end 63))
+      (let plen2 (select (ge qidx 0) (sub qidx p_off) tlen))
+      (let qoff (select (ge qidx 0) (add qidx 1) p_end))
+      (let qlen (select (ge qidx 0) (sub p_end qoff) 0))
+      (if (or (and (eq plen2 10) (call cur::slices_eq pbuf p_off 10 "/baseline2" 0 10))
+              (and (eq plen2 11) (call cur::slices_eq pbuf p_off 11 "/baseline11" 0 11)))
+        (then
+          (let_mut a 0) (let_mut b 0)
+          (if (gt qlen 0)
+            (then (set a (call core::parse_query_i64_slice pbuf qoff qlen "a" 0))
+                  (set b (call core::parse_query_i64_slice pbuf qoff qlen "b" 0))))
+          (let ac (select (gt a 1000000000000) 1000000000000 (select (lt a -1000000000000) -1000000000000 a)))
+          (let bc (select (gt b 1000000000000) 1000000000000 (select (lt b -1000000000000) -1000000000000 b)))
+          (let nb (get sc num_buf))
+          (if (lt (len nb) 32) (then (ret -1)))
+          (let nl (call cfmt::write_i64 nb 0 (add ac bc)))
+          (if (or (lt nl 0) (gt nl (len nb))) (then (ret -1)))
+          (let p1 (call h2_write_raw_frame dst out_pos out_lim 1 4 sid (get hp0 hpack_plain200) 0 (len (get hp0 hpack_plain200))))
+          (if (lt p1 out_pos) (then (ret -1)))
+          (ret (call h2_write_raw_frame dst p1 out_lim 0 1 sid nb 0 nl))))
+      (if (and (gt plen2 6) (call cur::slices_eq pbuf p_off 6 "/json/" 0 6))
+        (then
+          (ret (call h2_dispatch_json_fast hp0 sid src qoff qlen sh sc dst out_pos out_lim))))
+      (if (and (gt plen2 8) (call cur::slices_eq pbuf p_off 8 "/static/" 0 8))
+        (then
+          (let ain2 (load (get hp0 hdr_meta) 4))
+          (let aoff2 (load (get hp0 hdr_meta) 5))
+          (let alen2 (load (get hp0 hdr_meta) 6))
+          (let aeb2 (select (eq ain2 1) src (get hp0 ae_tmp)))
+          (let_mut sres -1)
+          (arena_scope
+            (if (and (ge p_off 0) (le p_off (len pbuf)) (le plen2 (sub (len pbuf) p_off)))
               (then
-                (let tlen (len pth))
-                (let qidx (call cur::index_of_byte pth 0 tlen 63))
-                (let plen2 (select (ge qidx 0) qidx tlen))
-                (let qoff (select (ge qidx 0) (add qidx 1) tlen))
-                (let qlen (select (ge qidx 0) (sub tlen qoff) 0))
-                (if (or (and (eq plen2 10) (call cur::slices_eq pth 0 10 "/baseline2" 0 10))
-                        (and (eq plen2 11) (call cur::slices_eq pth 0 11 "/baseline11" 0 11)))
-                  (then
-                    (let_mut a 0) (let_mut b 0)
-                    (if (gt qlen 0)
-                      (then (set a (call core::parse_query_i64_slice pth qoff qlen "a" 0))
-                            (set b (call core::parse_query_i64_slice pth qoff qlen "b" 0))))
-                    (let ac (select (gt a 1000000000000) 1000000000000 (select (lt a -1000000000000) -1000000000000 a)))
-                    (let bc (select (gt b 1000000000000) 1000000000000 (select (lt b -1000000000000) -1000000000000 b)))
-                    (let nb (alloc_bytes 32))
-                    (let nl (call cfmt::write_i64 nb 0 (add ac bc)))
-                    (if (and (ge nl 0) (le nl (len nb)))
-                      (then
-                        (let p1 (call h2_write_raw_frame dst out_pos out_lim 1 4 sid (get hp0 hpack_plain200) 0 (len (get hp0 hpack_plain200))))
-                        (if (ge p1 out_pos)
-                          (then (set res (call h2_write_raw_frame dst p1 out_lim 0 1 sid nb 0 nl)))
-                          (else (set res -1))))))
-                  (elif (and (gt plen2 6) (call cur::slices_eq pth 0 6 "/json/" 0 6))
-                    (let ae (call h2_hdr_val hdrs "accept-encoding"))
-                    (set res (call h2_dispatch_json_scoped hp0 sid pth plen2 qoff qlen ae sh dst out_pos out_lim)))
-                  (elif (and (gt plen2 8) (call cur::slices_eq pth 0 8 "/static/" 0 8))
-                    (let ae2 (call h2_hdr_val hdrs "accept-encoding"))
-                    (set res (call h2_dispatch_static hp0 sid pth plen2 ae2 sh dst out_pos out_lim)))
-                  (elif (and (eq plen2 5) (call cur::slices_eq pth 0 5 "/spec" 0 5))
-                    (let p3 (call h2_write_raw_frame dst out_pos out_lim 1 4 sid (get hp0 hpack_plain200) 0 (len (get hp0 hpack_plain200))))
-                    (if (ge p3 out_pos)
-                      (then (set res (call h2_write_raw_frame dst p3 out_lim 0 1 sid "spec ok" 0 7)))
-                      (else (set res -1))))
-                  (else (set res -4))))
-              (else
-                (if (and (eq (len mth) 4) (call cur::slices_eq mth 0 4 "POST" 0 4)
-                         (eq (len pth) 34) (call cur::slices_eq pth 0 34 "/benchmark.BenchmarkService/GetSum" 0 34))
-                  (then (set res -3))
-                  (else (set res out_pos))))))))
-      (ret res)))
+                (let tgt (subslice_bytes pbuf p_off plen2))
+                (let_mut ae2 "")
+                (if (and (gt alen2 0) (ge aoff2 0) (le aoff2 (len aeb2)) (le alen2 (sub (len aeb2) aoff2)))
+                  (then (set ae2 (subslice_bytes aeb2 aoff2 alen2))))
+                (set sres (call h2_dispatch_static hp0 sid tgt plen2 ae2 sh dst out_pos out_lim)))))
+          (ret sres)))
+      (if (and (eq plen2 5) (call cur::slices_eq pbuf p_off 5 "/spec" 0 5))
+        (then
+          (let p3 (call h2_write_raw_frame dst out_pos out_lim 1 4 sid (get hp0 hpack_plain200) 0 (len (get hp0 hpack_plain200))))
+          (if (lt p3 out_pos) (then (ret -1)))
+          (ret (call h2_write_raw_frame dst p3 out_lim 0 1 sid "spec ok" 0 7))))
+      (ret -4)))
 
   (fn h2_stream_put
     (params (mut hp0 H2Pool) (val ctx i64) (val sid i64) (val kind i64))
@@ -140,7 +171,7 @@
     (body
       (if (or (lt ctx 0) (ge ctx H2_MAX_SLOTS)) (then (ret unit)))
       (let base (mul ctx H2_MAX_STREAMS))
-      (let idx (add base (band (shr_u sid 1) 127)))
+      (let idx (add base (band (shr_u sid 1) 255)))
       (if (or (lt idx 0) (ge idx (len (get hp0 st_id))) (ge idx (len (get hp0 st_kind))) (ge idx (len (get hp0 st_blen))))
         (then (ret unit)))
       (store (get hp0 st_id) idx sid)
@@ -148,36 +179,38 @@
       (store (get hp0 st_blen) idx 0)
       (ret unit)))
 
-  (fn h2_emit_grpc_reply
-    (params (ref hp0 H2Pool) (val sid i64) (ref rep bytes) (mut dst bytes) (val out_pos i64) (val out_lim i64))
+  (fn h2_emit_grpc_reply_slice
+    (params (ref hp0 H2Pool) (val sid i64) (ref rep bytes) (val rlen i64) (mut dst bytes) (val out_pos i64) (val out_lim i64))
     (eff)
-    (req (and (ge out_pos 0) (le out_pos out_lim) (le out_lim (len dst))))
+    (req (and (ge rlen 0) (le rlen (len rep)) (ge out_pos 0) (le out_pos out_lim) (le out_lim (len dst))))
     (ens (or (eq result -1) (and (ge result out_pos) (le result out_lim))))
     (ret i64)
     (body
-      (if (eq (len rep) 0)
+      (if (eq rlen 0)
         (then
           (let p0 (call h2_write_raw_frame dst out_pos out_lim 1 4 sid (get hp0 hpack_grpc200) 0 (len (get hp0 hpack_grpc200))))
           (if (lt p0 out_pos) (then (ret -1)))
           (ret (call h2_write_raw_frame dst p0 out_lim 1 5 sid (get hp0 hpack_grpc_err) 0 (len (get hp0 hpack_grpc_err))))))
       (let p1 (call h2_write_raw_frame dst out_pos out_lim 1 4 sid (get hp0 hpack_grpc200) 0 (len (get hp0 hpack_grpc200))))
       (if (lt p1 out_pos) (then (ret -1)))
-      (let p2 (call h2_write_raw_frame dst p1 out_lim 0 0 sid rep 0 (len rep)))
+      (let p2 (call h2_write_raw_frame dst p1 out_lim 0 0 sid rep 0 rlen))
       (if (lt p2 p1) (then (ret -1)))
       (ret (call h2_write_raw_frame dst p2 out_lim 1 5 sid (get hp0 hpack_grpc_ok) 0 (len (get hp0 hpack_grpc_ok))))))
 
+  ; Zero-allocation gRPC unary stream completion (no arena_scope, no subslice_bytes!).
   (fn h2_stream_finish_grpc
     (params (mut hp0 H2Pool) (val ctx i64) (val sid i64) (ref src bytes) (val poff i64) (val plen i64)
             (mut dst bytes) (val out_pos i64) (val out_lim i64))
-    (eff alloc)
+    (eff)
     (req (and (ge poff 0) (ge plen 0) (le poff (len src)) (le plen (sub (len src) poff))
               (ge out_pos 0) (le out_pos out_lim) (le out_lim (len dst))))
     (ens (or (eq result -1) (and (ge result out_pos) (le result out_lim))))
     (ret i64)
     (body
-      (if (or (lt ctx 0) (ge ctx H2_MAX_SLOTS)) (then (ret out_pos)))
+      (if (or (lt ctx 0) (ge ctx H2_MAX_SLOTS) (lt (len (get hp0 pb_vout)) 2) (lt (len (get hp0 grpc_tmp)) 20))
+        (then (ret out_pos)))
       (let base (mul ctx H2_MAX_STREAMS))
-      (let idx (add base (band (shr_u sid 1) 127)))
+      (let idx (add base (band (shr_u sid 1) 255)))
       (if (or (lt idx 0) (ge idx (len (get hp0 st_id))) (ge idx (len (get hp0 st_kind))) (ge idx (len (get hp0 st_blen))))
         (then (ret out_pos)))
       (if (or (ne (load (get hp0 st_id) idx) sid) (ne (load (get hp0 st_kind) idx) H2_ROUTE_GRPC_SUM))
@@ -195,16 +228,12 @@
       (store (get hp0 st_id) idx 0)
       (store (get hp0 st_kind) idx 0)
       (store (get hp0 st_blen) idx 0)
-      (let_mut out_g -1)
-      (arena_scope
-        (if (and use_st (ge boff 0) (ge st_tot 0) (le boff (len (get hp0 st_body))) (le st_tot (sub (len (get hp0 st_body)) boff)))
-          (then
-            (let rep1 (call core::grpc_sum_handle (subslice_bytes (get hp0 st_body) boff st_tot)))
-            (set out_g (call h2_emit_grpc_reply hp0 sid rep1 dst out_pos out_lim)))
-          (else
-            (let rep2 (call core::grpc_sum_handle (subslice_bytes src poff plen)))
-            (set out_g (call h2_emit_grpc_reply hp0 sid rep2 dst out_pos out_lim)))))
-      (ret out_g)))
+      (let_mut rlen -1)
+      (if (and use_st (ge boff 0) (ge st_tot 0) (le boff (len (get hp0 st_body))) (le st_tot (sub (len (get hp0 st_body)) boff)))
+        (then (set rlen (call core::grpc_sum_handle_into (get hp0 st_body) boff st_tot (get hp0 pb_vout) (get hp0 grpc_tmp))))
+        (else (set rlen (call core::grpc_sum_handle_into src poff plen (get hp0 pb_vout) (get hp0 grpc_tmp)))))
+      (let gl (select (gt rlen 0) rlen 0))
+      (ret (call h2_emit_grpc_reply_slice hp0 sid (get hp0 grpc_tmp) gl dst out_pos out_lim))))
 
   (fn h2_stream_append_data
     (params (mut hp0 H2Pool) (val ctx i64) (val sid i64) (ref src bytes) (val poff i64) (val plen i64))
@@ -213,7 +242,7 @@
     (ret unit)
     (body
       (if (or (lt ctx 0) (ge ctx H2_MAX_SLOTS)) (then (ret unit)))
-      (let idx (add (mul ctx H2_MAX_STREAMS) (band (shr_u sid 1) 127)))
+      (let idx (add (mul ctx H2_MAX_STREAMS) (band (shr_u sid 1) 255)))
       (if (and (ge idx 0) (lt idx (len (get hp0 st_id))) (lt idx (len (get hp0 st_blen))) (eq (load (get hp0 st_id) idx) sid))
         (then
           (let pn (load (get hp0 st_blen) idx))
@@ -260,9 +289,9 @@
     (body
       (let end_s (ne (band hflags 1) 0))
       (let allow_inc (ne (band hflags 2) 0))
-      (if (call h2_hpack_is_static_slice src_buf poff plen allow_inc)
+      (if (call h2_parse_headers_fast hp0 src_buf poff plen allow_inc)
         (then
-          (let sr (call h2_handle_headers_static_scoped hp0 sid end_s src_buf poff plen sh dst_buf out_pos out_lim))
+          (let sr (call h2_dispatch_parsed_fast hp0 sid end_s src_buf sh sc dst_buf out_pos out_lim))
           (if (eq sr -3)
             (then (do (call h2_stream_put hp0 ctx sid H2_ROUTE_GRPC_SUM)) (ret out_pos))
             (elif (eq sr -1) (ret -1))
@@ -381,7 +410,7 @@
                 (let rx0 (load (get hp0 rx_win) ctx))
                 (let rx0_c (select (or (lt rx0 0) (gt rx0 1073741824)) 0 rx0))
                 (let rx1 (add rx0_c plen))
-                (if (ge rx1 65536)
+                (if (ge rx1 262144)
                   (then
                     (let pw (call h2_write_win_upd dst_buf out_pos out_lim rx1))
                     (if (lt pw 0) (then (break)))
@@ -415,7 +444,7 @@
       (if (ge slot (len (get pool in_len))) (then (ret 0)))
       (let prev_in (load (get pool in_len) slot))
       (let icap (call xsrv::pool_slot_in_cap pool))
-      (if (or (lt prev_in 0) (gt prev_in icap) (lt icap 512) (gt icap 16384) (gt nr 16384))
+      (if (or (lt prev_in 0) (gt prev_in icap) (lt icap 512) (gt icap 16384) (gt nr 65536))
         (then (ret 0)))
       (let tot (add prev_in nr))
       (if (gt tot (len comb)) (then (ret 0)))
@@ -429,20 +458,20 @@
       (ret tot)))
 
   ; Handles `src_mode == 3` (`prev_in + nr > in_slab_cap`) for already-upgraded WS/H2C slots
-  ; by combining into reusable `ls.chunk` (24 KiB, allocated once) and draining normally.
+  ; by combining into reusable `ls.chunk` (80 KiB, allocated once) and draining normally.
   (fn process_alt_overflow
     (params (mut pool xsrv::ConnPool) (val slot i64) (val cfd i64) (val smode i64) (val nr i64) (val eof bool)
             (ref sh ServerShared) (mut hp0 H2Pool) (mut sc WorkerScratch) (mut ls LargeScratch))
     (eff alloc fs net)
     (ret unit)
     (body
-      (if (or (lt slot 0) (ge slot 16384) (lt nr 0) (gt nr 16384) (gt nr (len (get ls rx_tmp)))
+      (if (or (lt slot 0) (ge slot 16384) (lt nr 0) (gt nr 65536) (gt nr (len (get ls rx_tmp)))
               (lt (len (get sc tx_st)) 6) (ge slot (len (get pool out_off))) (ge slot (len (get pool out_len))))
         (then (do (call xsrv::pool_close_slot pool slot)) (ret unit)))
       (let out_p (lt (load (get pool out_off) slot) (load (get pool out_len) slot)))
-      (if (lt (len (get ls chunk)) 32768) (then (set_field ls chunk (alloc_bytes 32768))))
+      (if (lt (len (get ls chunk)) 81920) (then (set_field ls chunk (alloc_bytes 81920))))
       (let tot (call combine_alt_overflow pool slot (get ls rx_tmp) nr (get ls chunk)))
-      (if (or (le tot 0) (gt tot 32768) (gt tot (len (get ls chunk))))
+      (if (or (le tot 0) (gt tot 81920) (gt tot (len (get ls chunk))))
         (then (do (call xsrv::pool_close_slot pool slot)) (ret unit)))
       (let tx_buf (get ls tx_buf))
       (let comb (get ls chunk))

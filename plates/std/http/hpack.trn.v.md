@@ -33,6 +33,17 @@ byte boundary.
 Decodes RFC 7541 Appendix B Huffman-encoded bytes `src`, rejecting invalid EOS symbols, overlong
 padding (`> 7` bits), non-1 padding bits, or output exceeding 64 KB.
 
+### `huffman_decode_slice_into(src: bytes, off: int, slen: int, dst: bytes, dst_off: int, dst_cap: int) -> int`
+
+Zero-allocation RFC 7541 Appendix B Huffman decoder over `src[off..off+slen)`, writing decoded bytes
+directly into `dst[dst_off..dst_off+dst_cap)` and returning the decoded byte count (`>= 0`) or `-1`
+on invalid EOS, padding, or capacity overflow.
+
+- Given `off >= 0 and slen >= 0 and off <= len(src) and slen <= len(src) - off and dst_off >= 0 and dst_cap >= 0 and dst_off <= len(dst) and dst_cap <= len(dst) - dst_off`
+- When `slen == 0`, returns `result == 0`
+- When `slen > 0 and dst_cap == 0`, returns `result == -1`
+- Returns `result == -1 or (result >= 0 and result <= dst_cap)`
+
 ### `hpack_table_new(max_size: int) -> HpackTable`
 
 Allocates a bounded HPACK dynamic table with maximum size clamped to `[0, 65536]` bytes (RFC 7541

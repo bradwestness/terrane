@@ -6,14 +6,15 @@
   (use std/crypto/p256 as p256)
   (use std/crypto/rand as rng)
   (use std/crypto/x25519 as x25)
+  (use std/crypto/chacha20 as chacha)
   (use std/net/tcp as tcp)
   (use std/net/udp as udp)
   (use ext/tls/keyschedule as ks)
   (use ext/quic/codec as qc)
   (use ext/quic/h3 as h3)
 
-  (const MAX_DGRAM_CHUNK i64 1120)
-  (const CWND_PKTS i64 32)
+  (const MAX_DGRAM_CHUNK i64 1200)
+  (const CWND_PKTS i64 256)
 
   (fn bad_server
     (params (ref err bytes))
@@ -22,7 +23,8 @@
     (ret QuicServer)
     (body
       (let creds (call parse_server_creds "" "" "h3"))
-      (ret (new QuicServer false -1 creds 0 0 (alloc 0) "" "" "" "" (alloc 0) "" (alloc 0) "" "" "" "" "" (alloc 0) err))))
+      (ret (new QuicServer false -1 creds 0 0 (alloc 0) "" "" "" "" (alloc 0) "" (alloc 0) "" "" "" "" "" (alloc 0)
+                (call chacha::aead_scratch_empty) "" (alloc 0) "" (alloc 0) err))))
 
   (fn quic_server_new
     (params (val fd i64) (ref cfg QuicConfig))
@@ -45,10 +47,13 @@
       (let rx_meta (alloc (mul mc RM_STRIDE)))
       (let rx_slab (alloc_bytes (mul mc RX_SLOT_SZ)))
       (let tx_meta (alloc (mul TX_CAP TM_STRIDE)))
-      (let tx_slab (alloc_bytes (mul TX_CAP TX_SLOT_SZ)))
+      ; Lazily allocate tx_slab (TX_CAP * 512 KiB) only when a large (>24 KiB) response needs ACK-paced streaming
+      (let tx_st (alloc 6))
+      (store tx_st 0 -1)
       (ret (new QuicServer true fd creds mc mi c_meta c_peer c_cids c_keys c_hs_slab
-                rx_meta rx_slab tx_meta tx_slab (alloc_bytes 2048) (alloc_bytes 18)
-                (alloc_bytes 2048) (alloc_bytes TX_SLOT_SZ) (alloc 2) ""))))
+                rx_meta rx_slab tx_meta (alloc_bytes 0) (alloc_bytes 2048) (alloc_bytes 18)
+                (alloc_bytes 2048) (alloc_bytes TX_SLOT_SZ) (alloc 2)
+                (call chacha::aead_scratch_new) (alloc_bytes 1280) tx_st (alloc_bytes 18) (alloc 2) ""))))
 
   (fn quic_server_bind
     (params (val port i64) (ref cfg QuicConfig))
@@ -83,6 +88,9 @@
     (req (and (ge slot 0) (le slot 256)))
     (ret unit)
     (body
+      (let st (get srv tx_pkt_st))
+      (if (and (ge (len st) 2) (eq (load st 0) slot))
+        (then (store st 0 -1) (store st 1 0)))
       (do (call cm_set srv slot CM_ACTIVE 0))
       (let mc0 (get srv max_conns))
       (let mc (select (lt mc0 0) 0 (select (gt mc0 256) 256 mc0)))
@@ -161,7 +169,7 @@
       (do (call cm_set srv chosen CM_HS_RX_PN -1))
       (do (call cm_set srv chosen CM_APP_RX_PN -1))
       (do (call cm_set srv chosen CM_APP_ACKED -1))
-      (do (call cm_set srv chosen CM_MAX_BIDI 128))
+      (do (call cm_set srv chosen CM_MAX_BIDI 256))
       (do (call cm_set srv chosen CM_PEER_MAX_DATA 1048576))
       (do (call cm_set srv chosen CM_PEER_MAX_SDATA 262144))
       (let pbase (mul chosen 18))
@@ -234,6 +242,41 @@
             (let _s (call udp::sendto (get srv fd) pkt (len pkt) peer))
             (set sent_ok true))))
       (if sent_ok (then (do (call cm_set srv slot pn_fld (add pn 1)))))
+      (ret unit)))
+
+  (fn send_short_pkt_tx_buf
+    (params (mut srv QuicServer) (val slot i64) (val plen i64) (val now_ms i64))
+    (eff alloc net)
+    (req (and (ge slot 0) (le slot 256) (ge plen 0)))
+    (ret unit)
+    (body
+      (if (gt plen (len (get srv tx_pkt_buf))) (then (ret unit)))
+      (let cs (call cm_get srv slot CM_CS))
+      (let pn (call cm_get srv slot CM_APP_TX_PN))
+      (if (or (lt pn 0) (ge pn 1073741824)) (then (ret unit)))
+      (let ccid_l0 (call cm_get srv slot CM_CCID_LEN))
+      (let ccid_l (select (and (ge ccid_l0 0) (le ccid_l0 20)) ccid_l0 0))
+      (let_mut sent_ok false)
+      (arena_scope
+        (let pay (alloc_bytes plen))
+        (if (gt plen 0) (then (copy_bytes pay 0 (get srv tx_pkt_buf) 0 plen)))
+        (let sk (call load_pkt_keys_raw (get srv c_keys) slot KSLOT_APP_S cs))
+        (let cbase (mul slot CID_STRIDE))
+        (let ccid (alloc_bytes ccid_l))
+        (if (and (gt ccid_l 0) (le (add (add cbase 20) ccid_l) (len (get srv c_cids))))
+          (then (copy_bytes ccid 0 (get srv c_cids) (add cbase 20) ccid_l)))
+        (let pkt (call qc::build_protected_short_pkt ccid pn pay sk))
+        (let pbase (mul slot 18))
+        (if (and (gt (len pkt) 0) (le (add pbase 18) (len (get srv c_peer))))
+          (then
+            (let peer (alloc_bytes 18))
+            (copy_bytes peer 0 (get srv c_peer) pbase 18)
+            (let _s (call udp::sendto (get srv fd) pkt (len pkt) peer))
+            (set sent_ok true))))
+      (if sent_ok
+        (then
+          (do (call cm_set srv slot CM_APP_TX_PN (add pn 1)))
+          (do (call cm_set srv slot CM_LAST_TX_MS now_ms))))
       (ret unit)))
 
   (fn send_short_pkt
@@ -546,8 +589,10 @@
     (req (and (ge slot 0) (le slot 256)))
     (ret unit)
     (body
+      (if (eq (len (get srv tx_slab)) 0) (then (ret unit)))
+      (let_mut active_left 0)
       (let_mut ti 0)
-      (while (inv (and (ge ti 0) (le ti TX_CAP))) (decreases (sub TX_CAP ti)) (lt ti TX_CAP)
+      (while (inv (and (ge ti 0) (le ti TX_CAP) (ge active_left 0) (le active_left ti))) (decreases (sub TX_CAP ti)) (lt ti TX_CAP)
         (let tb (mul ti TM_STRIDE))
         (if (and (le (add tb TM_STRIDE) (len (get srv tx_meta))) (eq (load (get srv tx_meta) tb) 1) (eq (load (get srv tx_meta) (add tb TM_CONN)) slot))
           (then
@@ -573,14 +618,17 @@
                   (let is_fin (eq (add sent chunk) tot))
                   (if (gt (add (add slab_off sent) chunk) (len (get srv tx_slab))) (then (break)))
                   (let soff_c (add slab_off sent))
-                  (do (call send_short_stream_chunk srv slot sid sent true soff_c chunk is_fin now_ms))
+                  (do (call coalesce_push_stream srv slot sid sent true soff_c chunk is_fin now_ms))
                   (set sent (add sent chunk))
                   (if (le (add tb TM_STRIDE) (len (get srv tx_meta)))
                     (then (store (get srv tx_meta) (add tb TM_SENT) sent)))
                   (set burst (add burst 1)))))
             (if (and (ge sent tot) (le (add tb TM_STRIDE) (len (get srv tx_meta))))
-              (then (store (get srv tx_meta) tb 0)))))
+              (then (store (get srv tx_meta) tb 0))
+              (else (set active_left (add active_left 1))))))
         (set ti (add ti 1)))
+      (if (and (eq active_left 0) (ge (len (get srv tx_pkt_st)) 6))
+        (then (store (get srv tx_pkt_st) 5 0)))
       (ret unit)))
 
   (fn enqueue_or_send_response
@@ -596,7 +644,7 @@
       (let_mut in_flight CWND_PKTS)
       (if (and (ge tx_pn 0) (le tx_pn 1073741824) (ge acked -1) (le acked 1073741824))
         (then (set in_flight (sub tx_pn (add acked 1)))))
-      ; Fast path: small response (<= 24 KB) fitting in stream credit and congestion window
+      ; Fast path: small response (<= 24 KB) fitting in stream credit and congestion window, coalesced into 1-RTT packets!
       (if (and (le rlen 24576) (le rlen peer_msd) (ge in_flight 0) (lt (add in_flight 22) CWND_PKTS))
         (then
           (let_mut off 0)
@@ -605,10 +653,12 @@
             (let chunk (select (gt rem MAX_DGRAM_CHUNK) MAX_DGRAM_CHUNK rem))
             (let is_fin (eq (add off chunk) rlen))
             (if (gt (add off chunk) (len (get srv resp_buf))) (then (break)))
-            (do (call send_short_stream_chunk srv slot sid off false off chunk is_fin now_ms))
+            (do (call coalesce_push_stream srv slot sid off false off chunk is_fin now_ms))
             (set off (add off chunk)))
           (ret unit)))
-      ; Large response: enqueue into pre-allocated tx_slab for ACK-paced streaming
+      ; Large response: lazily allocate tx_slab for ACK-paced streaming
+      (if (lt (len (get srv tx_slab)) (mul TX_CAP TX_SLOT_SZ))
+        (then (set_field srv tx_slab (alloc_bytes (mul TX_CAP TX_SLOT_SZ)))))
       (if (lt (len (get srv tx_slab)) (mul TX_CAP TX_SLOT_SZ)) (then (ret unit)))
       (let_mut ti 0)
       (while (inv (and (ge ti 0) (le ti TX_CAP))) (decreases (sub TX_CAP ti)) (lt ti TX_CAP)
@@ -625,6 +675,7 @@
                 (store (get srv tx_meta) (add tb TM_LEN) rlen)
                 (store (get srv tx_meta) (add tb TM_SENT) 0)
                 (store (get srv tx_meta) (add tb TM_MAX_SDATA) peer_msd)
+                (if (ge (len (get srv tx_pkt_st)) 6) (then (store (get srv tx_pkt_st) 5 1)))
                 (do (call flush_conn_tx srv slot now_ms))))
             (ret unit)))
         (set ti (add ti 1)))
@@ -656,14 +707,11 @@
         (then
           (let done_b (add done_b0 1))
           (do (call cm_set srv slot CM_DONE_BIDI done_b))
-          (if (ge (add done_b 64) max_b)
+          (if (ge (add done_b 128) max_b)
             (then
-              (let new_max (add max_b 128))
+              (let new_max (add max_b 256))
               (do (call cm_set srv slot CM_MAX_BIDI new_max))
-              (let p (call sb::str_buf_new 16))
-              (do (call sb::str_buf_push_u8 p 18))
-              (let _v (call qc::varint_push p new_max))
-              (do (call send_short_pkt srv slot (call sb::str_buf_finish p) now_ms))))))
+              (do (call coalesce_push_max_bidi srv slot new_max now_ms))))))
       (ret unit)))
 
   (fn dispatch_h3_from_pl_slice
@@ -695,14 +743,11 @@
         (then
           (let done_b (add done_b0 1))
           (do (call cm_set srv slot CM_DONE_BIDI done_b))
-          (if (ge (add done_b 64) max_b)
+          (if (ge (add done_b 128) max_b)
             (then
-              (let new_max (add max_b 128))
+              (let new_max (add max_b 256))
               (do (call cm_set srv slot CM_MAX_BIDI new_max))
-              (let p (call sb::str_buf_new 16))
-              (do (call sb::str_buf_push_u8 p 18))
-              (let _v (call qc::varint_push p new_max))
-              (do (call send_short_pkt srv slot (call sb::str_buf_finish p) now_ms))))))
+              (do (call coalesce_push_max_bidi srv slot new_max now_ms))))))
       (ret unit)))
 
   (fn handle_bidi_stream_chunk
@@ -772,17 +817,18 @@
     (req (and (ge slot 0) (le slot 256) (ge n 0) (le n 2048)))
     (ret unit)
     (body
-      (if (or (gt n (len (get srv pl_buf))) (lt (len (get srv op_out)) 2)) (then (ret unit)))
+      (if (or (gt n (len (get srv pl_buf))) (lt (len (get srv op_out)) 2) (lt (len (get srv vi_out)) 2)) (then (ret unit)))
       (let_mut p 0)
       (let_mut it 0)
       (while (inv (and (ge p 0) (le p n) (ge it 0) (le it 128)))
         (decreases (sub 128 it))
         (and (lt p n) (lt it 128))
-        (if (gt n (len (get srv pl_buf))) (then (break)))
-        (let ft_v (call qc::varint_decode (get srv pl_buf) p))
-        (if (or (not (get ft_v ok)) (gt (get ft_v next_off) n)) (then (break)))
-        (let ft (get ft_v val))
-        (set p (get ft_v next_off))
+        (if (or (gt n (len (get srv pl_buf))) (lt (len (get srv vi_out)) 2)) (then (break)))
+        (if (not (call varint_read_fast (get srv pl_buf) p n (get srv vi_out))) (then (break)))
+        (let ft (load (get srv vi_out) 0))
+        (let p_ft (load (get srv vi_out) 1))
+        (if (or (lt p_ft p) (gt p_ft n)) (then (break)))
+        (set p p_ft)
         (if (eq ft 0)
           (then
             (while (inv (and (ge p 0) (le p n))) (decreases (sub n p)) (and (lt p n) (lt p (len (get srv pl_buf))) (eq (load_u8 (get srv pl_buf) p) 0))
@@ -805,29 +851,35 @@
             (set p np)
             (set it (add it 1))
             (continue)))
-        ; STREAM frames (0x08..0x0f)
+        ; STREAM frames (0x08..0x0f) — zero-allocation varint decoding!
         (if (and (ge ft 8) (le ft 15))
           (then
             (do (call cm_set srv slot CM_NEED_ACK1 1))
-            (let sid_v (call qc::varint_decode (get srv pl_buf) p))
-            (if (or (not (get sid_v ok)) (gt (get sid_v next_off) n)) (then (break)))
-            (set p (get sid_v next_off))
+            (if (or (gt n (len (get srv pl_buf))) (lt (len (get srv vi_out)) 2)) (then (break)))
+            (if (not (call varint_read_fast (get srv pl_buf) p n (get srv vi_out))) (then (break)))
+            (let sid (load (get srv vi_out) 0))
+            (let p_s (load (get srv vi_out) 1))
+            (if (or (lt sid 0) (lt p_s p) (gt p_s n)) (then (break)))
+            (set p p_s)
             (let_mut soff 0)
             (if (ne (band ft 4) 0)
               (then
-                (let ov (call qc::varint_decode (get srv pl_buf) p))
-                (if (or (not (get ov ok)) (gt (get ov next_off) n)) (then (break)))
-                (set soff (get ov val))
-                (set p (get ov next_off))))
+                (if (not (call varint_read_fast (get srv pl_buf) p n (get srv vi_out))) (then (break)))
+                (let sv (load (get srv vi_out) 0))
+                (let p_o (load (get srv vi_out) 1))
+                (if (or (lt sv 0) (lt p_o p) (gt p_o n)) (then (break)))
+                (set soff sv)
+                (set p p_o)))
             (let_mut dlen (sub n p))
             (if (ne (band ft 2) 0)
               (then
-                (let lv (call qc::varint_decode (get srv pl_buf) p))
-                (if (or (not (get lv ok)) (gt (get lv next_off) n) (lt (get lv val) 0) (gt (get lv val) (sub n (get lv next_off)))) (then (break)))
-                (set dlen (get lv val))
-                (set p (get lv next_off))))
+                (if (not (call varint_read_fast (get srv pl_buf) p n (get srv vi_out))) (then (break)))
+                (let lv0 (load (get srv vi_out) 0))
+                (let p_l (load (get srv vi_out) 1))
+                (if (or (lt p_l p) (gt p_l n) (lt lv0 0) (gt lv0 (sub n p_l))) (then (break)))
+                (set dlen lv0)
+                (set p p_l)))
             (let fin (ne (band ft 1) 0))
-            (let sid (get sid_v val))
             ; Client-initiated bidirectional streams have (sid & 3) == 0
             (if (eq (band sid 3) 0)
               (then (do (call handle_bidi_stream_chunk srv slot sid soff p dlen fin handler now_ms))))
@@ -841,9 +893,9 @@
         (if (or (lt np2 0) (gt np2 n)) (then (break)))
         (set p np2)
         (set it (add it 1)))
-      ; Flush any queued large responses or pending PATH_RESPONSE / ACK
+      ; Flush any queued large responses or coalesce pending PATH_RESPONSE / ACK
       (do (call flush_conn_tx srv slot now_ms))
-      (do (call send_pending_ack_or_presp srv slot now_ms))
+      (do (call coalesce_ack_or_presp srv slot now_ms))
       (ret unit)))
 
   ; --- Datagram Demux & Public Event Loop ---
@@ -931,13 +983,34 @@
           (do (call cm_set srv slot CM_LAST_TX_MS now_ms))))
       (ret unit)))
 
+  (fn process_short_pkt
+    (params (mut srv QuicServer) (val off i64) (val dlen i64) (val handler H3Handler) (val now_ms i64))
+    (eff alloc clock fs io net rng)
+    (req (and (ge off 0) (le off dlen) (le dlen 2048)))
+    (ret unit)
+    (body
+      (if (or (gt 9 (sub dlen off)) (gt dlen (len (get srv rx_buf)))) (then (ret unit)))
+      (let sslot (call find_conn_by_dcid srv (get srv rx_buf) (add off 1) 8))
+      (if (or (lt sslot 0) (eq (band (call cm_get srv sslot CM_KEYS_MASK) 4) 0)) (then (ret unit)))
+      (do (call cm_set srv sslot CM_LAST_MS now_ms))
+      (let alpn (call cm_get srv sslot CM_APP_RX_PN))
+      (let splen (call open_1rtt_fast srv sslot off dlen alpn))
+      (if (or (lt splen 0) (lt (len (get srv op_out)) 2)) (then (ret unit)))
+      (let spn (load (get srv op_out) 0))
+      (if (gt spn alpn) (then (do (call cm_set srv sslot CM_APP_RX_PN spn))))
+      (do (call process_1rtt_payload srv sslot splen handler now_ms))
+      (ret unit)))
+
   (fn process_datagram
     (params (mut srv QuicServer) (val dlen i64) (val handler H3Handler) (val now_ms i64))
     (eff alloc clock fs io net rng)
     (req (and (ge dlen 0) (le dlen 2048)))
     (ret unit)
     (body
-      (if (lt (len (get srv op_out)) 2) (then (ret unit)))
+      (if (or (eq dlen 0) (gt dlen (len (get srv rx_buf))) (lt (len (get srv op_out)) 2)) (then (ret unit)))
+      ; Hot fast path: 99.99% of packets are single Short Header (1-RTT) datagrams
+      (if (eq (band (load_u8 (get srv rx_buf) 0) 128) 0)
+        (then (do (call process_short_pkt srv 0 dlen handler now_ms)) (ret unit)))
       (let_mut off 0)
       (let_mut pkts 0)
       (while (inv (and (ge off 0) (le off dlen) (ge pkts 0) (le pkts 8)))
@@ -1011,17 +1084,7 @@
                 (continue)))
             (break))
           (else
-            ; Short Header (1-RTT): 8-byte server_scid starts at off + 1
-            (if (or (gt 9 (sub dlen off)) (gt dlen (len (get srv rx_buf)))) (then (break)))
-            (let sslot (call find_conn_by_dcid srv (get srv rx_buf) (add off 1) 8))
-            (if (or (lt sslot 0) (eq (band (call cm_get srv sslot CM_KEYS_MASK) 4) 0)) (then (break)))
-            (do (call cm_set srv sslot CM_LAST_MS now_ms))
-            (let alpn (call cm_get srv sslot CM_APP_RX_PN))
-            (let splen (call open_rx_pkt_scoped srv sslot KSLOT_APP_C (call cm_get srv sslot CM_CS) off dlen alpn 8))
-            (if (or (lt splen 0) (lt (len (get srv op_out)) 2)) (then (break)))
-            (let spn (load (get srv op_out) 0))
-            (if (gt spn alpn) (then (do (call cm_set srv sslot CM_APP_RX_PN spn))))
-            (do (call process_1rtt_payload srv sslot splen handler now_ms))
+            (do (call process_short_pkt srv off dlen handler now_ms))
             (break))))
       (ret unit)))
 
@@ -1054,14 +1117,24 @@
       (let now_ms (call clk::mono_ms))
       (if (or (lt (len (get srv rx_buf)) 2048) (ne (len (get srv peer_buf)) 18)) (then (ret -1)))
       (let_mut processed 0)
-      (while (inv (and (ge processed 0) (le processed 256))) (decreases (sub 256 processed)) (lt processed 256)
+      (while (inv (and (ge processed 0) (le processed 512))) (decreases (sub 512 processed)) (lt processed 512)
         (let n (call udp::recvfrom (get srv fd) (get srv rx_buf) (get srv peer_buf)))
         (if (eq n -1) (then (break)))
         (if (lt n -1) (then (break)))
         (if (and (gt n 0) (le n 2048))
           (then (do (call process_datagram srv n handler now_ms))))
         (set processed (add processed 1)))
-      (do (call sweep_idle_conns srv now_ms))
+      (let st (get srv tx_pkt_st))
+      (let_mut do_sweep true)
+      (if (ge (len st) 6)
+        (then
+          (let last_sw (load st 4))
+          (let tx_act (load st 5))
+          (if (and (eq tx_act 0) (ge last_sw 0) (ge now_ms last_sw) (lt (sub now_ms last_sw) 50))
+            (then (set do_sweep false))
+            (else (store st 4 now_ms)))))
+      (if do_sweep (then (do (call sweep_idle_conns srv now_ms))))
+      (do (call flush_coalesced_tx srv))
       (ret processed)))
 
   (fn quic_server_serve

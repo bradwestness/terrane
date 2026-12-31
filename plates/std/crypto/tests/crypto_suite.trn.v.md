@@ -77,3 +77,9 @@ DynamoDB `sigv4_sign_headers` with STS session token & `X-Amz-Target`.
 Verifies zero-allocation `chacha_tls_seal_buf` / `chacha_tls_open_buf` bit-exact equivalence with
 `chacha20_poly1305_seal` + tamper rejection, and `std/crypto/rsa_sign` PKCS#8 RSA-1024 CRT
 RSASSA-PSS-SHA256 signing cross-verified against `std/crypto/rsa::rsa_pss_sha256_verify`.
+
+### `test_chacha_aead_inplace_and_hp() -> bool`
+
+Verifies zero-allocation `chacha_aead_seal_inplace` / `chacha_aead_open_inplace` roundtrip,
+bit-exact equivalence with `chacha20_poly1305_seal`, tamper rejection, and RFC 9001
+`chacha_hp_mask_buf` equivalence with `chacha20_block`.

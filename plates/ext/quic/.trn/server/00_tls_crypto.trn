@@ -367,7 +367,7 @@
     (eff alloc)
     (ret bytes)
     (body
-      (let tp (call qc::encode_server_transport_params orig_dcid scid max_idle_ms 16777216 4194304 128 16))
+      (let tp (call qc::encode_server_transport_params orig_dcid scid max_idle_ms 16777216 4194304 256 16))
       (if (gt (len tp) 4096) (then (ret (alloc_bytes 0))))
       (let exts (call sb::str_buf_new 192))
       (let alen (len alpn))

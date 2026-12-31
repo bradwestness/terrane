@@ -10,8 +10,8 @@
   (use std/crypto/rsa_sign as rsas)
 
   (const TLS_MAX_SLOTS i64 512)
-  (const TLS_CT_CAP i64 49152)
-  (const TLS_PT_CAP i64 16384)
+  (const TLS_CT_CAP i64 65536)
+  (const TLS_PT_CAP i64 65536)
   (const TLS_ST_WAIT_CH i64 0)
   (const TLS_ST_WAIT_CFIN i64 1)
   (const TLS_ST_OPEN i64 2)
@@ -153,7 +153,7 @@
     (body (ret (new ParsedTlsCH false 0 0 false "" "" ""))))
 
   (fn tls_parse_client_hello
-    (params (ref body bytes) (ref want_alpn bytes))
+    (params (ref body bytes) (ref want_alpn bytes) (val prefer_aes bool))
     (eff alloc)
     (ret ParsedTlsCH)
     (body
@@ -169,7 +169,7 @@
       (let cs_s (add cs_len_off 2))
       (let cs_e (add cs_s cs_len))
       (if (or (lt cs_len 2) (ne (band cs_len 1) 0) (gt cs_e n)) (then (ret (call empty_parsed_ch))))
-      ; Prefer TLS_CHACHA20_POLY1305_SHA256 (fastest pure-SW AEAD), then AES-128-GCM, then AES-256-GCM
+      ; Prefer AES-128-GCM when kTLS (hardware AES-NI) is available; prefer ChaCha20-Poly1305 in userspace SW mode.
       (let_mut has_cc false)
       (let_mut has_a128 false)
       (let_mut has_a256 false)
@@ -180,7 +180,9 @@
         (if (eq s CS_AES_128_GCM) (then (set has_a128 true)))
         (if (eq s CS_AES_256_GCM) (then (set has_a256 true)))
         (set ci (add ci 2)))
-      (let chosen_cs (select has_cc CS_CHACHA20 (select has_a128 CS_AES_128_GCM (select has_a256 CS_AES_256_GCM 0))))
+      (let chosen_cs (select prefer_aes
+                       (select has_a128 CS_AES_128_GCM (select has_cc CS_CHACHA20 (select has_a256 CS_AES_256_GCM 0)))
+                       (select has_cc CS_CHACHA20 (select has_a128 CS_AES_128_GCM (select has_a256 CS_AES_256_GCM 0)))))
       (if (eq chosen_cs 0) (then (ret (call empty_parsed_ch))))
       (if (ge cs_e n) (then (ret (call empty_parsed_ch))))
       (let comp_len (load_u8 body cs_e))
