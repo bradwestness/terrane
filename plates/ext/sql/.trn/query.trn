@@ -1,0 +1,410 @@
+; Fluent dialect-aware parameterized SQL query builder (`ext/sql/query`).
+(module ext/sql/query
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use ext/sql/driver as drv)
+
+  (const Q_SELECT i64 1)
+  (const Q_INSERT i64 2)
+  (const Q_UPDATE i64 3)
+  (const Q_DELETE i64 4)
+
+  (const OP_EQ i64 0)
+  (const OP_NE i64 1)
+  (const OP_LT i64 2)
+  (const OP_LE i64 3)
+  (const OP_GT i64 4)
+  (const OP_GE i64 5)
+  (const OP_LIKE i64 6)
+
+  (struct SqlQuery
+    (field dialect i64)
+    (field kind i64)
+    (field table bytes)
+    (field cols_sql bytes)
+    (field ins_cols bytes)
+    (field ins_vals bytes)
+    (field set_sql bytes)
+    (field where_sql bytes)
+    (field order_sql bytes)
+    (field limit_n i64)
+    (field offset_n i64)
+    (field params bytes)
+    (field param_count i64)
+    (field valid bool))
+
+  (struct BuiltSql
+    (field ok bool)
+    (field sql bytes)
+    (field params bytes))
+
+  (fn is_valid_dialect
+    (params (val d i64))
+    (eff)
+    (ret bool)
+    (body (ret (and (ge d drv::DIALECT_SQLITE) (le d drv::DIALECT_CASSANDRA)))))
+
+  (fn op_str
+    (params (val op i64))
+    (eff)
+    (ret bytes)
+    (body
+      (if (eq op OP_EQ) (then (ret "=")))
+      (if (eq op OP_NE) (then (ret "<>")))
+      (if (eq op OP_LT) (then (ret "<")))
+      (if (eq op OP_LE) (then (ret "<=")))
+      (if (eq op OP_GT) (then (ret ">")))
+      (if (eq op OP_GE) (then (ret ">=")))
+      (if (eq op OP_LIKE) (then (ret "LIKE")))
+      (ret "")))
+
+  (fn quote_cols_csv
+    (params (val dialect i64) (ref csv bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len csv))
+      (let ts (call cur::trim_start csv 0 n))
+      (let te (call cur::trim_end csv ts n))
+      (if (or (ge ts te) (and (eq (sub te ts) 1) (eq (load_u8 csv ts) 42)))
+        (then (ret "*")))
+      (let o (call sb::str_buf_new 96))
+      (let_mut pos ts)
+      (let_mut cnt 0)
+      (while (inv (and (ge pos ts) (le pos te) (ge cnt 0) (le cnt pos)))
+             (decreases (sub te pos)) (lt pos te)
+        (let comma (call cur::index_of_byte csv pos te 44))
+        (let seg_e (select (ge comma 0) comma te))
+        (let cs (call cur::trim_start csv pos seg_e))
+        (let ce (call cur::trim_end csv cs seg_e))
+        (if (ge cs ce) (then (ret (alloc_bytes 0))))
+        (let raw (subslice_bytes csv cs (sub ce cs)))
+        (let q (call drv::sql_quote_ident raw dialect))
+        (if (eq (len q) 0) (then (ret (alloc_bytes 0))))
+        (if (gt cnt 0) (then (do (call sb::str_buf_push_bytes o ", "))))
+        (do (call sb::str_buf_push_bytes o q))
+        (set cnt (add cnt 1))
+        (set pos (select (ge comma 0) (add comma 1) te)))
+      (if (eq cnt 0) (then (ret (alloc_bytes 0))))
+      (ret (call sb::str_buf_finish o))))
+
+  (fn make_query
+    (params (val dialect i64) (val kind i64) (ref table bytes) (ref cols_sql bytes) (val ok bool))
+    (eff alloc)
+    (ens (eq (get result kind) kind))
+    (ret SqlQuery)
+    (body
+      (let p (call drv::params_new))
+      (ret (new SqlQuery dialect kind table cols_sql "" "" "" "" "" -1 -1 p 0 ok))))
+
+  (fn sql_select
+    (params (val dialect i64) (ref table bytes) (ref cols_csv bytes))
+    (eff alloc)
+    (ens (eq (get result kind) 1))
+    (ret SqlQuery)
+    (body
+      (let qt (call drv::sql_quote_ident table dialect))
+      (let qc (call quote_cols_csv dialect cols_csv))
+      (let ok (and (call is_valid_dialect dialect) (gt (len qt) 0) (gt (len qc) 0)))
+      (ret (call make_query dialect Q_SELECT qt qc ok))))
+
+  (fn sql_insert
+    (params (val dialect i64) (ref table bytes))
+    (eff alloc)
+    (ens (eq (get result kind) 2))
+    (ret SqlQuery)
+    (body
+      (let qt (call drv::sql_quote_ident table dialect))
+      (let ok (and (call is_valid_dialect dialect) (gt (len qt) 0)))
+      (ret (call make_query dialect Q_INSERT qt "" ok))))
+
+  (fn sql_update
+    (params (val dialect i64) (ref table bytes))
+    (eff alloc)
+    (ens (eq (get result kind) 3))
+    (ret SqlQuery)
+    (body
+      (let qt (call drv::sql_quote_ident table dialect))
+      (let ok (and (call is_valid_dialect dialect) (gt (len qt) 0)))
+      (ret (call make_query dialect Q_UPDATE qt "" ok))))
+
+  (fn sql_delete
+    (params (val dialect i64) (ref table bytes))
+    (eff alloc)
+    (ens (eq (get result kind) 4))
+    (ret SqlQuery)
+    (body
+      (let qt (call drv::sql_quote_ident table dialect))
+      (let ok (and (call is_valid_dialect dialect) (gt (len qt) 0)))
+      (ret (call make_query dialect Q_DELETE qt "" ok))))
+
+  (fn invalidate
+    (params (ref q SqlQuery))
+    (eff alloc)
+    (ens (and (eq (get result kind) (get q kind)) (eq (get result param_count) (get q param_count))))
+    (ret SqlQuery)
+    (body
+      (ret (new SqlQuery (get q dialect) (get q kind) (get q table) (get q cols_sql)
+        (get q ins_cols) (get q ins_vals) (get q set_sql) (get q where_sql) (get q order_sql)
+        (get q limit_n) (get q offset_n) (get q params) (get q param_count) false))))
+
+  (fn append_sep_str
+    (params (ref existing bytes) (ref sep bytes) (ref add_s bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let o (call sb::str_buf_new 128))
+      (if (gt (len existing) 0)
+        (then
+          (do (call sb::str_buf_push_bytes o existing))
+          (do (call sb::str_buf_push_bytes o sep))))
+      (do (call sb::str_buf_push_bytes o add_s))
+      (ret (call sb::str_buf_finish o))))
+
+  (fn placeholder_tok
+    (params (val idx i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let o (call sb::str_buf_new 16))
+      (do (call sb::str_buf_push_u8 o 58))
+      (do (call sb::str_buf_push_i64 o idx))
+      (ret (call sb::str_buf_finish o))))
+
+  (fn add_set_bound
+    (params (ref q SqlQuery) (ref col bytes) (ref next_params bytes))
+    (eff alloc)
+    (ens (ge (get result param_count) (get q param_count)))
+    (ret SqlQuery)
+    (body
+      (let pc (get q param_count))
+      (if (or (not (get q valid)) (lt pc 0) (ge pc 1024)) (then (ret (call invalidate q))))
+      (let qc (call drv::sql_quote_ident col (get q dialect)))
+      (if (eq (len qc) 0) (then (ret (call invalidate q))))
+      (let nidx (add pc 1))
+      (let ph (call placeholder_tok nidx))
+      (let ic (call append_sep_str (get q ins_cols) ", " qc))
+      (let iv (call append_sep_str (get q ins_vals) ", " ph))
+      (let ab (call sb::str_buf_new 64))
+      (do (call sb::str_buf_push_bytes ab qc))
+      (do (call sb::str_buf_push_bytes ab " = "))
+      (do (call sb::str_buf_push_bytes ab ph))
+      (let ss (call append_sep_str (get q set_sql) ", " (call sb::str_buf_finish ab)))
+      (ret (new SqlQuery (get q dialect) (get q kind) (get q table) (get q cols_sql)
+        ic iv ss (get q where_sql) (get q order_sql)
+        (get q limit_n) (get q offset_n) next_params nidx true))))
+
+  (fn sql_set_int
+    (params (ref q SqlQuery) (ref col bytes) (val val i64))
+    (eff alloc)
+    (ens (ge (get result param_count) (get q param_count)))
+    (ret SqlQuery)
+    (body (ret (call add_set_bound q col (call drv::params_push_int (get q params) val)))))
+
+  (fn sql_set_text
+    (params (ref q SqlQuery) (ref col bytes) (ref val bytes))
+    (eff alloc)
+    (ens (ge (get result param_count) (get q param_count)))
+    (ret SqlQuery)
+    (body (ret (call add_set_bound q col (call drv::params_push_text (get q params) val)))))
+
+  (fn sql_set_bool
+    (params (ref q SqlQuery) (ref col bytes) (val val bool))
+    (eff alloc)
+    (ens (ge (get result param_count) (get q param_count)))
+    (ret SqlQuery)
+    (body (ret (call add_set_bound q col (call drv::params_push_bool (get q params) val)))))
+
+  (fn sql_set_null
+    (params (ref q SqlQuery) (ref col bytes))
+    (eff alloc)
+    (ens (ge (get result param_count) (get q param_count)))
+    (ret SqlQuery)
+    (body (ret (call add_set_bound q col (call drv::params_push_null (get q params))))))
+
+  (fn add_where_bound
+    (params (ref q SqlQuery) (ref col bytes) (val op i64) (ref next_params bytes))
+    (eff alloc)
+    (ens (ge (get result param_count) (get q param_count)))
+    (ret SqlQuery)
+    (body
+      (let pc (get q param_count))
+      (if (or (not (get q valid)) (lt pc 0) (ge pc 1024)) (then (ret (call invalidate q))))
+      (let qc (call drv::sql_quote_ident col (get q dialect)))
+      (let ops (call op_str op))
+      (if (or (eq (len qc) 0) (eq (len ops) 0)) (then (ret (call invalidate q))))
+      (let nidx (add pc 1))
+      (let ph (call placeholder_tok nidx))
+      (let wb (call sb::str_buf_new 64))
+      (do (call sb::str_buf_push_bytes wb qc))
+      (do (call sb::str_buf_push_u8 wb 32))
+      (do (call sb::str_buf_push_bytes wb ops))
+      (do (call sb::str_buf_push_u8 wb 32))
+      (do (call sb::str_buf_push_bytes wb ph))
+      (let ws (call append_sep_str (get q where_sql) " AND " (call sb::str_buf_finish wb)))
+      (ret (new SqlQuery (get q dialect) (get q kind) (get q table) (get q cols_sql)
+        (get q ins_cols) (get q ins_vals) (get q set_sql) ws (get q order_sql)
+        (get q limit_n) (get q offset_n) next_params nidx true))))
+
+  (fn sql_where_int
+    (params (ref q SqlQuery) (ref col bytes) (val op i64) (val val i64))
+    (eff alloc)
+    (ens (ge (get result param_count) (get q param_count)))
+    (ret SqlQuery)
+    (body (ret (call add_where_bound q col op (call drv::params_push_int (get q params) val)))))
+
+  (fn sql_where_text
+    (params (ref q SqlQuery) (ref col bytes) (val op i64) (ref val bytes))
+    (eff alloc)
+    (ens (ge (get result param_count) (get q param_count)))
+    (ret SqlQuery)
+    (body (ret (call add_where_bound q col op (call drv::params_push_text (get q params) val)))))
+
+  (fn sql_where_bool
+    (params (ref q SqlQuery) (ref col bytes) (val op i64) (val val bool))
+    (eff alloc)
+    (ens (ge (get result param_count) (get q param_count)))
+    (ret SqlQuery)
+    (body (ret (call add_where_bound q col op (call drv::params_push_bool (get q params) val)))))
+
+  (fn sql_where_is_null
+    (params (ref q SqlQuery) (ref col bytes) (val is_null bool))
+    (eff alloc)
+    (ens (eq (get result param_count) (get q param_count)))
+    (ret SqlQuery)
+    (body
+      (if (not (get q valid)) (then (ret (call invalidate q))))
+      (let qc (call drv::sql_quote_ident col (get q dialect)))
+      (if (eq (len qc) 0) (then (ret (call invalidate q))))
+      (let wb (call sb::str_buf_new 64))
+      (do (call sb::str_buf_push_bytes wb qc))
+      (do (call sb::str_buf_push_bytes wb (select is_null " IS NULL" " IS NOT NULL")))
+      (let ws (call append_sep_str (get q where_sql) " AND " (call sb::str_buf_finish wb)))
+      (ret (new SqlQuery (get q dialect) (get q kind) (get q table) (get q cols_sql)
+        (get q ins_cols) (get q ins_vals) (get q set_sql) ws (get q order_sql)
+        (get q limit_n) (get q offset_n) (get q params) (get q param_count) true))))
+
+  (fn sql_order_by
+    (params (ref q SqlQuery) (ref col bytes) (val desc bool))
+    (eff alloc)
+    (ens (eq (get result kind) (get q kind)))
+    (ret SqlQuery)
+    (body
+      (if (not (get q valid)) (then (ret (call invalidate q))))
+      (let qc (call drv::sql_quote_ident col (get q dialect)))
+      (if (eq (len qc) 0) (then (ret (call invalidate q))))
+      (let ob (call sb::str_buf_new 64))
+      (do (call sb::str_buf_push_bytes ob qc))
+      (do (call sb::str_buf_push_bytes ob (select desc " DESC" " ASC")))
+      (let os (call append_sep_str (get q order_sql) ", " (call sb::str_buf_finish ob)))
+      (ret (new SqlQuery (get q dialect) (get q kind) (get q table) (get q cols_sql)
+        (get q ins_cols) (get q ins_vals) (get q set_sql) (get q where_sql) os
+        (get q limit_n) (get q offset_n) (get q params) (get q param_count) true))))
+
+  (fn sql_limit_offset
+    (params (ref q SqlQuery) (val limit i64) (val offset i64))
+    (eff alloc)
+    (ens (eq (get result kind) (get q kind)))
+    (ret SqlQuery)
+    (body
+      (if (not (get q valid)) (then (ret (call invalidate q))))
+      (let lim (select (lt limit 0) -1 (select (gt limit 1000000) 1000000 limit)))
+      (let off (select (lt offset 0) -1 (select (gt offset 100000000) 100000000 offset)))
+      (ret (new SqlQuery (get q dialect) (get q kind) (get q table) (get q cols_sql)
+        (get q ins_cols) (get q ins_vals) (get q set_sql) (get q where_sql) (get q order_sql)
+        lim off (get q params) (get q param_count) true))))
+
+  (fn build_select_sql
+    (params (ref q SqlQuery))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let o (call sb::str_buf_new 256))
+      (do (call sb::str_buf_push_bytes o "SELECT "))
+      (do (call sb::str_buf_push_bytes o (get q cols_sql)))
+      (do (call sb::str_buf_push_bytes o " FROM "))
+      (do (call sb::str_buf_push_bytes o (get q table)))
+      (if (gt (len (get q where_sql)) 0)
+        (then
+          (do (call sb::str_buf_push_bytes o " WHERE "))
+          (do (call sb::str_buf_push_bytes o (get q where_sql)))))
+      (if (gt (len (get q order_sql)) 0)
+        (then
+          (do (call sb::str_buf_push_bytes o " ORDER BY "))
+          (do (call sb::str_buf_push_bytes o (get q order_sql)))))
+      (let lim (get q limit_n))
+      (let off (get q offset_n))
+      (if (eq (get q dialect) drv::DIALECT_MSSQL)
+        (then
+          (if (or (ge lim 0) (ge off 0))
+            (then
+              (if (eq (len (get q order_sql)) 0)
+                (then (do (call sb::str_buf_push_bytes o " ORDER BY (SELECT NULL)"))))
+              (do (call sb::str_buf_push_bytes o " OFFSET "))
+              (do (call sb::str_buf_push_i64 o (select (ge off 0) off 0)))
+              (do (call sb::str_buf_push_bytes o " ROWS"))
+              (if (ge lim 0)
+                (then
+                  (do (call sb::str_buf_push_bytes o " FETCH NEXT "))
+                  (do (call sb::str_buf_push_i64 o lim))
+                  (do (call sb::str_buf_push_bytes o " ROWS ONLY")))))))
+        (else
+          (if (ge lim 0)
+            (then
+              (do (call sb::str_buf_push_bytes o " LIMIT "))
+              (do (call sb::str_buf_push_i64 o lim))))
+          (if (ge off 0)
+            (then
+              (do (call sb::str_buf_push_bytes o " OFFSET "))
+              (do (call sb::str_buf_push_i64 o off))))))
+      (ret (call sb::str_buf_finish o))))
+
+  (fn sql_build
+    (params (ref q SqlQuery))
+    (eff alloc)
+    (ens (or (eq (get result ok) false) (and (gt (len (get result sql)) 0) (ge (len (get result params)) 4))))
+    (ret BuiltSql)
+    (body
+      (let p (get q params))
+      (if (or (not (get q valid)) (lt (len p) 4)) (then (ret (new BuiltSql false "" (call drv::params_new)))))
+      (let k (get q kind))
+      (let_mut tmpl "")
+      (if (eq k Q_SELECT)
+        (then (set tmpl (call build_select_sql q)))
+        (elif (eq k Q_INSERT)
+          (if (eq (len (get q ins_cols)) 0) (then (ret (new BuiltSql false "" (call drv::params_new)))))
+          (let o (call sb::str_buf_new 256))
+          (do (call sb::str_buf_push_bytes o "INSERT INTO "))
+          (do (call sb::str_buf_push_bytes o (get q table)))
+          (do (call sb::str_buf_push_bytes o " ("))
+          (do (call sb::str_buf_push_bytes o (get q ins_cols)))
+          (do (call sb::str_buf_push_bytes o ") VALUES ("))
+          (do (call sb::str_buf_push_bytes o (get q ins_vals)))
+          (do (call sb::str_buf_push_u8 o 41))
+          (set tmpl (call sb::str_buf_finish o)))
+        (elif (eq k Q_UPDATE)
+          (if (eq (len (get q set_sql)) 0) (then (ret (new BuiltSql false "" (call drv::params_new)))))
+          (let o (call sb::str_buf_new 256))
+          (do (call sb::str_buf_push_bytes o "UPDATE "))
+          (do (call sb::str_buf_push_bytes o (get q table)))
+          (do (call sb::str_buf_push_bytes o " SET "))
+          (do (call sb::str_buf_push_bytes o (get q set_sql)))
+          (if (gt (len (get q where_sql)) 0)
+            (then
+              (do (call sb::str_buf_push_bytes o " WHERE "))
+              (do (call sb::str_buf_push_bytes o (get q where_sql)))))
+          (set tmpl (call sb::str_buf_finish o)))
+        (elif (eq k Q_DELETE)
+          (let o (call sb::str_buf_new 192))
+          (do (call sb::str_buf_push_bytes o "DELETE FROM "))
+          (do (call sb::str_buf_push_bytes o (get q table)))
+          (if (gt (len (get q where_sql)) 0)
+            (then
+              (do (call sb::str_buf_push_bytes o " WHERE "))
+              (do (call sb::str_buf_push_bytes o (get q where_sql)))))
+          (set tmpl (call sb::str_buf_finish o)))
+        (else (ret (new BuiltSql false "" (call drv::params_new)))))
+      (let final_sql (call drv::rewrite_placeholders tmpl (get q dialect)))
+      (if (eq (len final_sql) 0) (then (ret (new BuiltSql false "" (call drv::params_new)))))
+      (ret (new BuiltSql true final_sql p))))
+)

@@ -1,0 +1,192 @@
+; Portable cross-dialect SQL schema migration planner & BLAKE3 verifier (`ext/sql/migrate`).
+(module ext/sql/migrate
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/alloc/blake3 as b3)
+  (use ext/sql/driver as drv)
+  (use ext/sql/query as qry)
+
+  (struct MigrationPlan
+    (field ok bool)
+    (field pending_count i64)
+    (field conflict_version i64)
+    (field err_msg bytes)
+    (field ddl_sql bytes)
+    (field pending_versions_nl bytes))
+
+  (fn migration_checksum
+    (params (ref sql bytes))
+    (eff alloc)
+    (ens (eq (len result) 64))
+    (ret bytes)
+    (body (ret (call b3::blake3_hex sql))))
+
+  (fn resolve_table
+    (params (val dialect i64) (ref table_name bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let raw (select (gt (len table_name) 0) table_name "schema_migrations"))
+      (ret (call drv::sql_quote_ident raw dialect))))
+
+  (fn migration_table_ddl
+    (params (val dialect i64) (ref table_name bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (or (lt dialect drv::DIALECT_SQLITE) (gt dialect drv::DIALECT_MSSQL))
+        (then (ret (alloc_bytes 0))))
+      (let qt (call resolve_table dialect table_name))
+      (if (eq (len qt) 0) (then (ret (alloc_bytes 0))))
+      (let raw (select (gt (len table_name) 0) table_name "schema_migrations"))
+      (let o (call sb::str_buf_new 256))
+      (if (eq dialect drv::DIALECT_MSSQL)
+        (then
+          (do (call sb::str_buf_push_bytes o "IF OBJECT_ID(N'"))
+          (do (call sb::str_buf_push_bytes o raw))
+          (do (call sb::str_buf_push_bytes o "', N'U') IS NULL CREATE TABLE "))
+          (do (call sb::str_buf_push_bytes o qt))
+          (do (call sb::str_buf_push_bytes o " ([version] BIGINT NOT NULL PRIMARY KEY, [name] NVARCHAR(255) NOT NULL, [checksum] CHAR(64) NOT NULL, [applied_at] BIGINT NOT NULL)")))
+        (elif (eq dialect drv::DIALECT_MYSQL)
+          (do (call sb::str_buf_push_bytes o "CREATE TABLE IF NOT EXISTS "))
+          (do (call sb::str_buf_push_bytes o qt))
+          (do (call sb::str_buf_push_bytes o " (`version` BIGINT NOT NULL PRIMARY KEY, `name` VARCHAR(255) NOT NULL, `checksum` CHAR(64) NOT NULL, `applied_at` BIGINT NOT NULL)")))
+        (else
+          (do (call sb::str_buf_push_bytes o "CREATE TABLE IF NOT EXISTS "))
+          (do (call sb::str_buf_push_bytes o qt))
+          (do (call sb::str_buf_push_bytes o " (\"version\" BIGINT PRIMARY KEY, \"name\" TEXT NOT NULL, \"checksum\" TEXT NOT NULL, \"applied_at\" BIGINT NOT NULL)"))))
+      (ret (call sb::str_buf_finish o))))
+
+  (fn migration_select_applied_sql
+    (params (val dialect i64) (ref table_name bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (or (lt dialect drv::DIALECT_SQLITE) (gt dialect drv::DIALECT_MSSQL))
+        (then (ret (alloc_bytes 0))))
+      (let raw (select (gt (len table_name) 0) table_name "schema_migrations"))
+      (let q0 (call qry::sql_select dialect raw "version, checksum"))
+      (let q1 (call qry::sql_order_by q0 "version" false))
+      (let b (call qry::sql_build q1))
+      (if (not (get b ok)) (then (ret (alloc_bytes 0))))
+      (ret (get b sql))))
+
+  (fn migration_record_insert
+    (params (val dialect i64) (ref table_name bytes) (val version i64) (ref name bytes) (ref checksum bytes) (val applied_at_sec i64))
+    (eff alloc)
+    (ens (or (eq (get result ok) false) (and (gt (len (get result sql)) 0) (ge (len (get result params)) 4))))
+    (ret qry::BuiltSql)
+    (body
+      (let raw (select (gt (len table_name) 0) table_name "schema_migrations"))
+      (let q0 (call qry::sql_insert dialect raw))
+      (let q1 (call qry::sql_set_int q0 "version" version))
+      (let q2 (call qry::sql_set_text q1 "name" name))
+      (let q3 (call qry::sql_set_text q2 "checksum" checksum))
+      (let q4 (call qry::sql_set_int q3 "applied_at" applied_at_sec))
+      (ret (call qry::sql_build q4))))
+
+  (fn migration_pack_entry
+    (params (val version i64) (ref name bytes) (ref sql bytes))
+    (eff alloc)
+    (req (gt version 0))
+    (ens (ge (len result) 4))
+    (ret bytes)
+    (body
+      (let o (call sb::str_buf_new 128))
+      (do (call sb::str_buf_push_i64 o version))
+      (do (call sb::str_buf_push_u8 o 31))
+      (do (call sb::str_buf_push_bytes o name))
+      (do (call sb::str_buf_push_u8 o 31))
+      (do (call sb::str_buf_push_bytes o sql))
+      (do (call sb::str_buf_push_u8 o 30))
+      (let out (call sb::str_buf_finish o))
+      (if (lt (len out) 4) (then (ret "1\x1f\x1f\x1e")))
+      (ret out)))
+
+  (fn parse_pos_i64
+    (params (ref s bytes) (val start i64) (val end i64))
+    (eff)
+    (req (and (ge start 0) (ge end start) (le end (len s))))
+    (ens (ge result -1))
+    (ret i64)
+    (body
+      (if (ge start end) (then (ret -1)))
+      (let_mut acc 0)
+      (let_mut i start)
+      (while (inv (and (ge i start) (le i end) (ge acc 0) (le acc 1000000000000)))
+             (decreases (sub end i)) (lt i end)
+        (let c (load_u8 s i))
+        (if (or (lt c 48) (gt c 57)) (then (ret -1)))
+        (if (ge acc 100000000000) (then (ret -1)))
+        (set acc (add (mul acc 10) (sub c 48)))
+        (set i (add i 1)))
+      (ret acc)))
+
+  ; Looks up `version` in newline-delimited `<version>\t<checksum>\n` rows; returns checksum or `""`.
+  (fn find_applied_checksum
+    (params (ref applied_tsv bytes) (val target_ver i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len applied_tsv))
+      (let_mut pos 0)
+      (while (inv (and (ge pos 0) (le pos n))) (decreases (sub n pos)) (lt pos n)
+        (let nl (call cur::index_of_byte applied_tsv pos n 10))
+        (let le (select (ge nl 0) nl n))
+        (let tab (call cur::index_of_byte applied_tsv pos le 9))
+        (if (and (gt tab pos) (lt (add tab 1) le))
+          (then
+            (let v (call parse_pos_i64 applied_tsv pos tab))
+            (if (eq v target_ver)
+              (then
+                (let cs (add tab 1))
+                (let ce (call cur::trim_end applied_tsv cs le))
+                (ret (subslice_bytes applied_tsv cs (sub ce cs)))))))
+        (set pos (select (ge nl 0) (add nl 1) n)))
+      (ret (alloc_bytes 0))))
+
+  (fn migration_plan_diff
+    (params (val dialect i64) (ref table_name bytes) (ref defined_pack bytes) (ref applied_tsv bytes))
+    (eff alloc)
+    (ens (and (ge (get result pending_count) 0) (ge (get result conflict_version) 0)))
+    (ret MigrationPlan)
+    (body
+      (let ddl (call migration_table_ddl dialect table_name))
+      (if (eq (len ddl) 0)
+        (then (ret (new MigrationPlan false 0 0 "invalid dialect or migration table name" "" ""))))
+      (let n (len defined_pack))
+      (let_mut pos 0)
+      (let_mut prev_ver 0)
+      (let_mut pending 0)
+      (let pbuf (call sb::str_buf_new 128))
+      (while (inv (and (ge pos 0) (le pos n) (ge prev_ver 0) (ge pending 0) (le pending pos)))
+             (decreases (sub n pos)) (lt pos n)
+        (let rs (call cur::index_of_byte defined_pack pos n 30))
+        (let re (select (ge rs 0) rs n))
+        (if (gt re pos)
+          (then
+            (let u1 (call cur::index_of_byte defined_pack pos re 31))
+            (if (le u1 pos)
+              (then (ret (new MigrationPlan false 0 0 "malformed migration pack record" ddl ""))))
+            (let u2 (call cur::index_of_byte defined_pack (add u1 1) re 31))
+            (if (le u2 u1)
+              (then (ret (new MigrationPlan false 0 0 "malformed migration pack record" ddl ""))))
+            (let ver (call parse_pos_i64 defined_pack pos u1))
+            (if (or (le ver 0) (le ver prev_ver))
+              (then (ret (new MigrationPlan false 0 0 "migration versions must be positive and strictly increasing" ddl ""))))
+            (set prev_ver ver)
+            (let sql_s (add u2 1))
+            (let sql_raw (subslice_bytes defined_pack sql_s (sub re sql_s)))
+            (let want_sum (call migration_checksum sql_raw))
+            (let got_sum (call find_applied_checksum applied_tsv ver))
+            (if (gt (len got_sum) 0)
+              (then
+                (if (not (call cur::bytes_eq got_sum want_sum))
+                  (then (ret (new MigrationPlan false 0 ver "applied migration checksum mismatch (drift detected)" ddl "")))))
+              (else
+                (do (call sb::str_buf_push_i64 pbuf ver))
+                (do (call sb::str_buf_push_u8 pbuf 10))
+                (set pending (add pending 1))))))
+        (set pos (select (ge rs 0) (add rs 1) n)))
+      (ret (new MigrationPlan true pending 0 "" ddl (call sb::str_buf_finish pbuf)))))
+)

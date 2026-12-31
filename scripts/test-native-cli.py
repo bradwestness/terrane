@@ -34734,6 +34734,69 @@ Exercises lazy HWM zeroing and returns `0` on success.
             r = run_cmd([str(out_bin)], cwd=d)
             assert r.stdout == b"AUTH_RNG_OK", r.stdout
 
+    def test_ext_sql_query_builder_and_cross_dialect_migrate(self) -> None:
+        v_res = run_cmd([self.terrane, "verify", "plates/ext/sql"], cwd=self.repo_root)
+        assert b"3/3 spec(s) passed" in v_res.stdout, v_res.stdout
+        t_res = run_cmd([self.terrane, "test", "plates/ext/sql"], cwd=self.repo_root)
+        assert b"2/2 test suite(s) passed" in t_res.stdout, t_res.stdout
+
+        # Live embedded SQLite 3.55.0 E2E executing ext/sql/migrate DDL + ext/sql/query BuiltSql via bind_tlv & query_json_tlv
+        with tempfile.TemporaryDirectory(prefix="trn_sql_live_") as td:
+            d = Path(td)
+            (d / ".trn").mkdir()
+            (d / "_plate.trn.v.md").write_text(
+                "# sql_live_demo\n\n## Permissions\n- Only: `alloc, io, fs`\n\n"
+                "## Dependencies\n- `std` (allow: `alloc, io, fs`)\n- `ext/sql` (allow: `alloc`)\n- `ext/sqlite` (allow: `alloc, io, fs`)\n\n"
+                "## Entrypoint\n- `main`\n\n## Limits\n- Wasm size: <= 512 KB\n- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (d / "main.trn.v.md").write_text(
+                "# sql_live_demo/main\n\n## Permissions\n- Only: `alloc, io, fs`\n\n"
+                "## Dependencies\n- `std` (allow: `alloc, io, fs`)\n- `ext/sql` (allow: `alloc`)\n- `ext/sqlite` (allow: `alloc, io, fs`)\n\n"
+                "## Behavior\n\n### `main() -> int`\n- Returns `result >= 0`\n- Unchecked: `live SQLite query builder & migrate test`\n",
+                encoding="utf-8",
+            )
+            (d / ".trn" / "main.trn").write_text(
+                "(module sql_live_demo/main\n"
+                "  (use std/text/str as tstr)\n"
+                "  (use ext/sql/driver as drv)\n"
+                "  (use ext/sql/query as qry)\n"
+                "  (use ext/sql/migrate as mig)\n"
+                "  (use ext/sqlite/db as db)\n"
+                "  (fn exec_built (params (mut conn db::SqliteDb) (ref b qry::BuiltSql)) (eff alloc io fs) (ret bool) (body\n"
+                "    (if (not (get b ok)) (then (ret false)))\n"
+                "    (let st (call db::prepare conn (get b sql)))\n"
+                "    (if (le st 0) (then (ret false)))\n"
+                "    (if (not (call db::bind_tlv conn st (get b params))) (then (let _f (call db::finalize conn st)) (ret false)))\n"
+                "    (let rc (call db::step conn st))\n"
+                "    (let _f2 (call db::finalize conn st))\n"
+                "    (ret (eq rc db::SQLITE_DONE))))\n"
+                "  (fn main (params) (eff alloc io fs) (ens (ge result 0)) (ret i64) (body\n"
+                "    (let conn (call db::open_memory))\n"
+                "    (if (not (call db::exec conn (call mig::migration_table_ddl drv::DIALECT_SQLITE \"schema_migrations\"))) (then (ret 1)))\n"
+                "    (let m1_sql \"CREATE TABLE widgets (id INTEGER PRIMARY KEY, name TEXT NOT NULL, qty INTEGER NOT NULL);\")\n"
+                "    (if (not (call db::exec conn m1_sql)) (then (ret 2)))\n"
+                "    (let rec (call mig::migration_record_insert drv::DIALECT_SQLITE \"schema_migrations\" 1 \"init\" (call mig::migration_checksum m1_sql) 1700000000))\n"
+                "    (if (not (call exec_built conn rec)) (then (ret 3)))\n"
+                "    (let ins1 (call qry::sql_build (call qry::sql_set_int (call qry::sql_set_text (call qry::sql_insert drv::DIALECT_SQLITE \"widgets\") \"name\" \"alpha\") \"qty\" 10)))\n"
+                "    (let ins2 (call qry::sql_build (call qry::sql_set_int (call qry::sql_set_text (call qry::sql_insert drv::DIALECT_SQLITE \"widgets\") \"name\" \"beta\") \"qty\" 25)))\n"
+                "    (if (not (call exec_built conn ins1)) (then (ret 4)))\n"
+                "    (if (not (call exec_built conn ins2)) (then (ret 5)))\n"
+                "    (let sel (call qry::sql_build (call qry::sql_limit_offset (call qry::sql_order_by (call qry::sql_where_int (call qry::sql_select drv::DIALECT_SQLITE \"widgets\" \"name, qty\") \"qty\" qry::OP_GE 15) \"qty\" true) 5 0)))\n"
+                "    (let rows (call db::query_json_tlv conn (get sel sql) (get sel params)))\n"
+                "    (if (or (not (call tstr::contains rows \"beta\")) (call tstr::contains rows \"alpha\")) (then (ret 6)))\n"
+                "    (let app_rows (call db::query_all_json conn (call mig::migration_select_applied_sql drv::DIALECT_SQLITE \"schema_migrations\")))\n"
+                "    (if (not (call tstr::contains app_rows (call mig::migration_checksum m1_sql))) (then (ret 7)))\n"
+                "    (let _c (call db::close conn))\n"
+                "    (do (host io.write_bytes \"SQL_LIVE_OK\"))\n"
+                "    (ret 0))))\n",
+                encoding="utf-8",
+            )
+            out_bin = d / exe("sql_live_demo")
+            run_cmd([self.terrane, "build", ".", "--native", "--no-verify", "--plates-dir", str(self.repo_root / "plates"), "-o", str(out_bin)], cwd=d)
+            r = run_cmd([str(out_bin)], cwd=d)
+            assert r.stdout == b"SQL_LIVE_OK", r.stdout
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -34902,6 +34965,7 @@ Exercises lazy HWM zeroing and returns `0` on success.
             self.test_weir_1_2_ops_console_v2_mutations_and_multi_curve_sim,
             self.test_cli_batteries_and_slipform_init,
             self.test_ext_auth_password_totp_apikeys_and_presets,
+            self.test_ext_sql_query_builder_and_cross_dialect_migrate,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:
