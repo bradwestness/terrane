@@ -1,6 +1,6 @@
 # Pave Desktop & Pave Mobile
 
-*Part of the [[Pave Application Framework Family|Pave-Web-Framework]] (see also the [Pave Family Overview](https://terrane.westness.cc/pave.html)).*
+*Part of the [[Pave Application Framework Family|Pave-Web-Framework]] (see also the [Pave Family Overview](https://terrane.westness.cc/pave.html) and the [Pave Desktop Walkthrough Video](https://youtu.be/Ln0Ys26kfac)).*
 
 **Pave Desktop** extends Pave from the web onto **Linux, macOS, and Windows** desktops—without Electron, Node.js, or bundled Chromium. Applications share the exact same Z3-verified `Only: alloc` pure core and Pave HTML/SVG views, rendered inside the operating system's own WebView (`WebKitGTK`, `WKWebView`, `WebView2`) and wired to native system trays, light/dark chrome, notifications, file dialogs, and OS keychains through `plates/ffi/pave_desktop/` and the strictly quarantined `plates/ffi/*` boundary.
 

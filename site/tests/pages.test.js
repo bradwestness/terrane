@@ -45,6 +45,14 @@ Deno.test("videos.html embeds the Terrane YouTube playlist and featured episodes
     "videos.html missing direct Episode 4 YouTube link",
   );
   assert(
+    html.includes("https://www.youtube-nocookie.com/embed/Ln0Ys26kfac?rel=0"),
+    "videos.html missing Episode 5 Pave Desktop embed",
+  );
+  assert(
+    html.includes("https://youtu.be/Ln0Ys26kfac"),
+    "videos.html missing direct Episode 5 YouTube link",
+  );
+  assert(
     html.includes('href="videos.html" aria-current="page"'),
     "videos.html missing active nav indicator",
   );
@@ -89,6 +97,7 @@ Deno.test("pave.html covers the three-pronged Pave family cleanly with unique SV
       'href="weir.html"',
       'href="docs/"',
       "https://www.youtube-nocookie.com/embed/yeB1y1o6AcQ?rel=0",
+      "https://www.youtube-nocookie.com/embed/Ln0Ys26kfac?rel=0",
       'href="pave.html" aria-current="page"',
       '<script type="module" src="terrane.boot.mjs" data-wasm="wasm/site_ui.wasm"></script>',
     ]
