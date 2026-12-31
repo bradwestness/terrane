@@ -61,6 +61,17 @@ Provides:
   probabilistic decision-model and rules-first hybrid `ValveRouterFn` adapter over
   `ext/decision/core` with Z3-verified confidence/margin gating, safe fallback routing, and
   lock-free Prometheus metrics (`weir_decision_*`).
+- **`ext/weir/testing` (`Only: alloc`):** Zero-socket deterministic in-memory `WeirTestHarness`
+  for unit testing topologies, virtual clocks, tripped sinks, TTL dedup, DLQ replay, and mass
+  conservation inside `terrane test`.
+- **`ext/weir/batch` (`Only: alloc`):** Conservation-preserving micro-batch sink accumulator
+  (`WeirBatcher`) flushing on `max_count` or `flush_interval_ms` while proving exact item & unit
+  conservation.
+- **`ext/weir/delay` (`Only: alloc`):** Bounded material-delay / delayed-retry queue
+  (`WeirDelayQueue`) and `256`-slot per-key token-bucket valve limiter (`KeyRateLimiter`).
+- **`ext/weir/persist` (`Only: alloc, fs, io`):** Crash-surviving embedded SQLite DLQ store (with
+  `attempt_count`, `max_attempts`, and automatic poison-pill tagging) and automatic `WeirEngine`
+  stock checkpoint save/restore.
 
 ## Permissions
 - Only: `alloc, async, clock, fs, http, io, net, rng`

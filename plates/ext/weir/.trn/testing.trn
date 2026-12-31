@@ -1,0 +1,200 @@
+; Zero-socket deterministic in-memory Weir Test Harness (`ext/weir/testing`).
+(module ext/weir/testing
+  (use ext/weir/graph as gr)
+  (use ext/weir/runtime as rt)
+  (use ext/weir/envelope as env)
+  (use ext/weir/dlq as dlq)
+  (use ext/weir/dedup as ded)
+
+  (const TEST_MAX_SINKS i64 64)
+
+  (struct WeirTestHarness
+    (field eng rt::WeirEngine)
+    (field dlq dlq::WeirDlq)
+    (field dedup ded::WeirDedup)
+    (field dedup_enabled bool)
+    (field now_ms i64)
+    (field total_injected i64)
+    (field total_delivered i64)
+    (field total_shed i64)
+    (field total_dedup_dropped i64)
+    (field sink_tripped buf)
+    (field sink_delivered buf)
+    (field node_routed buf))
+
+  (fn weir_test_new
+    (params (ref g gr::WeirGraph) (val dlq_cap i64))
+    (eff alloc)
+    (ens (and (eq (get result now_ms) 1000)
+              (eq (get result total_injected) 0)
+              (eq (get result total_delivered) 0)
+              (eq (get result total_shed) 0)))
+    (ret WeirTestHarness)
+    (body
+      (let eng (call rt::engine_new g))
+      (let d (call dlq::dlq_new dlq_cap))
+      (let dd (call ded::dedup_new 256 60000))
+      (let st (alloc TEST_MAX_SINKS))
+      (let sd (alloc TEST_MAX_SINKS))
+      (let nr (alloc 64))
+      (ret (new WeirTestHarness eng d dd false 1000 0 0 0 0 st sd nr))))
+
+  (fn weir_test_enable_dedup
+    (params (mut h WeirTestHarness) (val ttl_ms i64))
+    (eff alloc)
+    (ens (eq (get h dedup_enabled) (gt ttl_ms 0)))
+    (ret unit)
+    (body
+      (if (le ttl_ms 0)
+        (then (set_field h dedup_enabled false))
+        (else
+          (let ttl (select (lt ttl_ms 100) 100 (select (gt ttl_ms 86400000) 86400000 ttl_ms)))
+          (set_field h dedup (call ded::dedup_new 256 ttl))
+          (set_field h dedup_enabled true)))
+      (ret unit)))
+
+  (fn weir_test_advance_ms
+    (params (mut h WeirTestHarness) (val delta_ms i64))
+    (eff)
+    (ens (ge result (old (get h now_ms))))
+    (ret i64)
+    (body
+      (let cur0 (get h now_ms))
+      (let d0 (select (lt delta_ms 0) 0 (select (gt delta_ms 86400000) 86400000 delta_ms)))
+      (if (gt cur0 4000000000000000) (then (ret cur0)))
+      (let nxt (add cur0 d0))
+      (set_field h now_ms nxt)
+      (ret nxt)))
+
+  (fn weir_test_trip_sink
+    (params (mut h WeirTestHarness) (val sink_slot i64))
+    (eff)
+    (ret unit)
+    (body
+      (if (and (ge sink_slot 0) (lt sink_slot (len (get h sink_tripped))))
+        (then (store (get h sink_tripped) sink_slot 1)))
+      (ret unit)))
+
+  (fn weir_test_recover_sink
+    (params (mut h WeirTestHarness) (val sink_slot i64))
+    (eff)
+    (ret unit)
+    (body
+      (if (and (ge sink_slot 0) (lt sink_slot (len (get h sink_tripped))))
+        (then (store (get h sink_tripped) sink_slot 0)))
+      (ret unit)))
+
+  (fn inject_internal
+    (params (mut h WeirTestHarness) (ref ev env::SignalEnvelope) (ref r env::RouteResult)
+            (val sink_slot i64) (val check_dedup bool))
+    (eff alloc)
+    (ens (ge result -1))
+    (ret i64)
+    (body
+      (let eng (get h eng))
+      (if (not (get eng ok)) (then (ret -1)))
+      (if (and check_dedup (get h dedup_enabled) (gt (len (get ev key)) 0))
+        (then
+          (let dd (get h dedup))
+          (if (not (call ded::dedup_check_and_mark dd (get ev key) (get h now_ms)))
+            (then
+              (if (lt (get h total_dedup_dropped) 1000000000)
+                (then (set_field h total_dedup_dropped (add (get h total_dedup_dropped) 1))))
+              (ret 0)))))
+      (let g (get eng graph))
+      (let v_idx (call gr::graph_find_node g (get r valve_node)))
+      (let d_idx (call gr::graph_find_node g (get r dest_node)))
+      (let q_idx (call gr::graph_find_node g (get r dlq_node)))
+      (if (or (lt v_idx 0) (lt d_idx 0) (lt q_idx 0)) (then (ret -1)))
+      (let slot_ok (and (ge sink_slot 0) (lt sink_slot (len (get h sink_tripped)))
+                        (lt sink_slot (len (get h sink_delivered)))))
+      (let_mut tripped false)
+      (if slot_ok (then (set tripped (ne (load (get h sink_tripped) sink_slot) 0))))
+      (let amt (select (gt (get r amount) 0) (get r amount) (get ev amount)))
+      (let eff_dest (select (or (get r to_dlq) tripped) q_idx d_idx))
+      (let routed (call rt::engine_apply_signal_route eng amt v_idx eff_dest q_idx))
+      (if (lt routed 0) (then (ret -1)))
+      (if (lt (get h total_injected) 1000000000)
+        (then (set_field h total_injected (add (get h total_injected) 1))))
+      (if (and (ge routed 0) (lt routed (len (get h node_routed))))
+        (then
+          (let prev (load (get h node_routed) routed))
+          (if (lt prev 1000000000) (then (store (get h node_routed) routed (add prev 1))))))
+      (if (eq routed q_idx)
+        (then
+          (let rsn (select (get r to_dlq) "router_dlq" (select tripped "sink_tripped" "valve_damped_or_overflow")))
+          (let dq (get h dlq))
+          (let _id (call dlq::dlq_push dq (get ev signal_id) rsn (get ev key) amt (get r out_payload) (get r out_headers_kv) (get h now_ms)))
+          (if (lt (get h total_shed) 1000000000)
+            (then (set_field h total_shed (add (get h total_shed) 1)))))
+        (else
+          (if slot_ok
+            (then
+              (let prev_s (load (get h sink_delivered) sink_slot))
+              (if (lt prev_s 1000000000) (then (store (get h sink_delivered) sink_slot (add prev_s 1))))))
+          (if (lt (get h total_delivered) 1000000000)
+            (then (set_field h total_delivered (add (get h total_delivered) 1))))))
+      (ret routed)))
+
+  (fn weir_test_inject
+    (params (mut h WeirTestHarness) (ref ev env::SignalEnvelope) (ref r env::RouteResult) (val sink_slot i64))
+    (eff alloc)
+    (ens (ge result -1))
+    (ret i64)
+    (body (ret (call inject_internal h ev r sink_slot true))))
+
+  (fn weir_test_replay_dlq_all
+    (params (mut h WeirTestHarness) (ref valve_node bytes) (ref dest_node bytes)
+            (ref dlq_node bytes) (val sink_slot i64))
+    (eff alloc)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let dq (get h dlq))
+      (let lim0 (call dlq::dlq_len dq))
+      (let lim (select (lt lim0 0) 0 (select (gt lim0 512) 512 lim0)))
+      (let_mut replayed 0)
+      (let_mut step 0)
+      (while (inv (and (ge step 0) (le step lim) (ge replayed 0) (le replayed step)))
+             (decreases (sub lim step)) (lt step lim)
+        (let item (call dlq::dlq_pop_oldest dq))
+        (if (le (get item id) 0) (then (break)))
+        (let ev (call env::envelope_new (get item signal_id) env::SRC_CUSTOM "dlq-replay"
+                  (get item key) "" (get item amount) (get item headers_kv) (get item payload) (get h now_ms)))
+        (let rr (call env::route_result_new valve_node dest_node dlq_node "replay"
+                  (get item key) (get item payload) (get item headers_kv) (get item amount)))
+        (let _rc (call inject_internal h ev rr sink_slot false))
+        (set replayed (add replayed 1))
+        (set step (add step 1)))
+      (ret replayed)))
+
+  (fn weir_test_assert_routed
+    (params (ref h WeirTestHarness) (ref node_id bytes) (val expected i64))
+    (eff)
+    (ret bool)
+    (body
+      (let idx (call gr::graph_find_node (get (get h eng) graph) node_id))
+      (if (or (lt idx 0) (ge idx (len (get h node_routed)))) (then (ret false)))
+      (ret (eq (load (get h node_routed) idx) expected))))
+
+  (fn weir_test_assert_dlq_count
+    (params (ref h WeirTestHarness) (val expected i64))
+    (eff)
+    (ens (eq result (eq (get (get h dlq) count) expected)))
+    (ret bool)
+    (body (ret (eq (get (get h dlq) count) expected))))
+
+  (fn weir_test_assert_sink_delivered
+    (params (ref h WeirTestHarness) (val sink_slot i64) (val expected i64))
+    (eff)
+    (ret bool)
+    (body
+      (if (or (lt sink_slot 0) (ge sink_slot (len (get h sink_delivered)))) (then (ret false)))
+      (ret (eq (load (get h sink_delivered) sink_slot) expected))))
+
+  (fn weir_test_assert_conserved
+    (params (ref h WeirTestHarness))
+    (eff)
+    (ret bool)
+    (body (ret (call rt::engine_is_conserved (get h eng)))))
+)

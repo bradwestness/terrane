@@ -38,3 +38,18 @@ Returns `true` iff UTC instant `unix_secs` matches all 5 fields of `c`.
 
 Computes the earliest UTC epoch second strictly greater than `after_unix_secs` (aligned to `:00`
 seconds) that matches `c` within the next 4 years, or `-1` if `c` is invalid or unsatisfiable.
+
+### `cron_matches_tz(c: CronExpr, tz_id: bytes, unix_secs: int) -> bool`
+
+Returns `true` iff `tz_id` is a valid IANA timezone identifier (rejecting bare numeric offsets such
+as `"-06:00"`) and UTC instant `unix_secs` projected into `tz_id` matches all 5 fields of `c`.
+
+- Unchecked: `projects UTC instant through std/time/datetime::iana_offset_secs; covered by ext/weir/tests/weir_v1_2_suite`
+
+### `cron_next_after_tz(c: CronExpr, tz_id: bytes, after_unix_secs: int) -> int`
+
+Computes the earliest UTC epoch second strictly greater than `after_unix_secs` (aligned to `:00`
+seconds) whose local wall-clock time in IANA timezone `tz_id` matches `c` across DST transitions
+within the next 4 years, or `-1` if `c` or `tz_id` is invalid or unsatisfiable.
+
+- Unchecked: `bounded DST-safe IANA cron search; covered by ext/weir/tests/weir_v1_2_suite`

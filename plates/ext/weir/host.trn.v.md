@@ -99,6 +99,13 @@ with cancelable sleep and per-worker jittered retry / circuit-breaker recovery o
 - Returns `-1 <= result < 32`
 - Unchecked: `spawns cron-scheduled fault-isolated background worker thread`
 
+### `weir_host_spawn_cron_tz(h: WeirHost, name: bytes, signal_id: bytes, channel: bytes, expr: ext/host/cron::CronExpr, tz_id: bytes, policy: ext/weir/envelope::WorkerPolicy, on_tick: ext/weir/envelope::SourcePollFn) -> int`
+Spawns a fault-isolated DST-safe IANA timezone-aware cron worker driven by
+`ext/host/cron::cron_next_after_tz` (e.g., `"America/Chicago"`, `"Europe/London"` — rejecting
+bare numeric offsets such as `"-06:00"` with `-1`).
+- Returns `-1 <= result < 32`
+- Unchecked: `spawns timezone-aware cron-scheduled fault-isolated background worker thread`
+
 ### `weir_host_ingest(h: WeirHost, ev: ext/weir/envelope::SignalEnvelope) -> int`
 Unified thread-safe ingestion pipeline called by background source workers, HTTP webhook ingress,
 and custom HTTP API handlers. Runs `router(ev)`, applies bounded stock & damping-gate conservation

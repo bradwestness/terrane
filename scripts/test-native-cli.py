@@ -34345,6 +34345,139 @@ Exercises lazy HWM zeroing and returns `0` on success.
         assert state["puts"][1]["key"] == ["orders", "ord-2"] and len(state["puts"][1]["idempotency_key"]) == 36, state["puts"][1]
         assert len(state["checkpoints"]) >= 1 and state["checkpoints"][0]["cursors"][0]["position"] == 2, state["checkpoints"]
 
+    def test_weir_1_2_persist_dlq_checkpoint_and_flow_batteries(self) -> None:
+        """Suite #165: Weir 1.2.0 SQLite persistent DLQ + poison pills + restart checkpoint restore + IANA TZ cron."""
+        r_ver = run_cmd([self.terrane, "verify", "plates/ext/weir"], cwd=self.repo_root)
+        assert "25/25 spec(s) passed" in r_ver.stdout.decode("utf-8"), r_ver.stdout
+        r_tst = run_cmd([self.terrane, "test", "plates/ext/weir"], cwd=self.repo_root)
+        assert "weir_v1_2_suite.trn.v.md" in r_tst.stdout.decode("utf-8"), r_tst.stdout
+
+        with tempfile.TemporaryDirectory(prefix="trn_weir_v12_persist_", ignore_cleanup_errors=True) as td:
+            ws = Path(td)
+            data_dir = ws / "data"
+            data_dir.mkdir()
+            plates = ws / "plates"
+            (plates / "std").mkdir(parents=True)
+            (plates / "ext").mkdir(parents=True)
+            for sub in ("core", "alloc", "async", "cli", "compress", "crypto", "fs", "html", "http", "io", "json", "net", "rand", "text", "time"):
+                if (self.repo_root / "plates" / "std" / sub).exists():
+                    shutil.copytree(self.repo_root / "plates" / "std" / sub, plates / "std" / sub)
+            for sub in ("brotli", "cache", "decision", "host", "http", "jobs", "otel", "resilience", "sql", "sqlite", "tls", "weir"):
+                if (self.repo_root / "plates" / "ext" / sub).exists():
+                    shutil.copytree(self.repo_root / "plates" / "ext" / sub, plates / "ext" / sub)
+            shutil.copy2(self.repo_root / "plates" / "std" / "_plate.trn.v.md", plates / "std" / "_plate.trn.v.md")
+            shutil.copy2(self.repo_root / "plates" / "ext" / "_plate.trn.v.md", plates / "ext" / "_plate.trn.v.md")
+
+            app_dir = plates / "weir_persist_demo"
+            (app_dir / ".trn").mkdir(parents=True)
+            (app_dir / "_plate.trn.v.md").write_text(
+                "# weir_persist_demo\n\nLive Weir 1.2.0 SQLite DLQ + checkpoint restore + TZ cron E2E.\n\n"
+                "## Permissions\n- Only: `alloc, async, clock, fs, io, net, rng`\n\n"
+                "## Dependencies\n"
+                "- `std/core` (allow: `pure`)\n"
+                "- `std/io` (allow: `alloc, io`)\n"
+                "- `ext/host` (allow: `alloc`)\n"
+                "- `ext/sqlite` (allow: `alloc, fs, io`)\n"
+                "- `ext/weir` (allow: `alloc, async, clock, fs, io, net, rng`)\n\n"
+                "## Entrypoint\n- `main`\n\n"
+                "## Limits\n- Wasm size: <= 512 KB\n- Memory: <= 16 MB\n- Fuel: <= 50,000,000\n- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (app_dir / "main.trn.v.md").write_text(
+                "# weir_persist_demo/main\n\nVerifies durable SQLite DLQ, poison pills, stock checkpoint restart, and TZ cron.\n\n"
+                "## Permissions\n- Only: `alloc, async, clock, fs, io, net, rng`\n\n"
+                "## Dependencies\n"
+                "- `std/core` (allow: `pure`)\n"
+                "- `std/io` (allow: `alloc, io`)\n"
+                "- `ext/host` (allow: `alloc`)\n"
+                "- `ext/sqlite` (allow: `alloc, fs, io`)\n"
+                "- `ext/weir` (allow: `alloc, async, clock, fs, io, net, rng`)\n\n"
+                "## Limits\n- Wasm size: <= 512 KB\n- Memory: <= 16 MB\n- Fuel: <= 50,000,000\n- Overflow: checked\n\n"
+                "## Behavior\n\n### `main(args: string) -> int`\nRuns persistence & TZ cron test.\n- Unchecked: `process entrypoint`\n",
+                encoding="utf-8",
+            )
+            data_lit = str(data_dir).replace("\\", "\\\\").replace('"', '\\"')
+            (app_dir / ".trn" / "main.trn").write_text(
+                "(module weir_persist_demo/main\n"
+                "  (use std/core/cursor as cur)\n"
+                "  (use std/io/console as con)\n"
+                "  (use ext/host/cron as cron)\n"
+                "  (use ext/sqlite/db as sq)\n"
+                "  (use ext/weir/graph as gr)\n"
+                "  (use ext/weir/runtime as rt)\n"
+                "  (use ext/weir/envelope as env)\n"
+                "  (use ext/weir/host as wh)\n"
+                "  (use ext/weir/persist as wp)\n\n"
+                "  (fn make_g\n"
+                "    (params)\n"
+                "    (eff alloc)\n"
+                "    (ret gr::WeirGraph)\n"
+                "    (body\n"
+                "      (let_mut g (call gr::graph_new))\n"
+                "      (let n0 (call gr::graph_add_node g \"sig\" \"Sig\" gr::NODE_SIGNAL 1 false))\n"
+                "      (let n1 (call gr::graph_add_node g \"val\" \"Val\" gr::NODE_VALVE 0 true))\n"
+                "      (let _g1 (call gr::graph_set_gate_config g n1 50 80 1))\n"
+                "      (let n2 (call gr::graph_add_node g \"s_buf\" \"Buf\" gr::NODE_STOCK 0 false))\n"
+                "      (let _s2 (call gr::graph_set_stock_bounds g n2 0 0 200 10))\n"
+                "      (let n3 (call gr::graph_add_node g \"s_out\" \"Out\" gr::NODE_SINK 1 false))\n"
+                "      (let n4 (call gr::graph_add_node g \"s_dlq\" \"DLQ\" gr::NODE_DLQ 1 false))\n"
+                "      (let _e0 (call gr::graph_add_edge g n0 n1 gr::EDGE_FLOW \"in\" 1))\n"
+                "      (let _e1 (call gr::graph_add_edge g n1 n2 gr::EDGE_FLOW \"buf\" 1))\n"
+                "      (let _e2 (call gr::graph_add_edge g n1 n4 gr::EDGE_DLQ \"shed\" 1))\n"
+                "      (let _e3 (call gr::graph_add_edge g n2 n3 gr::EDGE_FLOW \"out\" 1))\n"
+                "      (let _e4 (call gr::graph_add_edge g n2 n1 gr::EDGE_FEEDBACK \"fb\" 1))\n"
+                "      (ret g)))\n\n"
+                "  (fn main\n"
+                "    (params (ref args bytes))\n"
+                "    (eff alloc async clock fs io net rng)\n"
+                "    (ret i64)\n"
+                "    (body\n"
+                "      ; 1. Session A: write persistent DLQ (1 normal + 1 poison) and stock checkpoint\n"
+                f"      (let_mut db1 (call sq::open_file \"{data_lit}\" \"weir_state.db\"))\n"
+                "      (if (not (call wp::persist_init db1)) (then (ret 2)))\n"
+                "      (let id1 (call wp::persist_dlq_push db1 \"sig\" \"sink_503\" \"k1\" 5 \"{\\\"ok\\\":1}\" \"\" 1 3 1000))\n"
+                "      (let id2 (call wp::persist_dlq_push db1 \"sig\" \"bad_json\" \"k2\" 2 \"broken\" \"\" 3 3 2000))\n"
+                "      (if (or (le id1 0) (le id2 0)) (then (ret 3)))\n"
+                "      (let_mut e1 (call rt::engine_new (call make_g)))\n"
+                "      (let _r1 (call rt::engine_apply_signal_route e1 37 1 2 4))\n"
+                "      (if (not (call wp::persist_checkpoint_save db1 \"orders-svc\" e1 2500)) (then (ret 4)))\n"
+                "      (let _c1 (call sq::close db1))\n"
+                "      ; 2. Session B (restart): reopen DB, verify DLQ/poison survived, restore stock checkpoint\n"
+                f"      (let_mut db2 (call sq::open_file \"{data_lit}\" \"weir_state.db\"))\n"
+                "      (let cnt2 (call wp::persist_dlq_count db2))\n"
+                "      (let pcnt2 (call wp::persist_dlq_poison_count db2))\n"
+                "      (if (or (ne cnt2 2) (ne pcnt2 1)) (then (ret 5)))\n"
+                "      (let lst (call wp::persist_dlq_list_json db2 10))\n"
+                "      (if (lt (call cur::index_of_slice lst 0 \"\\\"poison\\\":true\") 0) (then (ret 6)))\n"
+                "      (let taken (call wp::persist_dlq_take_by_id db2 id1))\n"
+                "      (if (or (ne (get taken id) id1) (get taken poison) (ne (get taken amount) 5)) (then (ret 7)))\n"
+                "      (if (not (call wp::persist_dlq_discard db2 id2)) (then (ret 8)))\n"
+                "      (if (ne (call wp::persist_dlq_count db2) 0) (then (ret 9)))\n"
+                "      (let_mut e2 (call rt::engine_new (call make_g)))\n"
+                "      (let restored (call wp::persist_checkpoint_restore db2 \"orders-svc\" e2))\n"
+                "      (let _c2 (call sq::close db2))\n"
+                "      (if (or (lt restored 1) (ne (call rt::engine_stock_level e2 2) 37) (not (call rt::engine_is_conserved e2))) (then (ret 10)))\n"
+                "      ; 3. Verify weir_host_spawn_cron_tz rejects bare offset and accepts IANA tz\n"
+                "      (let rfn (lambda env::ValveRouterFn (cap) (params (val ev env::SignalEnvelope)) (ret (call env::route_result_new \"val\" \"s_buf\" \"s_dlq\" \"out\" (get ev key) (get ev payload_json) \"\" 1))))\n"
+                "      (let sfn (lambda env::SinkWriteFn (cap) (params (val r env::RouteResult)) (ret 0)))\n"
+                "      (let h (call wh::weir_host_new \"tz-test\" (call make_g) rfn sfn))\n"
+                "      (let pol (call env::worker_policy_default))\n"
+                "      (let expr (call cron::cron_parse \"0 9 * * *\"))\n"
+                "      (let tick (lambda env::SourcePollFn (cap) (params) (ret 0)))\n"
+                "      (if (ge (call wh::weir_host_spawn_cron_tz h \"bad_tz\" \"sig\" \"tz\" expr \"-06:00\" pol tick) 0) (then (ret 11)))\n"
+                "      (let widx (call wh::weir_host_spawn_cron_tz h \"chi_tz\" \"sig\" \"tz\" expr \"America/Chicago\" pol tick))\n"
+                "      (let _st (call wh::weir_host_stop h 1000))\n"
+                "      (if (lt widx 0) (then (ret 12)))\n"
+                "      (do (call con::println \"WEIR_1_2_PERSIST_OK\"))\n"
+                "      (ret 0)))\n"
+                ")\n",
+                encoding="utf-8",
+            )
+            demo_bin = ws / exe("weir_persist_demo")
+            run_cmd([self.terrane, "build", "weir_persist_demo", "--native", "-o", str(demo_bin)], cwd=ws)
+            r_run = run_cmd([str(demo_bin)], cwd=ws)
+            assert b"WEIR_1_2_PERSIST_OK" in r_run.stdout, r_run.stdout
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -34509,6 +34642,7 @@ Exercises lazy HWM zeroing and returns `0` on success.
             self.test_weir_v1_1_dlq_replay_dedup_hmac_and_ops_ui,
             self.test_ext_time_nodatime_civil_dst_and_formatting,
             self.test_stratadb_testcontainers_and_weir_connector,
+            self.test_weir_1_2_persist_dlq_checkpoint_and_flow_batteries,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:
