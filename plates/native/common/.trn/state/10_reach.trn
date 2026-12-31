@@ -445,7 +445,36 @@
       (store (get ctx st) 13 (add sym_off npos))
       (ret sym_off)))
 
-  ; Records a deduplicated `(code_off << 32) | line` entry in `OFF_LINE_MAP` for `src_off`.
+  ; Builds 512-byte-stride line-number checkpoints into `tbl[OFF_LINE_CKPT..]` once per `src`.
+  (fn build_line_ckpts
+    (params (mut tbl buf) (ref src bytes))
+    (eff)
+    (req (ge (len tbl) 299328))
+    (ret unit)
+    (body
+      (let slen (len src))
+      (let lim (select (gt slen 4194304) 4194304 slen))
+      (store tbl OFF_LINE_CKPT 1)
+      (let_mut ln 1)
+      (let_mut pos 0)
+      (let_mut blk 1)
+      (let_mut next_mark 512)
+      (while (inv (and (ge pos 0) (le pos lim) (ge blk 1) (le blk LINE_CKPT_CNT)
+                       (ge next_mark 512) (le next_mark (mul blk 512))
+                       (ge ln 1) (le ln (add pos 1))))
+        (decreases (sub lim pos))
+        (and (lt pos lim) (lt blk LINE_CKPT_CNT))
+        (if (eq (load_u8 src pos) 10) (then (set ln (add ln 1))))
+        (set pos (add pos 1))
+        (if (eq pos next_mark)
+          (then
+            (store tbl (add OFF_LINE_CKPT blk) ln)
+            (set blk (add blk 1))
+            (set next_mark (add next_mark 512)))))
+      (store tbl (add OFF_LINE_META 5) 1)
+      (ret unit)))
+
+  ; Records a deduplicated `(code_off << 32) | line` entry in `OFF_LINE_MAP` for `src_off` in O(1) via 512B checkpoints.
   (fn record_line_off
     (params (mut ctx EmitState) (ref src bytes) (val src_off i64))
     (eff)
@@ -458,12 +487,22 @@
       (let tbl (get ctx tables))
       (let cnt (load tbl OFF_LINE_META))
       (if (or (lt cnt 0) (ge cnt MAX_LINE_ENTRIES)) (then (ret unit)))
+      (if (eq (load tbl (add OFF_LINE_META 5)) 0)
+        (then (do (call build_line_ckpts tbl src))))
       (let prev_off (load tbl (add OFF_LINE_META 1)))
       (let prev_ln (load tbl (add OFF_LINE_META 2)))
       (let_mut pos 0)
       (let_mut ln 1)
-      (if (and (ge prev_off 0) (le prev_off src_off) (ge prev_ln 1) (le prev_ln 16777216))
-        (then (set pos prev_off) (set ln prev_ln)))
+      (if (and (ge prev_off 0) (le prev_off src_off) (le (sub src_off prev_off) 512)
+               (ge prev_ln 1) (le prev_ln 16777216))
+        (then (set pos prev_off) (set ln prev_ln))
+        (else
+          (let blk0 (shr_u src_off 9))
+          (let blk (select (ge blk0 LINE_CKPT_CNT) (sub LINE_CKPT_CNT 1) blk0))
+          (let c_off (mul blk 512))
+          (let c_ln (load tbl (add OFF_LINE_CKPT blk)))
+          (if (and (le c_off src_off) (ge c_ln 1) (le c_ln 16777216))
+            (then (set pos c_off) (set ln c_ln)))))
       (let_mut g 0)
       (while (inv (and (ge pos 0) (le pos src_off) (ge ln 1) (le ln (add 16777216 g)) (ge g 0) (le g slen)))
         (decreases (sub src_off pos))

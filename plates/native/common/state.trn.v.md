@@ -44,6 +44,8 @@ target-isolated native backends.
 - `MAX_FTYPES = 128`
 - `FTYPE_SID_BASE = 1000`
 - `OFF_LINE_META = 278520`
+- `OFF_REG_SCRATCH = 286784`
+- `OFF_LINE_CKPT = 291136`
 - `OFF_LINE_MAP = 278528`
 - `MAX_LINE_ENTRIES = 8192`
 
@@ -61,7 +63,7 @@ target-isolated native backends.
 - Overflow: checked
 
 ## Invariants
-- `EmitState`: `len(st) == 192 and len(code) == 6291456 and len(ro) == 1048576 and len(tables) == 286784`
+- `EmitState`: `len(st) == 192 and len(code) == 6291456 and len(ro) == 1048576 and len(tables) == 299328`
 
 ## Behavior
 

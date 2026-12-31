@@ -30,6 +30,13 @@ closures, making caller-saved GPRs safe to pin across the entire function body.
 | "body" | [0, 2, 0, 0, 72057594037927936, 0, 1, -1, 216172782113783808, 4, -1, -1] | 0 | true |
 | "call" | [0, 2, 0, 0, 72057594037927936, 0, 1, -1, 216172782113783808, 4, -1, -1] | 0 | false |
 
+### `is_leaf_fn_ctx(ctx: native/common/state::EmitState, src: bytes, ast: buf, body_n: int) -> bool`
+
+Zero-allocation variant of `is_leaf_fn` reusing `ctx.tables` scratch space.
+
+- When `body_n < 0`, returns `result == false`
+- Unchecked: `uses EmitState.tables scratch without heap allocation; exercised by native E2E suites`
+
 ### `plan_fn_reg_locals(ctx: native/common/state::EmitState, src: bytes, ast: buf, params_n: int, body_n: int, max_regs: int) -> int`
 
 Scans a function's parameter list and body AST once to compute loop-weighted variable hotness,
