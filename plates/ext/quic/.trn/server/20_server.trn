@@ -45,13 +45,12 @@
       (let c_keys (alloc_bytes (mul mc KEY_STRIDE)))
       (let c_hs_slab (alloc_bytes (mul mc HS_SLAB_STRIDE)))
       (let rx_meta (alloc (mul mc RM_STRIDE)))
-      (let rx_slab (alloc_bytes (mul mc RX_SLOT_SZ)))
       (let tx_meta (alloc (mul TX_CAP TM_STRIDE)))
-      ; Lazily allocate tx_slab (TX_CAP * 512 KiB) only when a large (>24 KiB) response needs ACK-paced streaming
+      ; Lazily allocate rx_slab (multi-packet requests) and tx_slab (>64 KiB responses) only when needed.
       (let tx_st (alloc 6))
       (store tx_st 0 -1)
       (ret (new QuicServer true fd creds mc mi c_meta c_peer c_cids c_keys c_hs_slab
-                rx_meta rx_slab tx_meta (alloc_bytes 0) (alloc_bytes 2048) (alloc_bytes 18)
+                rx_meta (alloc_bytes 0) tx_meta (alloc_bytes 0) (alloc_bytes 2048) (alloc_bytes 18)
                 (alloc_bytes 2048) (alloc_bytes TX_SLOT_SZ) (alloc 2)
                 (call chacha::aead_scratch_new) (alloc_bytes 1280) tx_st (alloc_bytes 18) (alloc 2) ""))))
 
@@ -644,8 +643,8 @@
       (let_mut in_flight CWND_PKTS)
       (if (and (ge tx_pn 0) (le tx_pn 1073741824) (ge acked -1) (le acked 1073741824))
         (then (set in_flight (sub tx_pn (add acked 1)))))
-      ; Fast path: small response (<= 24 KB) fitting in stream credit and congestion window, coalesced into 1-RTT packets!
-      (if (and (le rlen 24576) (le rlen peer_msd) (ge in_flight 0) (lt (add in_flight 22) CWND_PKTS))
+      ; Fast path: response (<= 64 KiB) fitting in stream credit and congestion window, coalesced into 1-RTT packets!
+      (if (and (le rlen 65536) (le rlen peer_msd) (ge in_flight 0) (lt (add in_flight 56) CWND_PKTS))
         (then
           (let_mut off 0)
           (while (inv (and (ge off 0) (le off rlen))) (decreases (sub rlen off)) (lt off rlen)
@@ -694,11 +693,8 @@
         (if (get req ok)
           (then
             (let resp (call_fn handler req))
-            (let rs (call h3::h3_build_response_stream_ce (get resp status) (get resp content_type) (get resp content_encoding) (get resp body)))
-            (if (and (le (len rs) TX_SLOT_SZ) (le (len rs) (len (get srv resp_buf))))
-              (then
-                (if (gt (len rs) 0) (then (copy_bytes (get srv resp_buf) 0 rs 0 (len rs))))
-                (set rlen (len rs)))))))
+            (let wn (call h3::h3_write_response_stream_into (get resp status) (get resp content_type) (get resp content_encoding) (get resp body) (get srv resp_buf)))
+            (if (and (ge wn 4) (le wn TX_SLOT_SZ)) (then (set rlen wn))))))
       (if (or (lt rlen 0) (gt rlen TX_SLOT_SZ)) (then (ret unit)))
       (do (call enqueue_or_send_response srv slot sid rlen now_ms))
       (let done_b0 (call cm_get srv slot CM_DONE_BIDI))
@@ -724,17 +720,12 @@
       (arena_scope
         (if (and (le doff (len (get srv pl_buf))) (le dlen (sub (len (get srv pl_buf)) doff)))
           (then
-            (let single (alloc_bytes dlen))
-            (if (gt dlen 0) (then (copy_bytes single 0 (get srv pl_buf) doff dlen)))
-            (let req (call h3::h3_parse_request_stream single))
+            (let req (call h3::h3_parse_request_stream_slice (get srv pl_buf) doff dlen))
             (if (get req ok)
               (then
                 (let resp (call_fn handler req))
-                (let rs (call h3::h3_build_response_stream_ce (get resp status) (get resp content_type) (get resp content_encoding) (get resp body)))
-                (if (and (le (len rs) TX_SLOT_SZ) (le (len rs) (len (get srv resp_buf))))
-                  (then
-                    (if (gt (len rs) 0) (then (copy_bytes (get srv resp_buf) 0 rs 0 (len rs))))
-                    (set rlen (len rs)))))))))
+                (let wn (call h3::h3_write_response_stream_into (get resp status) (get resp content_type) (get resp content_encoding) (get resp body) (get srv resp_buf)))
+                (if (and (ge wn 4) (le wn TX_SLOT_SZ)) (then (set rlen wn))))))))
       (if (or (lt rlen 0) (gt rlen TX_SLOT_SZ)) (then (ret unit)))
       (do (call enqueue_or_send_response srv slot sid rlen now_ms))
       (let done_b0 (call cm_get srv slot CM_DONE_BIDI))
@@ -762,10 +753,12 @@
         (then
           (do (call dispatch_h3_from_pl_slice srv slot sid doff dlen handler now_ms))
           (ret unit)))
-      ; Multi-packet request reassembly via rx_meta / rx_slab
+      ; Multi-packet request reassembly via rx_meta / rx_slab (lazily allocated)
       (if (or (gt soff RX_SLOT_SZ) (gt dlen (sub RX_SLOT_SZ soff))) (then (ret unit)))
       (let mc0 (get srv max_conns))
       (let mc (select (lt mc0 0) 0 (select (gt mc0 256) 256 mc0)))
+      (if (lt (len (get srv rx_slab)) (mul mc RX_SLOT_SZ))
+        (then (set_field srv rx_slab (alloc_bytes (mul mc RX_SLOT_SZ)))))
       (let_mut rslot -1)
       (let_mut free_r -1)
       (let_mut i 0)
@@ -839,13 +832,10 @@
           (then (do (call cm_set srv slot CM_NEED_ACK1 1)) (set it (add it 1)) (continue)))
         (if (or (eq ft 2) (eq ft 3))
           (then
-            (let_mut np -1)
-            (let_mut la -1)
-            (arena_scope
-              (let tmp_la (alloc 1))
-              (set np (call skip_ack_frame (get srv pl_buf) p (eq ft 3) tmp_la))
-              (set la (load tmp_la 0)))
+            (if (or (gt n (len (get srv pl_buf))) (lt (len (get srv vi_out)) 2) (lt (len (get srv op_out)) 1)) (then (break)))
+            (let np (call skip_ack_frame (get srv pl_buf) p n (eq ft 3) (get srv vi_out) (get srv op_out)))
             (if (or (lt np 0) (gt np n)) (then (break)))
+            (let la (load (get srv op_out) 0))
             (if (gt la (call cm_get srv slot CM_APP_ACKED))
               (then (do (call cm_set srv slot CM_APP_ACKED la))))
             (set p np)
