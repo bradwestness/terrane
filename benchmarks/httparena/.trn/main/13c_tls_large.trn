@@ -1,6 +1,7 @@
 ; TLS 1.3 HTTP/1.1 static-file and large-body (`8gbit`) handlers (`httparena/main`).
 (module httparena/main
   (use std/core/cursor as cur)
+  (use std/core/fmt as cfmt)
   (use std/alloc/str_buf as sb)
   (use std/fs/file as fsf)
   (use std/http/wire as hw)
@@ -8,6 +9,43 @@
   (use std/http/serve as http)
   (use ext/http/server as xsrv)
   (use httparena/core as core)
+
+  ; Writes HTTP/1.1 200 static response headers directly into `dst[0..result)` with zero heap allocation.
+  (fn tls_write_static_hdr_direct
+    (params (mut dst bytes) (ref mime bytes) (ref enc_hdr bytes) (val flen i64) (ref date_hdr bytes) (val ka bool))
+    (eff)
+    (req (and (ge (len dst) 512) (le (len mime) 64) (le (len enc_hdr) 16) (ge flen 0) (eq (len date_hdr) 29)))
+    (ens (and (ge result 0) (le result 512)))
+    (ret i64)
+    (body
+      (let p0 "HTTP/1.1 200 OK\r\nContent-Type: ")
+      (copy_bytes dst 0 p0 0 31)
+      (let_mut p 31)
+      (let ml (len mime))
+      (if (gt ml 0) (then (copy_bytes dst p mime 0 ml) (set p (add p ml))))
+      (copy_bytes dst p "\r\n" 0 2)
+      (set p (add p 2))
+      (let el (len enc_hdr))
+      (if (gt el 0)
+        (then
+          (copy_bytes dst p "Content-Encoding: " 0 18)
+          (set p (add p 18))
+          (copy_bytes dst p enc_hdr 0 el)
+          (set p (add p el))
+          (copy_bytes dst p "\r\nVary: Accept-Encoding\r\n" 0 25)
+          (set p (add p 25))))
+      (copy_bytes dst p "Content-Length: " 0 16)
+      (set p (add p 16))
+      (let np (call cfmt::write_i64 dst p flen))
+      (if (and (gt np p) (le np (add p 24))) (then (set p np)))
+      (copy_bytes dst p "\r\nDate: " 0 8)
+      (set p (add p 8))
+      (copy_bytes dst p date_hdr 0 29)
+      (set p (add p 29))
+      (if ka
+        (then (copy_bytes dst p "\r\nConnection: keep-alive\r\n\r\n" 0 28) (set p (add p 28)))
+        (else (copy_bytes dst p "\r\nConnection: close\r\n\r\n" 0 23) (set p (add p 23))))
+      (ret p)))
 
   ; Serves `GET /static/{file}` over HTTP/1.1 + TLS 1.3 (`:8081`) fresh from disk inside `arena_scope`
   ; (passes HttpArena's static staleness probe while reclaiming 100% of per-request heap allocations).
@@ -25,7 +63,7 @@
       (let aead_sc (get sc aead))
       (let pt_buf (get tp pt_buf))
       (let date_hdr (get sc date_hdr))
-      (if (or (lt (len pf) 1) (lt (len tx_buf) 1024)) (then (ret false)))
+      (if (or (lt (len pf) 1) (lt (len tx_buf) 1024) (ne (len date_hdr) 29)) (then (ret false)))
       (let_mut out_n -1)
       (arena_scope
         (let rel (call core::sanitize_static_path (subslice_bytes pt_buf (add p_off 8) (sub p_len 8))))
@@ -35,53 +73,48 @@
             (if (le (len nf) (len tx_buf)) (then (copy_bytes tx_buf 0 nf 0 (len nf)) (set out_n (len nf)))))
           (else
             (let ae (select (gt ae_len 0) (subslice_bytes pt_buf ae_off ae_len) ""))
-            (let base_path (call join_static_path (get sh static_dir) rel ""))
-            (let_mut chosen base_path)
+            (let sdir (get sh static_dir))
+            (let_mut fdata (alloc_bytes 0))
             (let_mut enc_hdr "")
             (let_mut found_f false)
             (if (call core::accepts_encoding ae "br")
               (then
-                (let pbr (call join_static_path (get sh static_dir) rel ".br"))
-                (if (call fsf::exists pbr) (then (set chosen pbr) (set enc_hdr "br") (set found_f true)))))
+                (let d_br (call fsf::read_bytes (call join_static_path sdir rel ".br")))
+                (if (gt (len d_br) 0) (then (set fdata d_br) (set enc_hdr "br") (set found_f true)))))
             (if (and (not found_f) (call core::accepts_encoding ae "gzip"))
               (then
-                (let pgz (call join_static_path (get sh static_dir) rel ".gz"))
-                (if (call fsf::exists pgz) (then (set chosen pgz) (set enc_hdr "gzip") (set found_f true)))))
-            (if (not found_f) (then (set found_f (call fsf::exists chosen))))
+                (let d_gz (call fsf::read_bytes (call join_static_path sdir rel ".gz")))
+                (if (gt (len d_gz) 0) (then (set fdata d_gz) (set enc_hdr "gzip") (set found_f true)))))
+            (if (not found_f)
+              (then
+                (let bp (call join_static_path sdir rel ""))
+                (let d_raw (call fsf::read_bytes bp))
+                (if (or (gt (len d_raw) 0) (call fsf::exists bp))
+                  (then (set fdata d_raw) (set found_f true)))))
             (if (not found_f)
               (then
                 (let nf2 (call hw::format_http_response_dated (call hs::response 404 "text/plain" "not found") ka "" date_hdr))
                 (if (le (len nf2) (len tx_buf)) (then (copy_bytes tx_buf 0 nf2 0 (len nf2)) (set out_n (len nf2)))))
               (else
-                (let fdata (call fsf::read_bytes chosen))
                 (let mime (call core::mime_for_path rel))
-                (let hdr_sb (call sb::str_buf_new 256))
-                (do (call sb::str_buf_push_bytes hdr_sb "HTTP/1.1 200 OK\r\nContent-Type: "))
-                (do (call sb::str_buf_push_bytes hdr_sb mime))
-                (do (call sb::str_buf_push_bytes hdr_sb "\r\n"))
-                (if (gt (len enc_hdr) 0)
-                  (then
-                    (do (call sb::str_buf_push_bytes hdr_sb "Content-Encoding: "))
-                    (do (call sb::str_buf_push_bytes hdr_sb enc_hdr))
-                    (do (call sb::str_buf_push_bytes hdr_sb "\r\nVary: Accept-Encoding\r\n"))))
-                (do (call sb::str_buf_push_bytes hdr_sb "Content-Length: "))
-                (do (call sb::str_buf_push_i64 hdr_sb (len fdata)))
-                (do (call sb::str_buf_push_bytes hdr_sb "\r\nDate: "))
-                (do (call sb::str_buf_push_bytes hdr_sb date_hdr))
-                (do (call sb::str_buf_push_bytes hdr_sb (select ka "\r\nConnection: keep-alive\r\n\r\n" "\r\nConnection: close\r\n\r\n")))
-                (let hdr_b (call sb::str_buf_finish hdr_sb))
-                (let hl (len hdr_b))
                 (let fl (len fdata))
-                (if (and (le hl (len tx_buf)) (le fl (sub (len tx_buf) hl)))
+                (if (and (le (len mime) 64) (le (len enc_hdr) 16))
                   (then
-                    (copy_bytes tx_buf 0 hdr_b 0 hl)
-                    (if (gt fl 0) (then (copy_bytes tx_buf hl fdata 0 fl)))
-                    (set out_n (add hl fl)))))))))
+                    (let hl (call tls_write_static_hdr_direct tx_buf mime enc_hdr fl date_hdr ka))
+                    (if (le fl (sub (len tx_buf) hl))
+                      (then
+                        (if (gt fl 0) (then (copy_bytes tx_buf hl fdata 0 fl)))
+                        (set out_n (add hl fl)))))))))))
       (if (or (lt out_n 0) (gt out_n (len tx_buf))) (then (ret false)))
       (if (eq out_n 0) (then (ret true)))
       (let is_ktx (and (lt slot (len (get tp ktls_flags))) (ne (band (load (get tp ktls_flags) slot) 1) 0)))
       (if (and is_ktx (le out_n 65536))
         (then (ret (call tls_send_wire pool slot cfd tx_buf out_n pf))))
+      (if (and (not is_ktx) (le out_n 32000) (ge (len (get tp wire_tmp)) 34000))
+        (then
+          (let wl (call tls_encrypt_into_wire tp slot tx_buf 0 out_n aead_sc))
+          (if (or (lt wl 0) (gt wl (len (get tp wire_tmp)))) (then (ret false)))
+          (ret (call tls_send_wire pool slot cfd (get tp wire_tmp) wl pf))))
       (if (not (call tls_flush_pool_out_blocking pool slot cfd pf)) (then (ret false)))
       (ret (call tls_write_all_fd cfd tp slot tx_buf 0 out_n pf aead_sc))))
 
