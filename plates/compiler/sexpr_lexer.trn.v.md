@@ -22,7 +22,8 @@ Scans UTF-8 Terrane source `src` and returns a packed `buf` containing `[token_c
 | "(a)" | [3, 0x0100_0000_1000_0001, 0x0000_0000_0000_0001, 0x0300_0000_1000_0002, 0x0000_0001_0000_0001, 0x0200_0000_1000_0003, 0x0000_0002_0000_0001] |
 
 #### Fuzz (30 runs, `s`: ascii(0..=64))
-- `len(tokenize(s)) == 1 + len(s) * 2`
+- `len(tokenize(s)) >= 1`
+- `len(tokenize(s)) <= 1 + len(s) * 2`
 
 ### `pack_meta(kind: int, line: int, col: int) -> int`
 

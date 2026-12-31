@@ -30,6 +30,20 @@
     (body
       (ret (add 4 (mul id 4)))))
 
+  (fn grow_words
+    (params (ref src buf) (val used i64) (val new_len i64))
+    (eff alloc)
+    (req (and (ge used 0) (le used (len src)) (ge new_len used) (le new_len 8388608)))
+    (ens (eq (len result) new_len))
+    (ret buf)
+    (body
+      (let dst (alloc new_len))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i used))) (decreases (sub used i)) (lt i used)
+        (store dst i (load src i))
+        (set i (add i 1)))
+      (ret dst)))
+
   (fn parse_tokens
     (params (ref toks buf))
     (eff alloc)
@@ -39,32 +53,23 @@
       (if (lt tok_buf_len 1)
         (then
           (let err_out (alloc 4))
-          (store err_out 0 3)
-          (store err_out 1 0)
-          (store err_out 2 -1)
-          (store err_out 3 0)
+          (store err_out 0 3) (store err_out 1 0) (store err_out 2 -1) (store err_out 3 0)
           (ret err_out)))
       (let tok_count (load toks 0))
-      (if (or (lt tok_count 0) (gt tok_count 2097150))
+      (if (or (lt tok_count 0) (gt tok_count 2097150) (lt tok_buf_len (add 1 (mul tok_count 2))))
         (then
           (let err_out (alloc 4))
-          (store err_out 0 3)
-          (store err_out 1 0)
-          (store err_out 2 -1)
-          (store err_out 3 0)
-          (ret err_out)))
-      (if (lt tok_buf_len (add 1 (mul tok_count 2)))
-        (then
-          (let err_out (alloc 4))
-          (store err_out 0 3)
-          (store err_out 1 0)
-          (store err_out 2 -1)
-          (store err_out 3 0)
+          (store err_out 0 3) (store err_out 1 0) (store err_out 2 -1) (store err_out 3 0)
           (ret err_out)))
 
-      (let out (alloc (add 4 (mul tok_count 4))))
-      (let parent_stack (alloc tok_count))
-      (let last_child_stack (alloc tok_count))
+      ; Single-pass sizing: `)` never creates an AST node (~15-25% of tokens) and nesting depth is < 64.
+      ; Start with tight `node_cap` (~87.5% of tokens) and 128-entry stacks, growing only if exceeded.
+      (let est_nodes (add (sub tok_count (div tok_count 8)) 8))
+      (let_mut node_cap (select (lt est_nodes tok_count) est_nodes tok_count))
+      (let_mut stack_cap (select (lt tok_count 128) tok_count 128))
+      (let_mut out (alloc (add 4 (mul node_cap 4))))
+      (let_mut parent_stack (alloc stack_cap))
+      (let_mut last_child_stack (alloc stack_cap))
 
       (let_mut k 0)
       (let_mut node_count 0)
@@ -76,34 +81,38 @@
         (inv (and
           (ge k 0) (le k tok_count)
           (ge node_count 0) (le node_count k)
-          (ge depth 0) (le depth k)))
+          (ge node_cap node_count) (le node_cap tok_count) (eq (len out) (add 4 (mul node_cap 4)))
+          (ge depth 0) (le depth k)
+          (ge stack_cap depth) (le stack_cap tok_count)
+          (eq (len parent_stack) stack_cap) (eq (len last_child_stack) stack_cap)))
         (decreases (sub tok_count k))
         (lt k tok_count)
-        (let meta (load toks (add 1 (mul k 2))))
-        (let span (load toks (add 2 (mul k 2))))
-        (let kind (call token_kind meta))
+        (let tslot (add 1 (mul k 2)))
+        (let meta (load toks tslot))
+        (let span (load toks (add tslot 1)))
+        (let kind (shr_u meta 56))
 
         ; Closing parenthesis ')'
         (if (eq kind 2)
           (then
             (if (eq depth 0)
               (then
-                (store out 0 1)
-                (store out 1 meta)
-                (store out 2 -1)
-                (store out 3 0)
+                (store out 0 1) (store out 1 meta) (store out 2 -1) (store out 3 0)
                 (ret out)))
             (set depth (sub depth 1))
             (set k (add k 1))
             (continue)))
 
+        (if (eq node_count node_cap)
+          (then
+            (set out (call grow_words out (add 4 (mul node_count 4)) (add 4 (mul tok_count 4))))
+            (set node_cap tok_count)))
+
         ; Opening parenthesis '(' (kind == 1) or Atom (kind == 3)
         (let nid node_count)
-        (let base (call node_base nid))
+        (let base (add 4 (mul nid 4)))
         (store out base meta)
-        (if (eq kind 3)
-          (then (store out (add base 1) span))
-          (else (store out (add base 1) 0)))
+        (store out (add base 1) (select (eq kind 3) span 0))
         (store out (add base 2) -1)
         (store out (add base 3) -1)
 
@@ -115,10 +124,9 @@
                 (set top_head nid)
                 (set top_tail nid))
               (else
-                (if (and (ge top_tail 0) (lt top_tail tok_count))
+                (if (and (ge top_tail 0) (lt top_tail node_cap))
                   (then
-                    (let tail_base (call node_base top_tail))
-                    (store out (add tail_base 3) nid)))
+                    (store out (add (add 4 (mul top_tail 4)) 3) nid)))
                 (set top_tail nid))))
           (else
             (let top_idx (sub depth 1))
@@ -126,20 +134,23 @@
             (let last_child (load last_child_stack top_idx))
             (if (lt last_child 0)
               (then
-                (if (and (ge parent 0) (lt parent tok_count))
+                (if (and (ge parent 0) (lt parent node_cap))
                   (then
-                    (let p_base (call node_base parent))
-                    (store out (add p_base 2) nid))))
+                    (store out (add (add 4 (mul parent 4)) 2) nid))))
               (else
-                (if (and (ge last_child 0) (lt last_child tok_count))
+                (if (and (ge last_child 0) (lt last_child node_cap))
                   (then
-                    (let lc_base (call node_base last_child))
-                    (store out (add lc_base 3) nid)))))
+                    (store out (add (add 4 (mul last_child 4)) 3) nid)))))
             (store last_child_stack top_idx nid)))
 
         ; If LParen, push this list node onto the open-list stack
         (if (eq kind 1)
           (then
+            (if (eq depth stack_cap)
+              (then
+                (set parent_stack (call grow_words parent_stack depth tok_count))
+                (set last_child_stack (call grow_words last_child_stack depth tok_count))
+                (set stack_cap tok_count)))
             (store parent_stack depth nid)
             (store last_child_stack depth -1)
             (set depth (add depth 1))))
@@ -152,14 +163,10 @@
         (then
           (let open_node (load parent_stack (sub depth 1)))
           (let_mut err_meta 0)
-          (if (and (ge open_node 0) (lt open_node tok_count))
+          (if (and (ge open_node 0) (lt open_node node_cap))
             (then
-              (let open_base (call node_base open_node))
-              (set err_meta (load out open_base))))
-          (store out 0 2)
-          (store out 1 err_meta)
-          (store out 2 -1)
-          (store out 3 0)
+              (set err_meta (load out (add 4 (mul open_node 4))))))
+          (store out 0 2) (store out 1 err_meta) (store out 2 -1) (store out 3 0)
           (ret out)))
 
       (store out 0 0)

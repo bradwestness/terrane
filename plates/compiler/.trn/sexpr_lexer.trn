@@ -11,15 +11,8 @@
     (eff)
     (ret bool)
     (body
-      (ret (or
-        (eq ch 32)
-        (eq ch 9)
-        (eq ch 10)
-        (eq ch 13)
-        (eq ch 40)
-        (eq ch 41)
-        (eq ch 59)
-        (eq ch 34)))))
+      (if (gt ch 41) (then (ret (eq ch 59))))
+      (ret (or (eq ch 32) (eq ch 40) (eq ch 41) (eq ch 10) (eq ch 34) (eq ch 9) (eq ch 13)))))
 
   (fn pack_meta
     (params (val kind i64) (val line i64) (val col i64))
@@ -35,6 +28,25 @@
     (body
       (ret (bor (shl start 32) length))))
 
+  ; Grows `out` up to exact worst-case `1 + n * 2` words when dense input exceeds initial capacity.
+  (fn grow_toks
+    (params (ref old_out buf) (val count i64) (val max_cap i64))
+    (eff alloc)
+    (req (and (ge count 0) (le count max_cap) (le max_cap 8388607) (le (add 1 (mul count 2)) (len old_out))))
+    (ens (eq (len result) (add 1 (mul max_cap 2))))
+    (ret buf)
+    (body
+      (let next (alloc (add 1 (mul max_cap 2))))
+      (let words (add 1 (mul count 2)))
+      (let_mut k 0)
+      (while
+        (inv (and (ge k 0) (le k words)))
+        (decreases (sub words k))
+        (lt k words)
+        (store next k (load old_out k))
+        (set k (add k 1)))
+      (ret next)))
+
   (fn tokenize
     (params (ref src bytes))
     (eff alloc)
@@ -42,23 +54,34 @@
     (ret buf)
     (body
       (let n (len src))
-      (let out (alloc (add 1 (mul n 2))))
+      ; Single-pass sizing: real `.trn` averages ~0.25 tokens/byte, so `min(n, 2*n/5 + 32)`
+      ; avoids ~60% wasted arena memory with zero second pass and almost zero growth.
+      (let est (add (div (mul n 2) 5) 32))
+      (let_mut cap (select (lt est n) est n))
+      (let_mut out (alloc (add 1 (mul cap 2))))
       (let_mut i 0)
       (let_mut line 1)
       (let_mut col 1)
       (let_mut count 0)
       (while
-        (inv (and (ge i 0) (le i n) (ge count 0) (le count i) (ge line 1) (le line (add i 1)) (ge col 1) (le col (add i 1))))
+        (inv (and (ge i 0) (le i n) (ge count 0) (le count i)
+                  (ge cap count) (le cap n) (eq (len out) (add 1 (mul cap 2)))
+                  (ge line 1) (le line (add i 1)) (ge col 1) (le col (add i 1))))
         (decreases (sub n i))
         (lt i n)
         (let ch (load_u8 src i))
+        (if (eq ch 32)
+          (then
+            (set i (add i 1))
+            (set col (add col 1))
+            (continue)))
         (if (eq ch 10)
           (then
             (set i (add i 1))
             (set line (add line 1))
             (set col 1)
             (continue)))
-        (if (or (eq ch 32) (eq ch 9) (eq ch 13))
+        (if (or (eq ch 9) (eq ch 13))
           (then
             (set i (add i 1))
             (set col (add col 1))
@@ -75,27 +98,19 @@
               (let c2 (load_u8 src i))
               (set i (add i 1))
               (if (eq c2 10)
-                (then
-                  (set line (add line 1))
-                  (set col 1)
-                  (break))
-                (else
-                  (set col (add col 1)))))
+                (then (set line (add line 1)) (set col 1) (break))
+                (else (set col (add col 1)))))
             (continue)))
-        (if (eq ch 40)
+        (if (eq count cap)
+          (then
+            (set out (call grow_toks out count n))
+            (set cap n)))
+        (if (or (eq ch 40) (eq ch 41))
           (then
             (let slot (add 1 (mul count 2)))
-            (store out slot (call pack_meta 1 line col))
-            (store out (add slot 1) (call pack_span i 1))
-            (set count (add count 1))
-            (set i (add i 1))
-            (set col (add col 1))
-            (continue)))
-        (if (eq ch 41)
-          (then
-            (let slot (add 1 (mul count 2)))
-            (store out slot (call pack_meta 2 line col))
-            (store out (add slot 1) (call pack_span i 1))
+            (let kind (select (eq ch 40) 1 2))
+            (store out slot (bor (shl kind 56) (bor (shl line 28) col)))
+            (store out (add slot 1) (bor (shl i 32) 1))
             (set count (add count 1))
             (set i (add i 1))
             (set col (add col 1))
@@ -114,11 +129,8 @@
               (let c2 (load_u8 src i))
               (set i (add i 1))
               (if (eq c2 10)
-                (then
-                  (set line (add line 1))
-                  (set col 1))
-                (else
-                  (set col (add col 1))))
+                (then (set line (add line 1)) (set col 1))
+                (else (set col (add col 1))))
               (if (eq c2 92)
                 (then
                   (if (lt i n)
@@ -126,17 +138,13 @@
                       (let c3 (load_u8 src i))
                       (set i (add i 1))
                       (if (eq c3 10)
-                        (then
-                          (set line (add line 1))
-                          (set col 1))
-                        (else
-                          (set col (add col 1)))))))
+                        (then (set line (add line 1)) (set col 1))
+                        (else (set col (add col 1)))))))
                 (else
-                  (if (eq c2 34)
-                    (then (break))))))
+                  (if (eq c2 34) (then (break))))))
             (let slot (add 1 (mul count 2)))
-            (store out slot (call pack_meta 3 start_line start_col))
-            (store out (add slot 1) (call pack_span start (sub i start)))
+            (store out slot (bor (shl 3 56) (bor (shl start_line 28) start_col)))
+            (store out (add slot 1) (bor (shl start 32) (sub i start)))
             (set count (add count 1))
             (continue)))
         (let start i)
@@ -147,14 +155,17 @@
           (inv (and (ge i 0) (le i n) (ge start 0) (lt start i) (ge count 0) (le count start) (ge line 1) (le line (add i 1)) (ge col 1) (le col (add i 1))))
           (decreases (sub n i))
           (lt i n)
-          (let next_ch (load_u8 src i))
-          (if (call is_delim next_ch)
-            (then (break)))
+          (let nc (load_u8 src i))
+          (if (gt nc 41)
+            (then (if (eq nc 59) (then (break))))
+            (else
+              (if (or (eq nc 32) (eq nc 40) (eq nc 41) (eq nc 10) (eq nc 34) (eq nc 9) (eq nc 13))
+                (then (break)))))
           (set i (add i 1))
           (set col (add col 1)))
         (let slot (add 1 (mul count 2)))
-        (store out slot (call pack_meta 3 line start_col))
-        (store out (add slot 1) (call pack_span start (sub i start)))
+        (store out slot (bor (shl 3 56) (bor (shl line 28) start_col)))
+        (store out (add slot 1) (bor (shl start 32) (sub i start)))
         (set count (add count 1)))
       (store out 0 count)
       (ret out))))
