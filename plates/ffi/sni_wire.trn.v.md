@@ -47,6 +47,33 @@ returning properties for menu items `1..=4` (`Show / Hide Dashboard`, `Export CS
 `Quit`).
 - Returns `len(result) >= 32`
 
+### `sni_menu_get_layout_custom(spec: bytes) -> bytes`
+Marshals `com.canonical.dbusmenu.GetLayout` from a newline-separated dynamic menu specification
+(`"Label|action"` or `"---"` for a separator, up to 32 items; falls back to the default layout when
+`spec` is empty).
+- Given `len(spec) <= 4096`
+- Returns `len(result) >= 32`
+
+### `sni_menu_get_group_props_custom(spec: bytes) -> bytes`
+Marshals `com.canonical.dbusmenu.GetGroupProperties` for a newline-separated dynamic menu
+specification (`"Label|action"` or `"---"`, falling back to the default menu when empty).
+- Given `len(spec) <= 4096`
+- Returns `len(result) >= 32`
+
+### `sni_menu_action_for_id(spec: bytes, id: int) -> bytes`
+Resolves 1-based DBusMenu item `id` in `spec` (`"Label|action"` or `"---"`) to its action token
+(or `""` if `id` is out of range or references a separator).
+- Given `len(spec) <= 4096`
+- Returns `len(result) <= len(spec)`
+
+| spec | id | returns |
+| --- | --- | --- |
+| "Show\|__toggle\nExport\|export-csv\n---\nQuit\|__quit" | 1 | "__toggle" |
+| "Show\|__toggle\nExport\|export-csv\n---\nQuit\|__quit" | 2 | "export-csv" |
+| "Show\|__toggle\nExport\|export-csv\n---\nQuit\|__quit" | 3 | "" |
+| "Show\|__toggle\nExport\|export-csv\n---\nQuit\|__quit" | 4 | "__quit" |
+| "Show\|__toggle\nExport\|export-csv\n---\nQuit\|__quit" | 9 | "" |
+
 ### `sni_menu_get_all_body() -> bytes`
 Marshals the `a{sv}` property dictionary (`Version`, `TextDirection`, `Status`) for
 `com.canonical.dbusmenu`.
