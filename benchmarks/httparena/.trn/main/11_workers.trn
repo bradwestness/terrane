@@ -6,6 +6,7 @@
   (use std/fs/file as fsf)
   (use std/async/atomic as at)
   (use std/http/serve as http)
+  (use std/net/tcp as tcp)
   (use ext/http/server as xsrv)
   (use httparena/core as core)
   (use std/crypto/rsa_sign as rsas)
@@ -249,6 +250,31 @@
         (set i (add i 1)))
       (ret unit)))
 
+  ; One-shot startup probe of Linux kTLS 1.3 availability on a loopback socket pair before spawning
+  ; TLS workers, preventing cold-start bursts from negotiating AES-128-GCM when `tls.ko` is absent.
+  (fn probe_ktls_startup
+    (params (val lfd i64) (val port i64))
+    (eff alloc net)
+    (ret i64)
+    (body
+      (if (or (lt lfd 0) (le port 0) (gt port 65535)) (then (ret 0)))
+      (let_mut res 0)
+      (arena_scope
+        (let cfd (call tcp::connect_ip_timeout 2130706433 port 500))
+        (if (ge cfd 0)
+          (then
+            (let sfd (call http::accept lfd))
+            (if (ge sfd 0)
+              (then
+                (let k16 (alloc_bytes 16))
+                (let iv12 (alloc_bytes 12))
+                (if (eq (call tcp::set_ktls sfd false 4865 k16 iv12 0) 0)
+                  (then (set res 1))
+                  (else (set res -1)))
+                (do (call http::close sfd))))
+            (do (call tcp::close cfd)))))
+      (ret res)))
+
   (fn main
     (params (ref argv bytes))
     (eff alloc io clock fs net async rng)
@@ -320,7 +346,9 @@
               (let lt2 (call xsrv::bind_reuseport host h2_tls_port))
               (if (get lt2 ok) (then (set lfd_h2_tls0 (get lt2 fd))))))))
       (let sig_fd (call http::signal_fd))
-      (let sh (new ServerShared host (get lst0 port) (get lst0 fd) h2c_port lfd_h2c0 tls_port lfd_tls0 h2_tls_port lfd_h2_tls0 tls_cert_msg tls_key tls_cert_pem tls_key_pem sig_fd workers use_uring ds_idx static_dir db_url db_max_conn (call at::atomic_new 0) (call at::atomic_new 0)))
+      (let ktls_init (select (ge lfd_tls0 0) (call probe_ktls_startup lfd_tls0 tls_port)
+                        (select (ge lfd_h2_tls0 0) (call probe_ktls_startup lfd_h2_tls0 h2_tls_port) 0)))
+      (let sh (new ServerShared host (get lst0 port) (get lst0 fd) h2c_port lfd_h2c0 tls_port lfd_tls0 h2_tls_port lfd_h2_tls0 tls_cert_msg tls_key tls_cert_pem tls_key_pem sig_fd workers use_uring ds_idx static_dir db_url db_max_conn (call at::atomic_new 0) (call at::atomic_new ktls_init)))
       (let ths (alloc 64))
       (let h2_ths (alloc 64))
       (let t1_ths (alloc 64))
