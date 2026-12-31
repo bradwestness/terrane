@@ -26455,17 +26455,26 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
 
     def test_weir_phase1_stocks_graph_and_sim(self) -> None:
         """Verifies Weir (`ext/weir/*`): Z3 proofs and native unit test suites."""
-        # 1. Verify all 20 Weir specs (core, cache, dedup, dlq, otel, envelope, host, http_host, valve_decision, and 6 protocol connectors)
+        # 1. Verify all Weir specs (core, cache, dedup, dlq, otel, envelope, host, http_host, valve_decision, and protocol connectors)
         r_ver = run_cmd([self.terrane, "verify", "plates/ext/weir"], cwd=self.repo_root)
         out_ver = r_ver.stdout.decode("utf-8")
-        assert "20/20 spec(s) passed" in out_ver, f"unexpected verify output: {out_ver}"
+        m_ver = re.search(r"verify dir ok: (\d+)/(\d+) spec\(s\) passed", out_ver)
+        assert m_ver and m_ver.group(1) == m_ver.group(2) and int(m_ver.group(1)) >= 21, (
+            f"unexpected verify output: {out_ver}"
+        )
 
-        # 2. Run native Plate unit tests (Phase 1, Phase 3, Cache, Envelope, Host, Decision, and v1.1 suites)
+        # 2. Run native Plate unit tests (Phase 1, Phase 3, Cache, Envelope, Host, Decision, v1.1, and StrataDB suites)
         r_tst = run_cmd([self.terrane, "test", "plates/ext/weir"], cwd=self.repo_root)
         out_tst = r_tst.stdout.decode("utf-8")
-        assert "native_tests=4" in out_tst and "native_tests=2" in out_tst and "native_tests=1" in out_tst and "7/7 test suite(s) passed" in out_tst, (
-            f"unexpected test output: {out_tst}"
-        )
+        m_tst = re.search(r"test ok: (\d+)/(\d+) test suite\(s\) passed", out_tst)
+        assert (
+            "native_tests=4" in out_tst
+            and "native_tests=2" in out_tst
+            and "native_tests=1" in out_tst
+            and m_tst
+            and m_tst.group(1) == m_tst.group(2)
+            and int(m_tst.group(1)) >= 8
+        ), f"unexpected test output: {out_tst}"
 
     def test_weir_phase2_mermaid_gen_and_drift_lock(self) -> None:
         """Verifies Weir Phase 2 (`terrane gen weir`): Mermaid parsing, Z3 verification of generated Plate, drift lock, and fail-closed rejections."""
@@ -27342,7 +27351,10 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
         r_ver = run_cmd([self.terrane, "verify", "plates/ext/weir/ui.trn.v.md"], cwd=self.repo_root)
         assert b"verify ok" in r_ver.stdout, r_ver.stderr.decode("utf-8", "replace")
         r_tst = run_cmd([self.terrane, "test", "plates/ext/weir"], cwd=self.repo_root)
-        assert b"7/7 test suite(s) passed" in r_tst.stdout, r_tst.stderr.decode("utf-8", "replace")
+        m_tst = re.search(rb"test ok: (\d+)/(\d+) test suite\(s\) passed", r_tst.stdout)
+        assert m_tst and m_tst.group(1) == m_tst.group(2) and int(m_tst.group(1)) >= 8, (
+            r_tst.stdout.decode("utf-8", "replace") + r_tst.stderr.decode("utf-8", "replace")
+        )
 
         with tempfile.TemporaryDirectory(prefix="terrane-weir-dev-") as td:
             ws = Path(td)
@@ -34135,6 +34147,204 @@ Exercises lazy HWM zeroing and returns `0` on success.
             assert lines[1].endswith(" America/Chicago") and len(lines[1]) == len("2026-12-30 America/Chicago"), lines
             assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", lines[2]), lines
 
+    def test_stratadb_testcontainers_and_weir_connector(self) -> None:
+        """Suite #164: StrataDB Testcontainers emulator preset + live Weir Connect/HTTP-JSON source & sink connector."""
+        import http.server
+        import threading
+
+        r_tc = run_cmd([self.terrane, "test", "plates/ext/testcontainers"], cwd=self.repo_root)
+        assert "1/1 test suite(s) passed" in r_tc.stdout.decode("utf-8"), r_tc.stdout
+        run_cmd([self.terrane, "verify", "plates/ext/weir/conn_stratadb.trn.v.md"], cwd=self.repo_root)
+        r_wt = run_cmd([self.terrane, "test", "plates/ext/weir"], cwd=self.repo_root)
+        assert "weir_stratadb_suite.trn.v.md" in r_wt.stdout.decode("utf-8"), r_wt.stdout
+
+        state = {"ensured": [], "subscribed": 0, "puts": [], "checkpoints": [], "auth": []}
+
+        class MockStrataHandler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, fmt: str, *args: object) -> None:
+                pass
+
+            def do_POST(self) -> None:
+                n = int(self.headers.get("Content-Length", "0"))
+                raw = self.rfile.read(n) if n > 0 else b"{}"
+                doc = json.loads(raw.decode("utf-8"))
+                auth_hdr = self.headers.get("Authorization", "")
+                state["auth"].append(auth_hdr)
+                if self.path == "/strata.v1.StrataAdmin/EnsureConsumer":
+                    state["ensured"].append(doc)
+                    resp = {"created": True}
+                elif self.path == "/strata.v1.StrataFeed/Subscribe":
+                    state["subscribed"] += 1
+                    if state["subscribed"] == 1:
+                        resp = {
+                            "items": [
+                                {
+                                    "type": "change",
+                                    "cursor": {"partition_id": "p0", "epoch": 1, "position": 1},
+                                    "key": ["orders", "ord-1"],
+                                    "encoded_key": "01",
+                                    "committed_at_micros": 1700000001000000,
+                                    "kind": "upsert",
+                                    "payload": {"new_json": {"order": "ord-1", "total": 42}},
+                                },
+                                {
+                                    "type": "change",
+                                    "cursor": {"partition_id": "p0", "epoch": 1, "position": 2},
+                                    "key": ["orders", "ord-2"],
+                                    "encoded_key": "02",
+                                    "committed_at_micros": 1700000002000000,
+                                    "kind": "delete",
+                                    "payload": {"old_json": {"order": "ord-2"}, "reason": "user"},
+                                },
+                            ],
+                            "safe_cursors": [{"partition_id": "p0", "epoch": 1, "position": 2}],
+                        }
+                    else:
+                        resp = {"items": [], "safe_cursors": []}
+                elif self.path == "/strata.v1.StrataFeed/Checkpoint":
+                    state["checkpoints"].append(doc)
+                    resp = {"updated_count": len(doc.get("cursors", []))}
+                elif self.path == "/strata.v1.StrataData/Put":
+                    state["puts"].append(doc)
+                    resp = {"deduplicated": False}
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                body = json.dumps(resp).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), MockStrataHandler)
+        port = srv.server_address[1]
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        try:
+            with tempfile.TemporaryDirectory(prefix="trn_stratadb_weir_", ignore_cleanup_errors=True) as td:
+                ws = Path(td)
+                plates = ws / "plates"
+                (plates / "std").mkdir(parents=True)
+                (plates / "ext").mkdir(parents=True)
+                for sub in ("core", "alloc", "async", "cli", "compress", "crypto", "fs", "html", "http", "io", "json", "net", "proc", "rand", "text", "time"):
+                    if (self.repo_root / "plates" / "std" / sub).exists():
+                        shutil.copytree(self.repo_root / "plates" / "std" / sub, plates / "std" / sub)
+                for sub in ("brotli", "cache", "decision", "host", "http", "jobs", "otel", "resilience", "sqlite", "testcontainers", "tls", "weir"):
+                    if (self.repo_root / "plates" / "ext" / sub).exists():
+                        shutil.copytree(self.repo_root / "plates" / "ext" / sub, plates / "ext" / sub)
+                shutil.copy2(self.repo_root / "plates" / "std" / "_plate.trn.v.md", plates / "std" / "_plate.trn.v.md")
+                shutil.copy2(self.repo_root / "plates" / "ext" / "_plate.trn.v.md", plates / "ext" / "_plate.trn.v.md")
+
+                app_dir = plates / "stratadb_weir_demo"
+                (app_dir / ".trn").mkdir(parents=True)
+                (app_dir / "_plate.trn.v.md").write_text(
+                    "# stratadb_weir_demo\n\nLive StrataDB Testcontainers + Weir connector E2E.\n\n"
+                    "## Permissions\n- Only: `alloc, async, clock, fs, io, net, rng`\n\n"
+                    "## Dependencies\n"
+                    "- `std/core` (allow: `pure`)\n"
+                    "- `std/io` (allow: `alloc, io`)\n"
+                    "- `std/time` (allow: `clock`)\n"
+                    "- `ext/testcontainers` (allow: `alloc`)\n"
+                    "- `ext/weir` (allow: `alloc, async, clock, fs, io, net, rng`)\n\n"
+                    "## Entrypoint\n- `main`\n\n"
+                    "## Limits\n- Wasm size: <= 512 KB\n- Memory: <= 16 MB\n- Fuel: <= 50,000,000\n- Overflow: checked\n",
+                    encoding="utf-8",
+                )
+                (app_dir / "main.trn.v.md").write_text(
+                    "# stratadb_weir_demo/main\n\nDrives StrataDB change feed into WeirHost and StrataDB sink.\n\n"
+                    "## Permissions\n- Only: `alloc, async, clock, fs, io, net, rng`\n\n"
+                    "## Dependencies\n"
+                    "- `std/core` (allow: `pure`)\n"
+                    "- `std/io` (allow: `alloc, io`)\n"
+                    "- `std/time` (allow: `clock`)\n"
+                    "- `ext/testcontainers` (allow: `alloc`)\n"
+                    "- `ext/weir` (allow: `alloc, async, clock, fs, io, net, rng`)\n\n"
+                    "## Limits\n- Wasm size: <= 512 KB\n- Memory: <= 16 MB\n- Fuel: <= 50,000,000\n- Overflow: checked\n\n"
+                    "## Behavior\n\n### `main(args: string) -> int`\nRuns StrataDB Weir connector smoke.\n- Unchecked: `process entrypoint`\n",
+                    encoding="utf-8",
+                )
+                (app_dir / ".trn" / "main.trn").write_text(
+                    "(module stratadb_weir_demo/main\n"
+                    "  (use std/io/console as con)\n"
+                    "  (use std/time/clock as clk)\n"
+                    "  (use ext/testcontainers/spec as tcs)\n"
+                    "  (use ext/testcontainers/presets as tcp)\n"
+                    "  (use ext/weir/graph as gr)\n"
+                    "  (use ext/weir/envelope as env)\n"
+                    "  (use ext/weir/host as wh)\n"
+                    "  (use ext/weir/conn_stratadb as sdb)\n\n"
+                    "  (fn route_ev\n"
+                    "    (params (val ev env::SignalEnvelope))\n"
+                    "    (eff alloc async clock fs io net rng)\n"
+                    "    (ret env::RouteResult)\n"
+                    "    (body\n"
+                    "      (ret (call env::route_result_new \"v_gate\" \"s_buf\" \"s_dlq\" \"strata_out\" (get ev key) (get ev payload_json) (get ev headers_kv) 1))))\n\n"
+                    "  (fn main\n"
+                    "    (params (ref args bytes))\n"
+                    "    (eff alloc async clock fs io net rng)\n"
+                    "    (ret i64)\n"
+                    "    (body\n"
+                    "      (let emu (call tcp::tc_stratadb_emulator_spec))\n"
+                    "      (let argv (call tcs::tc_build_run_argv emu))\n"
+                    "      (if (or (ne (get emu exposed_port) 8080) (not (call tcs::tc_contains_bytes argv \"ghcr.io/bradwestness/stratadb-emulator:latest\")))\n"
+                    "        (then (ret 2)))\n"
+                    "      (let_mut g (call gr::graph_new))\n"
+                    "      (let n_sig (call gr::graph_add_node g \"strata_feed\" \"StrataFeed\" gr::NODE_SIGNAL 1 false))\n"
+                    "      (let n_val (call gr::graph_add_node g \"v_gate\" \"Gate\" gr::NODE_VALVE 0 true))\n"
+                    "      (let n_stk (call gr::graph_add_node g \"s_buf\" \"Buf\" gr::NODE_STOCK 0 false))\n"
+                    "      (let n_snk (call gr::graph_add_node g \"s_out\" \"Out\" gr::NODE_SINK 2 false))\n"
+                    "      (let n_dlq (call gr::graph_add_node g \"s_dlq\" \"DLQ\" gr::NODE_DLQ 2 false))\n"
+                    "      (let _sb (call gr::graph_set_stock_bounds g n_stk 0 0 1000 10))\n"
+                    "      (let _sg (call gr::graph_set_gate_config g n_val 20 80 1))\n"
+                    "      (let _e1 (call gr::graph_add_edge g n_sig n_val gr::EDGE_FLOW \"in\" 1))\n"
+                    "      (let _e2 (call gr::graph_add_edge g n_val n_stk gr::EDGE_FLOW \"buf\" 1))\n"
+                    "      (let _e3 (call gr::graph_add_edge g n_val n_dlq gr::EDGE_DLQ \"shed\" 1))\n"
+                    "      (let _e4 (call gr::graph_add_edge g n_stk n_snk gr::EDGE_FLOW \"out\" 1))\n"
+                    "      (let _e5 (call gr::graph_add_edge g n_stk n_val gr::EDGE_FEEDBACK \"fb\" 1))\n"
+                    f"      (let src_cfg0 (call sdb::stratadb_config_new \"http://127.0.0.1:{port}\" \"acme\" \"orders\" \"weir-orders\"))\n"
+                    "      (let src_cfg (call sdb::stratadb_config_with_bearer src_cfg0 \"test-jwt\"))\n"
+                    f"      (let snk_cfg0 (call sdb::stratadb_config_new \"http://127.0.0.1:{port}\" \"acme\" \"audit\" \"weir-orders\"))\n"
+                    "      (let snk_cfg1 (call sdb::stratadb_config_with_bearer snk_cfg0 \"test-jwt\"))\n"
+                    "      (let snk_cfg (call sdb::stratadb_config_with_prefix snk_cfg1 \"routed\"))\n"
+                    "      (let rfn (lambda env::ValveRouterFn (cap) (params (val ev env::SignalEnvelope)) (ret (call route_ev ev))))\n"
+                    "      (let sfn (call sdb::stratadb_sink_write snk_cfg))\n"
+                    "      (let h (call wh::weir_host_new \"weir-strata\" g rfn sfn))\n"
+                    "      (let pol (call env::worker_policy_new 20 100 5 1000 25 1 env::CRIT_DEGRADABLE))\n"
+                    "      (let s_idx (call wh::weir_host_register_sink h \"strata_out\" env::SINK_STRATADB false pol))\n"
+                    "      (let _dlq (call wh::weir_host_register_sink h \"s_dlq\" env::SINK_DLQ true pol))\n"
+                    "      (let poll_fn (call sdb::stratadb_source_poll (call wh::weir_host_ingestor h) src_cfg \"strata_feed\"))\n"
+                    "      (let _w (call wh::weir_host_spawn_source h \"strata_src\" \"strata_feed\" env::SRC_STRATADB \"acme/orders\" pol poll_fn))\n"
+                    "      (let_mut spins 0)\n"
+                    "      (while (inv (and (ge spins 0) (le spins 200))) (decreases (sub 200 spins))\n"
+                    "        (and (lt spins 200) (lt (call wh::weir_host_sink_delivered h s_idx) 2))\n"
+                    "        (do (call clk::sleep_ms 20))\n"
+                    "        (set spins (add spins 1)))\n"
+                    "      (let deliv (call wh::weir_host_sink_delivered h s_idx))\n"
+                    "      (do (call wh::weir_host_stop h 2000))\n"
+                    "      (do (call con::print \"DELIVERED=\"))\n"
+                    "      (do (host io.write_i64 deliv))\n"
+                    "      (do (call con::println \"\"))\n"
+                    "      (ret (select (eq deliv 2) 0 1))))\n"
+                    ")\n",
+                    encoding="utf-8",
+                )
+                demo_bin = ws / exe("stratadb_weir_demo")
+                run_cmd([self.terrane, "build", "stratadb_weir_demo", "--native", "-o", str(demo_bin)], cwd=ws)
+                r_run = run_cmd([str(demo_bin)], cwd=ws)
+                assert b"DELIVERED=2" in r_run.stdout, r_run.stdout
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+        assert len(state["ensured"]) >= 1 and state["ensured"][0]["consumer_group"] == "weir-orders", state
+        assert all(a == "Bearer test-jwt" for a in state["auth"]), state["auth"]
+        assert len(state["puts"]) == 2, state["puts"]
+        assert state["puts"][0]["key"] == ["orders", "ord-1"] and len(state["puts"][0]["idempotency_key"]) == 36, state["puts"][0]
+        assert state["puts"][1]["key"] == ["orders", "ord-2"] and len(state["puts"][1]["idempotency_key"]) == 36, state["puts"][1]
+        assert len(state["checkpoints"]) >= 1 and state["checkpoints"][0]["cursors"][0]["position"] == 2, state["checkpoints"]
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -34298,6 +34508,7 @@ Exercises lazy HWM zeroing and returns `0` on success.
             self.test_slipform_v1_1_batteries_media_and_preview_server,
             self.test_weir_v1_1_dlq_replay_dedup_hmac_and_ops_ui,
             self.test_ext_time_nodatime_civil_dst_and_formatting,
+            self.test_stratadb_testcontainers_and_weir_connector,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

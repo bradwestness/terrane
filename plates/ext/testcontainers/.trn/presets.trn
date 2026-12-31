@@ -227,4 +227,17 @@
       (let s4 (call tc::tc_spec_with_env s3 "ACCEPT_EULA" "Y"))
       (let s5 (call tc::tc_spec_with_env s4 "SQL_WAIT_INTERVAL" "1"))
       (let s6 (call tc::tc_spec_with_env s5 "EMULATOR_HTTP_PORT" "5300"))
-      (ret (call tc::tc_spec_with_wait_log s6 "Emulator Service is Successfully Up" 120000)))))
+      (ret (call tc::tc_spec_with_wait_log s6 "Emulator Service is Successfully Up" 120000))))
+
+  (fn tc_stratadb_emulator_spec
+    (params)
+    (eff alloc)
+    (ens (and (eq (get result exposed_port) 8080) (eq (get result wait_kind) 2)))
+    (ret tc::ContainerSpec)
+    (body
+      (let s0 (call tc::tc_spec_new "ghcr.io/bradwestness/stratadb-emulator:latest" 8080))
+      (let s1 (call tc::tc_spec_with_label s0 "stratadb"))
+      (let s2 (call tc::tc_spec_with_env s1 "STRATA_IN_MEMORY" "true"))
+      (let s3 (call tc::tc_spec_with_env s2 "STRATA_NODE_ID" "emulator-1"))
+      (let s4 (call tc::tc_spec_with_env s3 "STRATA_ZONE" "local"))
+      (ret (call tc::tc_spec_with_wait_exec s4 "/usr/local/bin/strata-node\nhealthcheck" 60000)))))

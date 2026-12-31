@@ -11,6 +11,7 @@
   (const SRC_HTTP_API i64 6)
   (const SRC_CUSTOM i64 7)
   (const SRC_SERVICEBUS i64 8)
+  (const SRC_STRATADB i64 9)
 
   (const SINK_KAFKA i64 0)
   (const SINK_AMQP i64 1)
@@ -21,6 +22,7 @@
   (const SINK_DLQ i64 6)
   (const SINK_CUSTOM i64 7)
   (const SINK_SERVICEBUS i64 8)
+  (const SINK_STRATADB i64 9)
 
   (const WORKER_STARTING i64 0)
   (const WORKER_HEALTHY i64 1)
@@ -93,6 +95,7 @@
       (if (eq kind SRC_JOBS) (then (ret "jobs")))
       (if (eq kind SRC_HTTP_API) (then (ret "http_api")))
       (if (eq kind SRC_SERVICEBUS) (then (ret "servicebus")))
+      (if (eq kind SRC_STRATADB) (then (ret "stratadb")))
       (ret "custom")))
 
   (fn sink_kind_name
@@ -109,6 +112,7 @@
       (if (eq kind SINK_JOBS) (then (ret "jobs")))
       (if (eq kind SINK_DLQ) (then (ret "dlq")))
       (if (eq kind SINK_SERVICEBUS) (then (ret "servicebus")))
+      (if (eq kind SINK_STRATADB) (then (ret "stratadb")))
       (ret "custom")))
 
   (fn worker_state_name
@@ -210,11 +214,11 @@
             (ref traceparent bytes) (val amount i64) (ref headers_kv bytes)
             (ref payload_json bytes) (val received_at_ms i64))
     (eff alloc)
-    (ens (and (ge (get result source_kind) 0) (le (get result source_kind) 8)
+    (ens (and (ge (get result source_kind) 0) (le (get result source_kind) 9)
               (ge (get result amount) 0) (le (get result amount) 1000000000)))
     (ret SignalEnvelope)
     (body
-      (let sk (select (or (lt source_kind 0) (gt source_kind 8)) SRC_CUSTOM source_kind))
+      (let sk (select (or (lt source_kind 0) (gt source_kind 9)) SRC_CUSTOM source_kind))
       (let amt (select (lt amount 0) 0 (select (gt amount 1000000000) 1000000000 amount)))
       (ret (new SignalEnvelope signal_id sk channel key traceparent amt headers_kv payload_json received_at_ms))))
 

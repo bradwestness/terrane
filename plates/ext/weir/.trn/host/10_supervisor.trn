@@ -175,7 +175,7 @@
       (let n_off (call atomic_str_push h name))
       (let s_off (call atomic_str_push h signal_id))
       (let c_off (call atomic_str_push h channel))
-      (let sk (select (or (lt source_kind 0) (gt source_kind 7)) env::SRC_CUSTOM source_kind))
+      (let sk (select (or (lt source_kind 0) (gt source_kind 9)) env::SRC_CUSTOM source_kind))
       (let mb (mul cnt 8))
       (do (host atomic.store (get h worker_meta) mb n_off))
       (do (host atomic.store (get h worker_meta) (add mb 1) (len name)))

@@ -108,3 +108,11 @@ AMQP 1.0 port `5672` configured with `SQL_SERVER=sql_host`, `MSSQL_SA_PASSWORD=s
 `ACCEPT_EULA=Y`, `SQL_WAIT_INTERVAL=1`, and log readiness waiting for
 `"Emulator Service is Successfully Up"`.
 - Returns `result.exposed_port == 5672 and result.wait_kind == 1`
+
+### `tc_stratadb_emulator_spec() -> ext/testcontainers/spec::ContainerSpec`
+Returns a `ContainerSpec` for the lightweight in-memory **StrataDB Emulator**
+(`ghcr.io/bradwestness/stratadb-emulator:latest`) exposing the Connect / HTTP-JSON gateway, SSE
+change feed, Web Inspector UI, and `/readyz` on port `8080` (`STRATA_IN_MEMORY=true`,
+`STRATA_NODE_ID=emulator-1`, `STRATA_ZONE=local`) with native `/usr/local/bin/strata-node
+healthcheck` exec readiness (`WAIT_EXEC`).
+- Returns `result.exposed_port == 8080 and result.wait_kind == 2`
