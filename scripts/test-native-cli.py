@@ -34688,6 +34688,52 @@ Exercises lazy HWM zeroing and returns `0` on success.
             assert "<loc>https://example.com/posts/hello-slipform/</loc>" in sm_xml, sm_xml
             assert len(srch_json) == 1 and srch_json[0]["slug"] == "hello-slipform", srch_json
 
+    def test_ext_auth_password_totp_apikeys_and_presets(self) -> None:
+        v_res = run_cmd([self.terrane, "verify", "plates/ext/auth"], cwd=self.repo_root)
+        assert b"7/7 spec(s) passed" in v_res.stdout, v_res.stdout
+        t_res = run_cmd([self.terrane, "test", "plates/ext/auth"], cwd=self.repo_root)
+        assert b"2/2 test suite(s) passed" in t_res.stdout, t_res.stdout
+        assert b"auth_v1_2_suite.trn.v.md (native_tests=2" in t_res.stdout, t_res.stdout
+
+        # Also exercise CSPRNG password/TOTP/API-key generation natively
+        with tempfile.TemporaryDirectory(prefix="trn_auth_rng_") as td:
+            d = Path(td)
+            (d / ".trn").mkdir()
+            (d / "_plate.trn.v.md").write_text(
+                "# auth_rng_demo\n\n## Permissions\n- Only: `alloc, io, rng`\n\n"
+                "## Dependencies\n- `std` (allow: `alloc, io, rng`)\n- `ext/auth` (allow: `alloc, rng`)\n\n"
+                "## Entrypoint\n- `main`\n\n## Limits\n- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (d / "main.trn.v.md").write_text(
+                "# auth_rng_demo/main\n\n## Permissions\n- Only: `alloc, io, rng`\n\n"
+                "## Dependencies\n- `std` (allow: `alloc, io, rng`)\n- `ext/auth` (allow: `alloc, rng`)\n\n"
+                "## Behavior\n\n### `main() -> int`\n- Returns `result >= 0`\n- Unchecked: `live CSPRNG test`\n",
+                encoding="utf-8",
+            )
+            (d / ".trn" / "main.trn").write_text(
+                "(module auth_rng_demo/main\n"
+                "  (use ext/auth/password as pw)\n"
+                "  (use ext/auth/totp as totp)\n"
+                "  (fn main (params) (eff alloc io rng) (ens (ge result 0)) (ret i64) (body\n"
+                "    (let h1 (call pw::auth_password_hash_argon2id_params \"pass123\" 1 64 1))\n"
+                "    (let h2 (call pw::auth_password_hash_argon2id_params \"pass123\" 1 64 1))\n"
+                "    (if (not (call pw::auth_password_verify \"pass123\" h1)) (then (ret 1)))\n"
+                "    (if (not (call pw::auth_password_verify \"pass123\" h2)) (then (ret 2)))\n"
+                "    (let sec (call totp::totp_generate_secret 20))\n"
+                "    (let code (call totp::totp_code sec 1700000000 30 6))\n"
+                "    (if (not (call totp::totp_verify sec code 1700000000 30 1)) (then (ret 3)))\n"
+                "    (let ak (call totp::api_key_generate \"trn_live\"))\n"
+                "    (if (not (call totp::api_key_verify (get ak token) (get ak key_hash))) (then (ret 4)))\n"
+                "    (do (host io.write_bytes \"AUTH_RNG_OK\"))\n"
+                "    (ret 0))))\n",
+                encoding="utf-8",
+            )
+            out_bin = d / exe("auth_rng_demo")
+            run_cmd([self.terrane, "build", ".", "--native", "--no-verify", "--plates-dir", str(self.repo_root / "plates"), "-o", str(out_bin)], cwd=d)
+            r = run_cmd([str(out_bin)], cwd=d)
+            assert r.stdout == b"AUTH_RNG_OK", r.stdout
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -34855,6 +34901,7 @@ Exercises lazy HWM zeroing and returns `0` on success.
             self.test_weir_1_2_persist_dlq_checkpoint_and_flow_batteries,
             self.test_weir_1_2_ops_console_v2_mutations_and_multi_curve_sim,
             self.test_cli_batteries_and_slipform_init,
+            self.test_ext_auth_password_totp_apikeys_and_presets,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:
