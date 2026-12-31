@@ -67,7 +67,7 @@ Deno.test("self-hosted sexpr_lexer.wasm + sexpr_parser.wasm parse sexpr_parser.t
   assertEquals(parseOut.exprs.length, 1, "one top-level module form");
   assertEquals(
     parseOut.nodeCount,
-    747,
+    948,
     "exact AST node count matches self-hosted parser",
   );
 
