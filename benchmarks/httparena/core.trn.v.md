@@ -216,7 +216,7 @@ Allocates a reusable worker-owned `JsonRtScratch` (lazily-grown AST arrays, trav
 output `StrBuf`) so `transform_json_doc_into` handles repeated `POST /json` requests with zero
 per-request heap allocations.
 
-- Returns `result.ast.cap == 0 and len(result.p_stk_id) == 65`
+- Returns `result.ast.cap == 0 and len(result.p_stk_id) == 0`
 
 ### `transform_json_doc_into(raw: bytes, base_off: int, slen: int, k: int, jsc: JsonRtScratch) -> int`
 Zero-allocation reusable-scratch variant of `transform_json_doc` operating directly on slice

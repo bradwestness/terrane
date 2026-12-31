@@ -140,12 +140,12 @@
   (fn json_rt_scratch_new
     (params)
     (eff alloc)
-    (ens (and (eq (get (get result ast) cap) 0) (eq (len (get result p_stk_id)) 65)))
+    (ens (and (eq (get (get result ast) cap) 0) (eq (len (get result p_stk_id)) 0)))
     (ret JsonRtScratch)
     (body
       (let eb (alloc 0))
       (let ast (new JsonAst false 0 0 eb))
-      (ret (new JsonRtScratch ast (alloc 65) (alloc 65) eb (alloc 65) (alloc 65) (alloc 65) (alloc 65) (alloc 65) (call sb::str_buf_new 0)))))
+      (ret (new JsonRtScratch ast eb eb eb eb eb eb eb eb (call sb::str_buf_new 0)))))
 
   (fn json_rt_ensure_cap
     (params (mut jsc JsonRtScratch) (val need_cap i64))
@@ -153,6 +153,12 @@
     (req (and (ge need_cap 64) (le need_cap 262144)))
     (ret bool)
     (body
+      (if (lt (len (get jsc p_stk_id)) 65)
+        (then
+          (set_field jsc p_stk_id (alloc 65)) (set_field jsc p_stk_st (alloc 65))
+          (set_field jsc t_stk_id (alloc 65)) (set_field jsc t_stk_ph (alloc 65))
+          (set_field jsc t_stk_cur (alloc 65)) (set_field jsc t_stk_base (alloc 65))
+          (set_field jsc t_stk_len (alloc 65))))
       (let ast (get jsc ast))
       (let need_slots (mul need_cap 8))
       (if (and (ge (get ast cap) need_cap)
