@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-31
+
 ### Fixed
 - **QUIC v1 / HTTP/3 1-RTT ACK Ranges, Immediate `Initial` ACK, and O(1) Huffman Decoding (`plates/ext/quic/`, `plates/std/http/`):**
   - Fixed a `v1.2.0` regression where `ext/quic/server` acknowledged only `largest_pn` (`First ACK Range = 0`) while coalescing multiple received 1-RTT packets per poll loop, causing RFC 9002 packet-threshold loss detection (~30% spurious loss on lossless loopback) and collapsing client congestion windows under `ngtcp2`/`h2load-h3`. Added a 62-bit received-PN bitmap (`CM_APP_RX_MASK` + `record_app_rx_pn`) and `buf_write_ack_mask` emitting exact contiguous first ACK ranges plus gap ranges, deferred trailing ACK emission to `flush_coalesced_tx` (eliminating duplicate ACKs per coalesced packet), and raised server flow-control windows (`initial_max_data` `1 GiB`, `initial_max_stream_data` `16 MiB`, `initial_max_streams_bidi` `512`).
