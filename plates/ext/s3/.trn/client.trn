@@ -60,12 +60,26 @@
       (ret (new S3Config (get cfg endpoint) (get cfg region) (get cfg access_key) (get cfg secret_key)
                 token (get cfg ca_pem) (get cfg timeout_ms)))))
 
+  (fn has_hdr_ctl_s3
+    (params (ref s bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len s))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 s i))
+        (if (or (and (lt c 32) (ne c 9)) (ge c 127)) (then (ret true)))
+        (set i (add i 1)))
+      (ret false)))
+
   (fn s3_send_signed
     (params (ref cfg S3Config) (ref method bytes) (ref canonical_uri bytes)
             (ref canonical_query bytes) (ref content_type bytes) (ref body bytes))
     (eff alloc clock fs http net rng)
     (ret S3Result)
     (body
+      (if (call has_hdr_ctl_s3 content_type) (then (ret (call s3_err 0 "invalid control byte in S3 Content-Type"))))
       (let pu (call cw::parse_url (get cfg endpoint)))
       (if (not (get pu ok)) (then (ret (call s3_err 0 "invalid S3 endpoint URL"))))
       (let host_hdr (call sv4::sigv4_host_header (get pu host) (get pu port) (get pu is_https)))
@@ -74,6 +88,7 @@
       (let creds (call sv4::sigv4_creds_with_token (get cfg access_key) (get cfg secret_key)
                        (get cfg session_token) (get cfg region) "s3"))
       (let sig_hdrs (call sv4::sigv4_sign_headers creds amz_date method host_hdr canonical_uri canonical_query "" body))
+      (if (eq (len sig_hdrs) 0) (then (ret (call s3_err 0 "SigV4 signing failed"))))
       (let hdr_sb (call sb::str_buf_new 384))
       (do (call sb::str_buf_push_bytes hdr_sb sig_hdrs))
       (if (gt (len content_type) 0)
@@ -179,7 +194,8 @@
     (ens (or (and (ge (len bucket) 3) (gt (len key) 0)) (eq (len result) 0)))
     (ret bytes)
     (body
-      (if (or (lt (len bucket) 3) (eq (len key) 0)) (then (ret (alloc_bytes 0))))
+      (if (or (lt (len bucket) 3) (eq (len key) 0) (le expires_secs 0) (gt expires_secs 604800))
+        (then (ret (alloc_bytes 0))))
       (let uri (call sx::s3_encode_key_path bucket key))
       (if (eq (len uri) 0) (then (ret (alloc_bytes 0))))
       (let pu (call cw::parse_url (get cfg endpoint)))

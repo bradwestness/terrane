@@ -152,8 +152,9 @@
     (eff alloc)
     (ret unit)
     (body
-      (do (call push_i16_be b (len s)))
-      (do (call sb::str_buf_push_bytes b s))
+      (let slen (select (gt (len s) 32767) 32767 (len s)))
+      (do (call push_i16_be b slen))
+      (if (gt slen 0) (then (do (call sb::str_buf_push_slice b s 0 slen))))
       (ret unit)))
 
   (fn push_kbytes

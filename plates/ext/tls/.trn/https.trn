@@ -1,6 +1,7 @@
 ; Persistent HTTPS/1.1 keep-alive connection and fetch built directly over TLS 1.3 (`ext/tls/https`).
 (module ext/tls/https
   (use std/core/cursor as cur)
+  (use std/core/parse as prs)
   (use std/alloc/str_buf as sb)
   (use std/http/client_wire as cw)
   (use std/http/server as srv)
@@ -394,6 +395,8 @@
                 (if (or (call hdr_name_eq_ci hdrs pos nlen "authorization")
                         (call hdr_name_eq_ci hdrs pos nlen "proxy-authorization")
                         (call hdr_name_eq_ci hdrs pos nlen "cookie")
+                        (call hdr_name_eq_ci hdrs pos nlen "api-key")
+                        (call hdr_name_eq_ci hdrs pos nlen "x-amz-security-token")
                         (call hdr_name_eq_ci hdrs pos nlen "x-identity-header"))
                   (then (set drop true)))))
             (if (not drop)
@@ -402,6 +405,35 @@
                 (do (call sb::str_buf_push_slice out hdrs pos llen))))))
         (set pos (select (ge nl 0) (add nl 1) n)))
       (ret (call sb::str_buf_finish out))))
+
+  (fn is_private_or_local_host
+    (params (ref host bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len host))
+      (if (eq n 0) (then (ret true)))
+      (if (or (call hdr_name_eq_ci host 0 n "localhost")
+              (call hdr_name_eq_ci host 0 n "ip6-localhost")
+              (call cur::bytes_eq host "::1")
+              (call cur::bytes_eq host "0:0:0:0:0:0:0:1")
+              (call cur::bytes_eq host "::")
+              (call cur::bytes_eq host "0.0.0.0"))
+        (then (ret true)))
+      (if (and (ge n 4) (call cur::slices_eq host 0 4 "127." 0 4)) (then (ret true)))
+      (if (and (ge n 3) (call cur::slices_eq host 0 3 "10." 0 3)) (then (ret true)))
+      (if (and (ge n 8) (call cur::slices_eq host 0 8 "169.254." 0 8)) (then (ret true)))
+      (if (and (ge n 8) (call cur::slices_eq host 0 8 "192.168." 0 8)) (then (ret true)))
+      (if (and (ge n 4) (call cur::slices_eq host 0 4 "172." 0 4))
+        (then
+          (let d1 (call cur::index_of_byte host 4 n 46))
+          (if (gt d1 4)
+            (then
+              (let o2 (call prs::parse_i64_at host 4 -1))
+              (if (and (ge o2 16) (le o2 31)) (then (ret true)))))))
+      (if (and (ge n 4) (or (call hdr_name_eq_ci host 0 4 "fe80") (call hdr_name_eq_ci host 0 2 "fc") (call hdr_name_eq_ci host 0 2 "fd")))
+        (then (ret true)))
+      (ret false)))
 
   (fn https_fetch
     (params (ref method bytes) (ref url bytes) (ref extra_headers bytes) (ref body bytes) (ref cfg tls::TlsConfig))
@@ -431,15 +463,19 @@
         (if (eq (len next_url) 0) (then (ret (call bad_resp))))
         (let next_pu (call cw::parse_url next_url))
         (if (or (not (get next_pu ok)) (not (get next_pu is_https))) (then (ret (call bad_resp))))
-        (if (or (not (call cur::bytes_eq (get pu host) (get next_pu host))) (ne (get pu port) (get next_pu port)))
+        (if (and (not (call is_private_or_local_host (get pu host))) (call is_private_or_local_host (get next_pu host)))
+          (then (ret (call bad_resp_err "blocked redirect to private/local host"))))
+        (let st (get resp status))
+        (if (or (not (call hdr_name_eq_ci (get pu host) 0 (len (get pu host)) (get next_pu host)))
+                (ne (get pu port) (get next_pu port)))
           (then
             (set cur_hdrs (call strip_sensitive_hdrs cur_hdrs))
             ; Strip mTLS client certificate/key on cross-origin redirects.
             (set cur_cfg (new tls::TlsConfig (get cur_cfg alpn_csv) (get cur_cfg ca_pem)
                            (alloc_bytes 0) (alloc_bytes 0) (get cur_cfg require_client_cert)
                            (get cur_cfg insecure_skip_verify) (get cur_cfg connect_timeout_ms)
-                           (get cur_cfg io_timeout_ms)))))
-        (let st (get resp status))
+                           (get cur_cfg io_timeout_ms)))
+            (if (and (or (eq st 307) (eq st 308)) (gt (len cur_body) 0)) (then (ret resp)))))
         (if (or (eq st 303)
                 (and (or (eq st 301) (eq st 302)) (call cur::bytes_eq cur_method "POST")))
           (then (set cur_method "GET") (set cur_body (alloc_bytes 0))))

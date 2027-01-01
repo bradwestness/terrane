@@ -35,7 +35,7 @@
     (ens (ge result -1))
     (ret i64)
     (body
-      (if (not (call sq::is_open db)) (then (ret -1)))
+      (if (or (not (call sq::is_open db)) (gt (len payload) 65536) (gt (len headers_kv) 16384)) (then (ret -1)))
       (let amt (select (lt amount 0) 0 amount))
       (let att (select (lt attempt_count 1) 1 attempt_count))
       (let mx (select (lt max_attempts 1) 1 max_attempts))
@@ -134,12 +134,14 @@
     (body
       (let empty (new PersistDlqItem 0 "" "" "" 0 "" "" 0 0 false 0))
       (if (or (not (call sq::is_open db)) (le id 0)) (then (ret empty)))
+      (if (not (call sq::exec db "BEGIN IMMEDIATE")) (then (ret empty)))
       (let stmt (call sq::prepare db "SELECT id, signal_id, reason, event_key, amount, payload, headers_kv, attempt_count, max_attempts, poison, ts_ms FROM weir_dlq WHERE id = ?1"))
-      (if (le stmt 0) (then (ret empty)))
+      (if (le stmt 0)
+        (then (let _rb0 (call sq::exec db "ROLLBACK")) (ret empty)))
       (let _b (call sq::bind_int db stmt 1 id))
       (let rc (call sq::step db stmt))
       (if (ne rc sq::SQLITE_ROW)
-        (then (let _f (call sq::finalize db stmt)) (ret empty)))
+        (then (let _f (call sq::finalize db stmt)) (let _rb1 (call sq::exec db "ROLLBACK")) (ret empty)))
       (let rid (call sq::col_int db stmt 0))
       (let sig (call sq::col_text db stmt 1))
       (let rsn (call sq::col_text db stmt 2))
@@ -152,7 +154,12 @@
       (let psn (ne (call sq::col_int db stmt 9) 0))
       (let ts (call sq::col_int db stmt 10))
       (let _f2 (call sq::finalize db stmt))
-      (let _del (call sq::exec_one_int db "DELETE FROM weir_dlq WHERE id = ?1" id))
+      (let del_ok (call sq::exec_one_int db "DELETE FROM weir_dlq WHERE id = ?1" id))
+      (let chg (call sq::changes db))
+      (if (or (not del_ok) (ne chg 1))
+        (then (let _rb2 (call sq::exec db "ROLLBACK")) (ret empty)))
+      (if (not (call sq::exec db "COMMIT"))
+        (then (let _rb3 (call sq::exec db "ROLLBACK")) (ret empty)))
       (ret (new PersistDlqItem (select (lt rid 0) 0 rid) sig rsn key amt pay hdr att mx psn ts))))
 
   (fn persist_dlq_discard
@@ -180,7 +187,15 @@
       (let _b4 (call sq::bind_text db stmt 4 snap))
       (let rc (call sq::step db stmt))
       (let _f (call sq::finalize db stmt))
-      (ret (eq rc sq::SQLITE_DONE))))
+      (if (ne rc sq::SQLITE_DONE) (then (ret false)))
+      ; Prune older checkpoints beyond the latest 64 per service_name.
+      (let p_stmt (call sq::prepare db "DELETE FROM weir_stock_checkpoints WHERE service_name = ?1 AND id NOT IN (SELECT id FROM weir_stock_checkpoints WHERE service_name = ?1 ORDER BY id DESC LIMIT 64)"))
+      (if (gt p_stmt 0)
+        (then
+          (let _pb (call sq::bind_text db p_stmt 1 service_name))
+          (let _ps (call sq::step db p_stmt))
+          (let _pf (call sq::finalize db p_stmt))))
+      (ret true)))
 
   (fn persist_checkpoint_restore
     (params (mut db sq::SqliteDb) (ref service_name bytes) (mut eng rt::WeirEngine))

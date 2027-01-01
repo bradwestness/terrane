@@ -31,10 +31,10 @@ Returns the GS2-headered client-first-message `"n,,n=,r=" + nonce`.
 ### `scram_compute_final(password: bytes, client_first_bare: bytes, server_first: bytes) -> ScramFinal`
 
 Parses `r=<full_nonce>,s=<b64_salt>,i=<iters>` from `server_first`, validates that `full_nonce`
-starts with the client nonce from `client_first_bare` and `1 <= iters <= 1000000`, derives
-`SaltedPassword` via PBKDF2-HMAC-SHA256, computes `ClientProof = ClientKey XOR ClientSignature`
-and `ExpectedServerSig`, and returns `client_final` (`"c=biws,r=<full_nonce>,p=<b64_proof>"`)
-plus `expected_server_sig_b64`.
+strictly extends the client nonce from `client_first_bare` (non-empty server nonce suffix) and
+`4096 <= iters <= 200000` (RFC 7677), derives `SaltedPassword` via PBKDF2-HMAC-SHA256, computes
+`ClientProof = ClientKey XOR ClientSignature` and `ExpectedServerSig`, and returns `client_final`
+(`"c=biws,r=<full_nonce>,p=<b64_proof>"`) plus `expected_server_sig_b64`.
 
 ### `scram_verify_server_final(server_final: bytes, expected_sig_b64: bytes) -> bool`
 

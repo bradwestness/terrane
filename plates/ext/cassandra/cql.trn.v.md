@@ -74,6 +74,18 @@ Wraps `body` in a 9-byte CQL v4 request frame header `[0x04][flags=0][stream i16
 Parses a 9-byte CQL response frame header into `CqlHeader(ok, version, flags, stream_id, opcode, body_len)`.
 - When `len(hdr9) < 9`, returns `not result.ok`
 
+### `cql_prefix_end(flags: int, body: bytes) -> int`
+Validates CQL v4 Section 2.2 response body prefixes indicated by `flags` (`0x02` Tracing UUID,
+`0x04` Custom Payload, `0x08` Warnings), returning the byte offset where the opcode payload starts
+or `-1` if any prefix is truncated or malformed.
+- Returns `-1 <= result <= len(body)`
+
+| flags | body | returns |
+| --- | --- | --- |
+| 0 | "\x00\x00\x00\x01" | 0 |
+| 8 | "\x00\x01\x00\x02ok\x00\x00\x00\x01" | 6 |
+| 2 | "\x01\x02" | -1 |
+
 ### `cql_strip_resp_prefixes(flags: int, body: bytes) -> bytes`
 Strips any CQL v4 Section 2.2 response body prefixes indicated by `flags` (`0x02` 16-byte Tracing
 UUID, `0x04` Custom Payload `[bytes map]`, and `0x08` Warning `[string list]`), returning the

@@ -303,6 +303,32 @@
           (ret false)))
       (ret true)))
 
+  (fn has_nul_k
+    (params (ref s bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len s))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (if (eq (load_u8 s i) 0) (then (ret true)))
+        (set i (add i 1)))
+      (ret false)))
+
+  (fn is_valid_oauth_token
+    (params (ref tok bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len tok))
+      (if (eq n 0) (then (ret false)))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 tok i))
+        (if (or (le c 32) (ge c 127)) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
   (fn do_sasl_auth
     (params (mut conn KafkaConn) (ref cfg KafkaConfig))
     (eff alloc net rng)
@@ -328,8 +354,14 @@
         (then (ret (call do_sasl_scram conn true (get cfg username) (get cfg password)))))
       (let_mut tok "")
       (if (eq mech sasl::SASL_PLAIN)
-        (then (set tok (call sasl::sasl_plain_payload (get cfg username) (get cfg password))))
-        (else (set tok (call sasl::sasl_oauthbearer_payload (get cfg oauth_token) (get cfg authzid)))))
+        (then
+          (if (or (call has_nul_k (get cfg username)) (call has_nul_k (get cfg password)))
+            (then (set_field conn last_err "invalid NUL byte in SASL PLAIN credentials") (ret false)))
+          (set tok (call sasl::sasl_plain_payload (get cfg username) (get cfg password))))
+        (else
+          (if (or (not (call is_valid_oauth_token (get cfg oauth_token))) (call has_nul_k (get cfg authzid)))
+            (then (set_field conn last_err "invalid control/whitespace byte in OAUTHBEARER token") (ret false)))
+          (set tok (call sasl::sasl_oauthbearer_payload (get cfg oauth_token) (get cfg authzid)))))
       (let c1 (call next_corr_id conn))
       (let areq (call wire::encode_sasl_auth_req c1 (get conn client_id) tok))
       (let araw (call kafka_rpc conn areq c1))

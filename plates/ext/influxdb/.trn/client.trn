@@ -45,12 +45,28 @@
       (ret (new InfluxConfig (get cfg endpoint) (get cfg org) (get cfg bucket) (get cfg token)
                 ca_pem (get cfg timeout_ms)))))
 
+  (fn has_hdr_ctl_inf
+    (params (ref s bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len s))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 s i))
+        (if (or (lt c 32) (ge c 127)) (then (ret true)))
+        (set i (add i 1)))
+      (ret false)))
+
   (fn inf_send
     (params (ref cfg InfluxConfig) (ref method bytes) (ref path bytes) (ref ct bytes) (ref accept bytes) (ref body bytes))
     (eff alloc clock fs http net rng)
     (ret InfluxResult)
     (body
-      (if (eq (len (get cfg endpoint)) 0) (then (ret (call inf_err 0 "empty InfluxDB endpoint"))))
+      (if (or (eq (len (get cfg endpoint)) 0) (call has_hdr_ctl_inf (get cfg endpoint)))
+        (then (ret (call inf_err 0 "invalid InfluxDB endpoint"))))
+      (if (or (call has_hdr_ctl_inf (get cfg token)) (call has_hdr_ctl_inf ct) (call has_hdr_ctl_inf accept))
+        (then (ret (call inf_err 0 "invalid control byte in InfluxDB headers"))))
       (let hdrs (call sb::str_buf_new 192))
       (do (call sb::str_buf_push_bytes hdrs "Accept: "))
       (do (call sb::str_buf_push_bytes hdrs (select (gt (len accept) 0) accept "application/json")))

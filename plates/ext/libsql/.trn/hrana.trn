@@ -35,7 +35,8 @@
       (do (call jb::json_key b "args"))
       (do (call jb::json_begin_array b))
       (let pcnt0 (call sq::params_count params_tlv))
-      (let pcnt (select (gt pcnt0 256) 256 pcnt0))
+      (if (or (lt pcnt0 0) (gt pcnt0 512)) (then (ret (alloc_bytes 0))))
+      (let pcnt pcnt0)
       (let_mut i 0)
       (while (inv (and (ge i 0) (le i pcnt)
                        (ge (get b count) 0) (le (get b count) (len (get b data)))
@@ -43,6 +44,7 @@
                        (ge (get b depth) 0) (le (get b depth) 64)))
              (decreases (sub pcnt i)) (lt i pcnt)
         (let pk (call sq::params_kind_at params_tlv i))
+        (if (lt pk 0) (then (ret (alloc_bytes 0))))
         (do (call jb::json_begin_object b))
         (if (or (eq pk sq::PARAM_INT) (eq pk sq::PARAM_BOOL))
           (then
@@ -57,7 +59,9 @@
                 (do (call jb::json_field_str b "type" "text"))
                 (do (call jb::json_field_str b "value" (call sq::params_text_at params_tlv i))))
               (else
-                (do (call jb::json_field_str b "type" "null"))))))
+                (if (eq pk sq::PARAM_NULL)
+                  (then (do (call jb::json_field_str b "type" "null")))
+                  (else (ret (alloc_bytes 0))))))))
         (do (call jb::json_end_object b))
         (set i (add i 1)))
       (do (call jb::json_end_array b))

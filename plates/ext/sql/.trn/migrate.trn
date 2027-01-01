@@ -85,6 +85,19 @@
       (let q4 (call qry::sql_set_int q3 "applied_at" applied_at_sec))
       (ret (call qry::sql_build q4))))
 
+  (fn has_pack_delim
+    (params (ref s bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len s))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 s i))
+        (if (or (eq c 30) (eq c 31)) (then (ret true)))
+        (set i (add i 1)))
+      (ret false)))
+
   (fn migration_pack_entry
     (params (val version i64) (ref name bytes) (ref sql bytes))
     (eff alloc)
@@ -92,6 +105,8 @@
     (ens (ge (len result) 4))
     (ret bytes)
     (body
+      (if (or (call has_pack_delim name) (call has_pack_delim sql))
+        (then (ret "0\x1f\x1f\x1e")))
       (let o (call sb::str_buf_new 128))
       (do (call sb::str_buf_push_i64 o version))
       (do (call sb::str_buf_push_u8 o 31))
@@ -100,7 +115,7 @@
       (do (call sb::str_buf_push_bytes o sql))
       (do (call sb::str_buf_push_u8 o 30))
       (let out (call sb::str_buf_finish o))
-      (if (lt (len out) 4) (then (ret "1\x1f\x1f\x1e")))
+      (if (lt (len out) 4) (then (ret "0\x1f\x1f\x1e")))
       (ret out)))
 
   (fn parse_pos_i64

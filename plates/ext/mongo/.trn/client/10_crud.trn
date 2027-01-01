@@ -58,7 +58,10 @@
         (then (ret (new MongoCmdResult false "" "" 0 "invalid BSON filter document"))))
       (let b0 (call bson::bson_put_str "" "find" coll))
       (let_mut b1 (call bson::bson_put_doc b0 "filter" filter_doc))
-      (if (gt limit 0) (then (set b1 (call bson::bson_put_i32 b1 "limit" limit))))
+      (if (gt limit 0)
+        (then
+          (let lim32 (select (gt limit 2147483647) 2147483647 limit))
+          (set b1 (call bson::bson_put_i32 b1 "limit" lim32))))
       (let r (call mongo_run_cmd conn db b1))
       (if (or (not (get conn ok)) (not (get r ok)))
         (then (ret (new MongoCmdResult false (get r doc) "" 0 (get r err)))))

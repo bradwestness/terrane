@@ -49,6 +49,26 @@
       (if (lt (len out) n) (then (ret s)))
       (ret out)))
 
+  (fn tsv_escape
+    (params (ref s bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len s))
+      (if (eq n 0) (then (ret "")))
+      (let b (call sb::str_buf_new (select (le n 4096) (add n 16) 4096)))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 s i))
+        (if (eq c 92) (then (let _e0 (call sb::str_buf_push_bytes b "\\\\")))
+          (elif (eq c 9) (let _e1 (call sb::str_buf_push_bytes b "\\t")))
+          (elif (eq c 10) (let _e2 (call sb::str_buf_push_bytes b "\\n")))
+          (elif (eq c 13) (let _e3 (call sb::str_buf_push_bytes b "\\r")))
+          (elif (eq c 0) (let _e4 (call sb::str_buf_push_bytes b "\\0")))
+          (else (let _e5 (call sb::str_buf_push_u8 b c))))
+        (set i (add i 1)))
+      (ret (call sb::str_buf_finish b))))
+
   (fn ch_build_query_target
     (params (ref database bytes) (ref params_tlv bytes) (val enable_zstd bool))
     (eff alloc)
@@ -75,7 +95,7 @@
             (let bv (call sq::params_int_at params_tlv i))
             (let _vb (call sb::str_buf_push_bytes b (select (ne bv 0) "true" "false"))))
           (elif (eq k sq::PARAM_TEXT)
-            (let tv (call sq::params_text_at params_tlv i))
+            (let tv (call tsv_escape (call sq::params_text_at params_tlv i)))
             (let _vt (call sb::str_buf_push_bytes b (call ch_url_encode tv))))
           (else
             (let _vn (call sb::str_buf_push_bytes b "%5CN"))))

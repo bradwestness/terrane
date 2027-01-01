@@ -4,6 +4,7 @@
   (use std/alloc/str_buf as sb)
   (use std/net/tcp as tcp)
   (use ext/tls/conn as tls)
+  (use ext/sql/driver as sqld)
   (use ext/mysql/auth as auth)
   (use ext/mysql/wire as wire)
 
@@ -122,12 +123,29 @@
           (ret "")))
       (ret (call sb::str_buf_finish out))))
 
+  (fn has_nul_mysql
+    (params (ref s bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len s))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (if (eq (load_u8 s i) 0) (then (ret true)))
+        (set i (add i 1)))
+      (ret false)))
+
   (fn send_packet
     (params (mut conn MysqlConn) (val seq_id i64) (ref payload bytes))
     (eff alloc net)
     (ret bool)
     (body
       (if (not (get conn ok)) (then (ret false)))
+      (if (ge (len payload) MAX_PKT_BYTES)
+        (then
+          (set_field conn ok false)
+          (set_field conn last_err "MySQL payload exceeds single-packet 16 MiB limit")
+          (ret false)))
       (let pkt (call wire::mysql_frame_packet seq_id payload))
       (if (not (call transport_write conn pkt))
         (then
@@ -145,10 +163,10 @@
       (let hdr4 (call read_exact_n conn 4))
       (if (ne (len hdr4) 4) (then (ret "")))
       (let h (call wire::mysql_parse_header hdr4))
-      (if (or (not (get h ok)) (lt (get h length) 0) (gt (get h length) MAX_PKT_BYTES))
+      (if (or (not (get h ok)) (lt (get h length) 0) (ge (get h length) MAX_PKT_BYTES))
         (then
           (set_field conn ok false)
-          (set_field conn last_err "invalid MySQL packet header")
+          (set_field conn last_err "invalid or multi-packet MySQL header")
           (ret "")))
       (set_field conn last_seq (get h seq_id))
       (let plen (get h length))
@@ -192,10 +210,11 @@
       (ret unit)))
 
   (fn complete_auth_loop
-    (params (mut conn MysqlConn) (ref password bytes))
+    (params (mut conn MysqlConn) (ref init_plugin bytes) (ref password bytes))
     (eff alloc net)
     (ret bool)
     (body
+      (let_mut cur_plugin init_plugin)
       (let_mut rounds 0)
       (while (inv (and (ge rounds 0) (le rounds 4))) (decreases (sub 4 rounds)) (lt rounds 4)
         (let pkt (call read_packet conn))
@@ -214,7 +233,11 @@
             (ret false)))
         (if (eq tag 1)
           (then
-            ; AuthMoreData (caching_sha2_password): 0x03 fast-auth ok, 0x04 perform full auth
+            ; AuthMoreData (caching_sha2_password ONLY): 0x03 fast-auth ok, 0x04 perform full auth
+            (if (not (call cur::bytes_eq cur_plugin "caching_sha2_password"))
+              (then
+                (set_field conn last_err "unexpected AuthMoreData for non-caching_sha2_password plugin")
+                (ret false)))
             (if (and (ge n 2) (eq (load_u8 pkt 1) 3))
               (then (set rounds (add rounds 1)))
               (else
@@ -243,6 +266,11 @@
                     (set_field conn last_err "malformed AuthSwitchRequest")
                     (ret false)))
                 (let nplug (subslice_bytes pkt 1 (sub z 1)))
+                (if (call cur::bytes_eq nplug "mysql_clear_password")
+                  (then
+                    (set_field conn last_err "refusing server-initiated switch to mysql_clear_password")
+                    (ret false)))
+                (set cur_plugin nplug)
                 (let dstart (add z 1))
                 (let_mut dlen (sub n dstart))
                 (if (and (gt dlen 0) (eq (load_u8 pkt (sub n 1)) 0))
@@ -271,6 +299,10 @@
       (if (or (lt (get cfg port) 1) (gt (get cfg port) 65535))
         (then
           (set_field conn last_err "invalid MySQL port")
+          (ret conn)))
+      (if (or (call has_nul_mysql (get cfg username)) (call has_nul_mysql (get cfg database)))
+        (then
+          (set_field conn last_err "invalid NUL byte in MySQL username or database")
           (ret conn)))
       (let fd (call tcp::connect_timeout (get cfg host) (get cfg port) (get cfg timeout_ms)))
       (if (lt fd 0)
@@ -326,13 +358,17 @@
       ; 3. HandshakeResponse41
       (let plug0 (get hs auth_plugin))
       (let plug (select (gt (len plug0) 0) plug0 "caching_sha2_password"))
+      (if (call has_nul_mysql plug)
+        (then (do (call mysql_close conn)) (set_field conn last_err "invalid NUL byte in auth plugin") (ret conn)))
       (let aresp (call auth::mysql_auth_response plug (get cfg password) (get hs auth_nonce) (get cfg use_tls)))
+      (if (gt (len aresp) 255)
+        (then (do (call mysql_close conn)) (set_field conn last_err "MySQL auth response exceeds 255 bytes") (ret conn)))
       (let hr41 (call wire::encode_handshake_response41 (get cfg username) aresp (get cfg database) plug caps))
       (if (not (call send_packet conn seq hr41))
         (then
           (do (call mysql_close conn))
           (ret conn)))
-      (if (not (call complete_auth_loop conn (get cfg password)))
+      (if (not (call complete_auth_loop conn plug (get cfg password)))
         (then
           (do (call mysql_close conn))
           (ret conn)))

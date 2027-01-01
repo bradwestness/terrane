@@ -54,5 +54,13 @@
       (let exp_sv "v=6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=")
       (if (not (call scram::scram_verify_server_final exp_sv (get fin expected_server_sig_b64))) (then (ret false)))
       (if (call scram::scram_verify_server_final "v=0000000000000000000000000000000000000000000=" (get fin expected_server_sig_b64)) (then (ret false)))
+      ; 6. Wave 3A hardening: reject low SCRAM iterations, empty server nonce, and embedded NUL wire frames
+      (let low_it (call scram::scram_compute_final "pencil" cfb "r=rOprNGfwEbeRWgbNEkqO%hvY,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=1"))
+      (if (get low_it ok) (then (ret false)))
+      (let no_srv_n (call scram::scram_compute_final "pencil" cfb "r=rOprNGfwEbeRWgbNEkqO,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096"))
+      (if (get no_srv_n ok) (then (ret false)))
+      (if (ne (len (call wire::encode_startup "u\x00options" "db" "app")) 0) (then (ret false)))
+      (if (ne (len (call wire::encode_simple_query "SELECT 1\x00DROP")) 0) (then (ret false)))
+      (if (ne (len (call wire::encode_parse "s\x001" "SELECT 1")) 0) (then (ret false)))
       (ret true)))
 )

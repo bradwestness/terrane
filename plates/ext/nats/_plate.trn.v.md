@@ -10,6 +10,7 @@ message filtering.
 ## Dependencies
 - `std/core` (allow: `pure`)
 - `std/alloc` (allow: `alloc`)
+- `std/crypto` (allow: `alloc, rng`)
 - `std/json` (allow: `alloc`)
 - `std/net` (allow: `alloc, fs, net`)
 - `ext/tls` (allow: `alloc, clock, fs, net, rng`)

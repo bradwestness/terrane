@@ -184,9 +184,13 @@
     (ret bytes)
     (body
       (if (call cur::bytes_eq plugin "caching_sha2_password")
-        (then (ret (call caching_sha2_scramble password nonce))))
+        (then
+          (if (ne (len nonce) 20) (then (ret "")))
+          (ret (call caching_sha2_scramble password nonce))))
       (if (call cur::bytes_eq plugin "mysql_native_password")
-        (then (ret (call mysql_native_scramble password nonce))))
+        (then
+          (if (ne (len nonce) 20) (then (ret "")))
+          (ret (call mysql_native_scramble password nonce))))
       (if (and use_tls (call cur::bytes_eq plugin "mysql_clear_password"))
         (then
           (let_mut b (call sb::str_buf_new 64))

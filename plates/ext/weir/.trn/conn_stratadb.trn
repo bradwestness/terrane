@@ -163,6 +163,41 @@
       (if (not (call jp::validate s)) (then (ret false)))
       (ret (eq (call jp::value_kind s 0 n) jp::JSON_ARRAY))))
 
+  (fn push_prefixed_json_array
+    (params (mut j jb::JsonBuilder) (ref prefix bytes) (ref arr bytes))
+    (eff alloc)
+    (req (and (ge (get j count) 0) (le (get j count) (len (get j data)))
+              (ge (get j need_comma) 0) (le (get j need_comma) 1)
+              (ge (get j depth) 0) (le (get j depth) 64)))
+    (ens (and (ge (get j count) 0) (le (get j count) (len (get j data)))
+              (ge (get j need_comma) 0) (le (get j need_comma) 1)
+              (ge (get j depth) 0) (le (get j depth) 64)))
+    (ret unit)
+    (body
+      (let n (len arr))
+      (let raw_cnt (call jp::array_len arr 0 n))
+      (let cnt (select (lt raw_cnt 0) 0 (select (gt raw_cnt 64) 64 raw_cnt)))
+      (do (call jb::json_begin_array j))
+      (do (call jb::json_str j prefix))
+      (let span (alloc 2))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i cnt)
+                       (ge (get j count) 0) (le (get j count) (len (get j data)))
+                       (ge (get j need_comma) 0) (le (get j need_comma) 1)
+                       (ge (get j depth) 0) (le (get j depth) 64)))
+             (decreases (sub cnt i))
+             (lt i cnt)
+        (let found (call jp::array_get_span arr 0 n i span))
+        (if (eq found 1)
+          (then
+            (let s (load span 0))
+            (let e (load span 1))
+            (if (and (ge s 0) (lt s e) (le e n))
+              (then (do (call jb::json_raw_slice j arr s (sub e s)))))))
+        (set i (add i 1)))
+      (do (call jb::json_end_array j))
+      (ret unit)))
+
   (fn stratadb_build_put_body
     (params (ref cfg StrataDbConnConfig) (ref out_key bytes) (ref out_payload bytes) (ref idem_key bytes))
     (eff alloc)
@@ -173,12 +208,16 @@
       (do (call jb::json_begin_object j))
       (do (call push_ks_field j cfg))
       (do (call jb::json_key j "key"))
+      (let has_pfx (gt (len (get cfg key_prefix)) 0))
       (if (call is_valid_json_array out_key)
-        (then (do (call jb::json_raw j out_key)))
+        (then
+          (if has_pfx
+            (then (do (call push_prefixed_json_array j (get cfg key_prefix) out_key)))
+            (else (do (call jb::json_raw j out_key)))))
         (else
           (let k (select (gt (len out_key) 0) out_key (select (gt (len idem_key) 0) idem_key "event")))
           (do (call jb::json_begin_array j))
-          (if (gt (len (get cfg key_prefix)) 0)
+          (if has_pfx
             (then (do (call jb::json_str j (get cfg key_prefix)))))
           (do (call jb::json_str j k))
           (do (call jb::json_end_array j))))

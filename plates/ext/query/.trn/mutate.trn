@@ -170,8 +170,8 @@
         (set p (select (ge cm 0) (add cm 1) e0)))
       (ret (gt cnt 0))))
 
-  ; Shifts placeholders (`?1`/`$1`/`@p1` -> `:K+1`) in a compiled `ext/cel/sql` WHERE clause
-  ; so it can follow `offset` SET parameters, then rewrites for `dialect`.
+  ; Shifts placeholders (`?1`/`$1`/`@p1`/`{p1:Type}`) in a compiled `ext/cel/sql` WHERE clause
+  ; so it can follow `offset` SET parameters.
   (fn shift_where_sql
     (params (ref where_sql bytes) (val offset i64) (val dialect i64))
     (eff alloc)
@@ -187,8 +187,12 @@
         (if in_s
           (then
             (do (call sb::str_buf_push_u8 b c))
-            (if (eq c 39) (then (set in_s false)))
-            (set i (add i 1)))
+            (if (eq c 39)
+              (then
+                (if (and (lt (add i 1) n) (eq (load_u8 where_sql (add i 1)) 39))
+                  (then (do (call sb::str_buf_push_u8 b 39)) (set i (add i 2)))
+                  (else (set in_s false) (set i (add i 1)))))
+              (else (set i (add i 1)))))
           (else
             (if (eq c 39)
               (then (set in_s true) (do (call sb::str_buf_push_u8 b c)) (set i (add i 1)))
@@ -197,18 +201,22 @@
                 (let is_pg (and (eq dialect sq::DIALECT_POSTGRES) (eq c 36)))
                 (let is_ms (and (and (eq dialect sq::DIALECT_MSSQL) (eq c 64))
                                 (and (lt (add i 1) n) (eq (load_u8 where_sql (add i 1)) 112))))
-                (if (or is_q1 (or is_pg is_ms))
+                (let is_ch (and (and (eq dialect sq::DIALECT_CLICKHOUSE) (eq c 123))
+                                (and (lt (add i 1) n) (eq (load_u8 where_sql (add i 1)) 112))))
+                (if (or is_q1 (or is_pg (or is_ms is_ch)))
                   (then
-                    (let dstart (select is_ms (add i 2) (add i 1)))
+                    (let dstart (select (or is_ms is_ch) (add i 2) (add i 1)))
                     (let dend (select (lt dstart n) (call prs::parse_i64_end where_sql dstart) -1))
-                    (if (gt dend dstart)
+                    (if (and (gt dend dstart)
+                             (or (not is_ch) (and (lt dend n) (eq (load_u8 where_sql dend) 58))))
                       (then
                         (let num (call prs::parse_i64_at where_sql dstart 0))
                         (if (and (ge num 1) (le num 512))
                           (then
                             (if is_q1 (then (do (call sb::str_buf_push_u8 b 63)))
-                              (else (if is_pg (then (do (call sb::str_buf_push_u8 b 36)))
-                                (else (do (call sb::str_buf_push_bytes b "@p"))))))
+                              (elif is_pg (do (call sb::str_buf_push_u8 b 36)))
+                              (elif is_ch (do (call sb::str_buf_push_bytes b "{p")))
+                              (else (do (call sb::str_buf_push_bytes b "@p"))))
                             (do (call sb::str_buf_push_i64 b (add num offset)))
                             (set i dend))
                           (else (do (call sb::str_buf_push_u8 b c)) (set i (add i 1)))))

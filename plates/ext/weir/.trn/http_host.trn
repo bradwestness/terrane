@@ -74,8 +74,9 @@
       (let key0 (call app::req_header_bytes req "x-weir-key"))
       (let key (select (gt (len key0) 0) key0 sig_id))
       (let amt_hdr (call app::req_header_bytes req "x-weir-amount"))
-      (let amt (select (and (gt (len amt_hdr) 0) (call tstr::is_valid_i64 amt_hdr))
-                 (call tstr::parse_i64 amt_hdr) 1))
+      (let amt0 (select (and (gt (len amt_hdr) 0) (call tstr::is_valid_i64 amt_hdr))
+                  (call tstr::parse_i64 amt_hdr) 1))
+      (let amt (select (lt amt0 1) 1 (select (gt amt0 1000) 1000 amt0)))
       (let hdr_b (call sb::str_buf_new 96))
       (if (gt (len tp) 0)
         (then (do (call sb::str_buf_push_bytes hdr_b "traceparent="))
@@ -159,9 +160,9 @@
       (let qs (subslice_bytes tgt (add qp 1) (sub tl (add qp 1))))
       (ret (call kv_param_get qs key))))
 
-  (fn check_admin_auth
-    (params (ref h wh::WeirHost) (ref req app::Request) (mut res app::Response))
-    (eff alloc async net)
+  (fn has_valid_admin_token
+    (params (ref h wh::WeirHost) (ref req app::Request))
+    (eff alloc async)
     (ret bool)
     (body
       (let tok (call wh::weir_host_admin_token h))
@@ -170,7 +171,27 @@
       (if (and (gt (len auth) 7) (call cur::slices_eq auth 0 7 "Bearer " 0 7))
         (then
           (let prov (subslice_bytes auth 7 (sub (len auth) 7)))
-          (if (call enc::ct_eq tok prov) (then (ret true)))))
+          (ret (call enc::ct_eq tok prov))))
+      (ret false)))
+
+  (fn check_admin_auth
+    (params (ref h wh::WeirHost) (ref req app::Request) (mut res app::Response))
+    (eff alloc async net)
+    (ret bool)
+    (body
+      (let tok (call wh::weir_host_admin_token h))
+      (if (eq (len tok) 0)
+        (then
+          ; Reject browser cross-site POST requests even when admin_token is unset (CSRF defense).
+          (if (call app::req_method_is req "POST")
+            (then
+              (let sfs (call app::req_header_bytes req "sec-fetch-site"))
+              (if (call cur::bytes_eq sfs "cross-site")
+                (then
+                  (do (call app::res_json res 403 "{\"ok\":false,\"error\":\"cross_site_forbidden\"}"))
+                  (ret false)))))
+          (ret true)))
+      (if (call has_valid_admin_token h req) (then (ret true)))
       (do (call app::res_json res 401 "{\"ok\":false,\"error\":\"unauthorized\"}"))
       (ret false)))
 
@@ -181,6 +202,7 @@
     (body
       (if (call app::req_is req "GET" "/api/dlq")
         (then
+          (if (not (call check_admin_auth h req res)) (then (ret true)))
           (do (call app::res_json res 200 (call wh::weir_host_dlq_json h 64)))
           (ret true)))
       (if (call app::req_is req "POST" "/api/dlq/replay-all")
@@ -373,10 +395,12 @@
           (ret unit)))
       (if (call app::req_is req "GET" "/api/workers")
         (then
+          (if (not (call check_admin_auth h req res)) (then (ret unit)))
           (do (call app::res_json res 200 (call wh::weir_host_workers_json h)))
           (ret unit)))
       (if (call app::req_is req "GET" "/partials/ops")
         (then
+          (if (not (call check_admin_auth h req res)) (then (ret unit)))
           (let ops (call ui::ui_ops_panel_v2_html (call wh::weir_host_workers_json h) (call wh::weir_host_dlq_json h 32) (call wh::weir_host_dedup_dropped h)))
           (do (call app::res_html res 200 ops))
           (ret unit)))
@@ -414,6 +438,8 @@
             (then (do (call app::res_bytes_slice res 200 "text/event-stream" raw_http body_off body_len)) (ret unit)))
           (if (call app::req_path_is req "/")
             (then
+              (if (not (call has_valid_admin_token h req))
+                (then (do (call app::res_html_slice res 200 raw_http body_off body_len)) (ret unit)))
               (let ops (call ui::ui_ops_panel_v2_html (call wh::weir_host_workers_json h) (call wh::weir_host_dlq_json h 32) (call wh::weir_host_dedup_dropped h)))
               (let dash (call inject_ops_into_dashboard (subslice_bytes raw_http body_off body_len) ops))
               (do (call app::res_html res 200 dash))

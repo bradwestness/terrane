@@ -71,7 +71,8 @@
       (if (eq (call jp::object_find_span src vs ve "S" sp) 1)
         (then
           (let s0 (load sp 0)) (let s1 (load sp 1))
-          (if (and (ge s0 0) (le s0 s1) (le s1 (len src)))
+          (if (and (ge s0 0) (le s0 s1) (le s1 (len src))
+                   (eq (call jp::value_kind src s0 s1) jp::JSON_STRING))
             (then
               (let raw (alloc_bytes (sub s1 s0)))
               (copy_bytes raw 0 src s0 (sub s1 s0))
@@ -83,7 +84,8 @@
           (if (and (ge s0 0) (le s0 s1) (le s1 (len src)))
             (then
               (let num_s (call jp::unescape_string src s0 s1))
-              (if (and (gt (len num_s) 0) (call jp::validate num_s))
+              (if (and (gt (len num_s) 0) (call jp::validate num_s)
+                       (eq (call jp::value_kind num_s 0 (len num_s)) jp::JSON_NUMBER))
                 (then
                   (do (call jb::json_raw out num_s))
                   (ret unit)))))))
@@ -140,6 +142,8 @@
         (set p (call skip_ws item_json ve n))
         (if (and (lt p n) (eq (load_u8 item_json p) 44)) (then (set p (add p 1))))
         (set steps (add steps 1)))
+      (set p (call skip_ws item_json p n))
+      (if (or (ge p n) (ne (load_u8 item_json p) 125)) (then (ret (alloc_bytes 0))))
       (do (call jb::json_end_object out))
       (ret (call jb::json_finish out))))
 

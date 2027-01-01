@@ -60,13 +60,30 @@
       (ret (new DynamoConfig (get cfg endpoint) (get cfg region) (get cfg access_key) (get cfg secret_key)
                 token (get cfg ca_pem) (get cfg timeout_ms)))))
 
+  (fn is_valid_ddb_op
+    (params (ref op bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len op))
+      (if (or (eq n 0) (gt n 64)) (then (ret false)))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 op i))
+        (if (not (or (and (ge c 65) (le c 90)) (and (ge c 97) (le c 122))
+                     (and (ge c 48) (le c 57)) (eq c 95)))
+          (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
   (fn ddb_request
     (params (ref cfg DynamoConfig) (ref op bytes) (ref payload_json bytes))
     (eff alloc clock fs http net rng)
     (ens (or (gt (len op) 0) (not (get result ok))))
     (ret DynamoResult)
     (body
-      (if (eq (len op) 0) (then (ret (call ddb_err 0 "empty DynamoDB operation"))))
+      (if (or (eq (len op) 0) (not (call is_valid_ddb_op op)))
+        (then (ret (call ddb_err 0 "invalid DynamoDB operation"))))
       (if (not (call jp::validate payload_json)) (then (ret (call ddb_err 0 "invalid JSON payload"))))
       (let pu (call cw::parse_url (get cfg endpoint)))
       (if (not (get pu ok)) (then (ret (call ddb_err 0 "invalid DynamoDB endpoint URL"))))
@@ -80,6 +97,7 @@
       (let creds (call sv4::sigv4_creds_with_token (get cfg access_key) (get cfg secret_key)
                        (get cfg session_token) (get cfg region) "dynamodb"))
       (let sig_hdrs (call sv4::sigv4_sign_headers creds amz_date "POST" host_hdr "/" "" target payload_json))
+      (if (eq (len sig_hdrs) 0) (then (ret (call ddb_err 0 "SigV4 signing failed"))))
       (let hdr_sb (call sb::str_buf_new 384))
       (do (call sb::str_buf_push_bytes hdr_sb sig_hdrs))
       (do (call sb::str_buf_push_bytes hdr_sb "\r\nContent-Type: application/x-amz-json-1.0"))

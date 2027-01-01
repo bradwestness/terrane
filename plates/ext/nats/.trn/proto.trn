@@ -117,6 +117,23 @@
       (let _s4 (call sb::str_buf_push_bytes b "\r\n"))
       (ret (call sb::str_buf_finish b))))
 
+  (fn nats_valid_js_name
+    (params (ref s bytes))
+    (eff)
+    (ens (implies (eq (len s) 0) (not result)))
+    (ret bool)
+    (body
+      (let n (len s))
+      (if (or (eq n 0) (gt n 255)) (then (ret false)))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 s i))
+        (if (not (or (and (ge c 65) (le c 90)) (and (ge c 97) (le c 122))
+                     (and (ge c 48) (le c 57)) (eq c 95) (eq c 45)))
+          (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
   (fn format_nats_headers
     (params (ref headers_kv bytes))
     (eff alloc)
@@ -132,8 +149,9 @@
         (let le_ (select (and (gt raw_e pos) (eq (load_u8 headers_kv (sub raw_e 1)) 13)) (sub raw_e 1) raw_e))
         (if (gt le_ pos)
           (then
+            (let has_cr (ge (call cur::index_of_byte headers_kv pos le_ 13) 0))
             (let col (call cur::index_of_byte headers_kv pos le_ 58))
-            (if (gt col pos)
+            (if (and (not has_cr) (gt col pos))
               (then
                 (let _l0 (call sb::str_buf_push_slice hb headers_kv pos (sub le_ pos)))
                 (let _l1 (call sb::str_buf_push_bytes hb "\r\n"))))))
@@ -404,7 +422,7 @@
     (ens (implies (eq (len stream) 0) (eq (len result) 0)))
     (ret bytes)
     (body
-      (if (not (call nats_valid_token stream)) (then (ret "")))
+      (if (not (call nats_valid_js_name stream)) (then (ret "")))
       (let b (call sb::str_buf_new 64))
       (let _p0 (call sb::str_buf_push_bytes b "$JS.API.STREAM.CREATE."))
       (let _p1 (call sb::str_buf_push_bytes b stream))
@@ -432,7 +450,7 @@
     (ens (implies (eq (len stream) 0) (eq (len result) 0)))
     (ret bytes)
     (body
-      (if (or (not (call nats_valid_token stream)) (not (call nats_valid_token durable))) (then (ret "")))
+      (if (or (not (call nats_valid_js_name stream)) (not (call nats_valid_js_name durable))) (then (ret "")))
       (let b (call sb::str_buf_new 96))
       (let _p0 (call sb::str_buf_push_bytes b "$JS.API.CONSUMER.DURABLE.CREATE."))
       (let _p1 (call sb::str_buf_push_bytes b stream))
@@ -446,7 +464,7 @@
     (ens (implies (eq (len stream) 0) (eq (len result) 0)))
     (ret bytes)
     (body
-      (if (or (not (call nats_valid_token stream)) (not (call nats_valid_token durable))) (then (ret "")))
+      (if (or (not (call nats_valid_js_name stream)) (not (call nats_valid_js_name durable))) (then (ret "")))
       (let b (call sb::str_buf_new 96))
       (let _p0 (call sb::str_buf_push_bytes b "$JS.API.CONSUMER.MSG.NEXT."))
       (let _p1 (call sb::str_buf_push_bytes b stream))

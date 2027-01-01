@@ -50,6 +50,9 @@
     (body
       (if (not (get conn ok))
         (then (ret (new MssqlResult false 0 -1 "connection closed" ""))))
+      (let pcnt (call sqld::params_count params_tlv))
+      (if (or (lt pcnt 0) (gt pcnt 128))
+        (then (ret (new MssqlResult false 0 -1 "MSSQL parameter count exceeds 128" ""))))
       (let tx (get conn txn_desc))
       (let rpc (call tds::encode_rpc_sp_executesql sql params_tlv tx))
       (let r (call exec_tds_payload conn tds::TDS_RPC rpc))

@@ -156,6 +156,25 @@
       (if (lt (len out) 2) (then (ret "{}")))
       (ret out)))
 
+  (fn push_prom_escaped
+    (params (mut b sb::StrBuf) (ref s bytes))
+    (eff alloc)
+    (req (and (ge (get b count) 0) (le (get b count) (len (get b data)))))
+    (ens (and (ge (get b count) 0) (le (get b count) (len (get b data)))))
+    (ret unit)
+    (body
+      (let n (len s))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n) (ge (get b count) 0) (le (get b count) (len (get b data)))))
+             (decreases (sub n i)) (lt i n)
+        (let c (load_u8 s i))
+        (if (eq c 92) (then (do (call sb::str_buf_push_bytes b "\\\\")))
+          (elif (eq c 34) (do (call sb::str_buf_push_bytes b "\\\"")))
+          (elif (eq c 10) (do (call sb::str_buf_push_bytes b "\\n")))
+          (elif (ne c 13) (do (call sb::str_buf_push_u8 b c))))
+        (set i (add i 1)))
+      (ret unit)))
+
   (fn push_prom_label_metric
     (params (mut b sb::StrBuf) (ref metric bytes) (ref lkey bytes) (ref lval bytes) (val val_i i64))
     (eff alloc)
@@ -167,7 +186,7 @@
       (do (call sb::str_buf_push_bytes b "{"))
       (do (call sb::str_buf_push_bytes b lkey))
       (do (call sb::str_buf_push_bytes b "=\""))
-      (do (call sb::str_buf_push_bytes b lval))
+      (do (call push_prom_escaped b lval))
       (do (call sb::str_buf_push_bytes b "\"} "))
       (do (call sb::str_buf_push_bytes b (call tstr::format_i64 val_i)))
       (do (call sb::str_buf_push_bytes b "\n"))

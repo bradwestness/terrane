@@ -120,6 +120,38 @@
       (set_field cl ok false)
       (ret unit)))
 
+  (fn is_private_broker_host
+    (params (ref host bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len host))
+      (if (eq n 0) (then (ret true)))
+      (if (or (call cur::bytes_eq host "localhost") (call cur::bytes_eq host "::1")
+              (call cur::bytes_eq host "0.0.0.0") (call cur::bytes_eq host "::"))
+        (then (ret true)))
+      (if (and (ge n 4) (call cur::slices_eq host 0 4 "127." 0 4)) (then (ret true)))
+      (if (and (ge n 3) (call cur::slices_eq host 0 3 "10." 0 3)) (then (ret true)))
+      (if (and (ge n 8) (call cur::slices_eq host 0 8 "169.254." 0 8)) (then (ret true)))
+      (if (and (ge n 8) (call cur::slices_eq host 0 8 "192.168." 0 8)) (then (ret true)))
+      (ret false)))
+
+  (fn is_allowed_broker_redirect
+    (params (ref boot_host bytes) (ref target_host bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len target_host))
+      (if (or (eq n 0) (gt n 255)) (then (ret false)))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 target_host i))
+        (if (or (le c 32) (ge c 127)) (then (ret false)))
+        (set i (add i 1)))
+      (if (and (not (call is_private_broker_host boot_host)) (call is_private_broker_host target_host))
+        (then (ret false)))
+      (ret true)))
+
   (fn kafka_cluster_route_partition
     (params (mut cl KafkaCluster) (ref topic bytes) (val partition i64))
     (eff alloc clock fs net rng)
@@ -136,9 +168,10 @@
           (ret meta)))
       (let h (get meta host))
       (let p (get meta port))
-      (if (or (eq (len h) 0) (lt p 1) (gt p 65535))
+      (if (or (eq (len h) 0) (lt p 1) (gt p 65535)
+              (not (call is_allowed_broker_redirect (get (get cl base_cfg) host) h)))
         (then
-          (set_field cl last_err "invalid advertised leader endpoint")
+          (set_field cl last_err "invalid or disallowed advertised leader endpoint")
           (ret (new wire::KafkaCoordResp false -1 (get meta node_id) h p))))
       (let cur_lc (get cl leader_conn))
       (if (and (call cli::kafka_is_open cur_lc) (eq (get cl leader_port) p) (call cur::bytes_eq (get cl leader_host) h))
@@ -171,9 +204,10 @@
           (ret cr)))
       (let h (get cr host))
       (let p (get cr port))
-      (if (or (eq (len h) 0) (lt p 1) (gt p 65535))
+      (if (or (eq (len h) 0) (lt p 1) (gt p 65535)
+              (not (call is_allowed_broker_redirect (get (get cl base_cfg) host) h)))
         (then
-          (set_field cl last_err "invalid advertised coordinator endpoint")
+          (set_field cl last_err "invalid or disallowed advertised coordinator endpoint")
           (ret (new wire::KafkaCoordResp false -1 (get cr node_id) h p))))
       (let cur_cc (get cl coord_conn))
       (if (and (call cli::kafka_is_open cur_cc) (eq (get cl coord_port) p) (call cur::bytes_eq (get cl coord_host) h))

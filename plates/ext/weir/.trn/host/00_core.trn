@@ -85,13 +85,12 @@
     (ret i64)
     (body
       (let n (len s))
-      (if (or (le n 0) (gt n MAX_STR_BYTES)) (then (ret 0)))
+      (if (or (le n 0) (gt n MAX_STR_BYTES)) (then (ret -1)))
       (let off (host atomic.fetch_add (get h host_hdr) 6 n))
-      (if (or (lt off 0) (ge off MAX_STR_BYTES)) (then (ret 0)))
-      (let lim (select (le n (sub MAX_STR_BYTES off)) n (sub MAX_STR_BYTES off)))
+      (if (or (lt off 0) (gt n (sub MAX_STR_BYTES off))) (then (ret -1)))
       (let_mut i 0)
-      (while (inv (and (ge i 0) (le i lim) (ge off 0) (le (add off lim) MAX_STR_BYTES)))
-             (decreases (sub lim i)) (lt i lim)
+      (while (inv (and (ge i 0) (le i n) (ge off 0) (le (add off n) MAX_STR_BYTES)))
+             (decreases (sub n i)) (lt i n)
         (do (host atomic.store (get h str_words) (add off i) (load_u8 s i)))
         (set i (add i 1)))
       (ret off)))
@@ -238,8 +237,8 @@
         (store et i (load (get eng gate_tsf) i))
         (set i (add i 1)))
       (ret (new WeirHost service_name (call wk::cancel_token_new) g m router sink_dispatch
-             hdr (alloc MAX_STR_BYTES) el eg et (alloc 256) (alloc 384) (alloc 192) (alloc 384)
-             (alloc 1024) (alloc 16384) (alloc 512) (alloc 512) (alloc 512)
+             hdr (alloc 8192) el eg et (alloc 256) (alloc 384) (alloc 192) (alloc 384)
+             (alloc 1024) (alloc 65536) (alloc 512) (alloc 512) (alloc 512)
              (alloc MAX_WORKERS) (alloc 64)))))
 
   (fn weir_host_token

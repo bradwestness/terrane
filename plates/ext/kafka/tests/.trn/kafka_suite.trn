@@ -121,7 +121,7 @@
       (if (not (call cur::bytes_eq oa "n,a=svc,\x01auth=Bearer jwt.tok.sig\x01\x01")) (then (ret false)))
       ; SCRAM-SHA-256 and SCRAM-SHA-512 roundtrip against valid server-first
       (let cfb (call sasl::scram_client_first_bare "alice" "cnonce42"))
-      (let sfirst "r=cnonce42srv99,s=c2FsdDEyMzQ=,i=4")
+      (let sfirst "r=cnonce42srv99,s=c2FsdDEyMzQ=,i=4096")
       (let sf256 (call sasl::scram_compute_final false "secret" cfb sfirst))
       (if (or (not (get sf256 ok)) (eq (len (get sf256 client_final)) 0) (eq (len (get sf256 expected_server_sig_b64)) 0))
         (then (ret false)))
@@ -132,9 +132,11 @@
       (if (or (ne (len (get sf256 expected_server_sig_b64)) 44) (ne (len (get sf512 expected_server_sig_b64)) 88))
         (then (ret false)))
       ; Reject mismatched server nonce prefix
-      (let bad_nonce (call sasl::scram_compute_final true "secret" cfb "r=WRONGsrv99,s=c2FsdDEyMzQ=,i=4"))
+      (let bad_nonce (call sasl::scram_compute_final true "secret" cfb "r=WRONGsrv99,s=c2FsdDEyMzQ=,i=4096"))
       (if (get bad_nonce ok) (then (ret false)))
-      ; Reject 0 iterations
+      ; Reject low (<4096) and 0 iterations
+      (let low_it (call sasl::scram_compute_final false "secret" cfb "r=cnonce42srv99,s=c2FsdDEyMzQ=,i=4"))
+      (if (get low_it ok) (then (ret false)))
       (let bad_it (call sasl::scram_compute_final false "secret" cfb "r=cnonce42srv99,s=c2FsdDEyMzQ=,i=0"))
       (if (get bad_it ok) (then (ret false)))
       (ret true))))

@@ -33,27 +33,52 @@
         (set i (add i 1)))
       (ret true)))
 
+  (fn has_ctl_s3
+    (params (ref s bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len s))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 s i))
+        (if (or (lt c 32) (eq c 127)) (then (ret true)))
+        (set i (add i 1)))
+      (ret false)))
+
   (fn s3_encode_key_path
     (params (ref bucket bytes) (ref key bytes))
     (eff alloc)
     (ret bytes)
     (body
       (if (not (call s3_is_valid_bucket bucket)) (then (ret (alloc_bytes 0))))
+      (let kn (len key))
+      (if (call has_ctl_s3 key) (then (ret (alloc_bytes 0))))
       (let out (call sb::str_buf_new 96))
       (do (call sb::str_buf_push_u8 out 47))
       (do (call sb::str_buf_push_bytes out bucket))
-      (let kn (len key))
       (if (gt kn 0)
         (then
-          (let_mut start 0)
-          (if (eq (load_u8 key 0) 47) (then (set start 1)))
-          (if (lt start kn)
-            (then
-              (let slen (sub kn start))
-              (let trimmed (alloc_bytes slen))
-              (copy_bytes trimmed 0 key start slen)
-              (do (call sb::str_buf_push_u8 out 47))
-              (do (call sb::str_buf_push_bytes out (call sv4::sigv4_uri_encode trimmed false)))))))
+          (let start (select (eq (load_u8 key 0) 47) 1 0))
+          (if (ge start kn) (then (ret (alloc_bytes 0))))
+          (let_mut pos start)
+          (while (inv (and (ge pos start) (le pos kn))) (decreases (sub kn pos)) (lt pos kn)
+            (let sl (call cur::index_of_byte key pos kn 47))
+            (let seg_e (select (ge sl 0) sl kn))
+            (let seg_len (sub seg_e pos))
+            ; Reject empty ("//"), "." and ".." path segments.
+            (if (eq seg_len 0) (then (ret (alloc_bytes 0))))
+            (if (and (eq seg_len 1) (eq (load_u8 key pos) 46)) (then (ret (alloc_bytes 0))))
+            (if (and (eq seg_len 2) (eq (load_u8 key pos) 46) (eq (load_u8 key (add pos 1)) 46))
+              (then (ret (alloc_bytes 0))))
+            (let seg (subslice_bytes key pos seg_len))
+            (do (call sb::str_buf_push_u8 out 47))
+            (do (call sb::str_buf_push_bytes out (call sv4::sigv4_uri_encode seg true)))
+            (if (ge sl 0)
+              (then
+                (if (eq (add sl 1) kn) (then (ret (alloc_bytes 0))))
+                (set pos (add sl 1)))
+              (else (set pos kn))))))
       (ret (call sb::str_buf_finish out))))
 
   (fn s3_list_v2_query
@@ -125,8 +150,11 @@
                 (let k_id (call find_child_elem dom ch "Key"))
                 (if (ge k_id 0)
                   (then
-                    (do (call sb::str_buf_push_bytes out (call xd::xml_text dom k_id)))
-                    (do (call sb::str_buf_push_u8 out 10))))))))
+                    (let kt (call xd::xml_text dom k_id))
+                    (if (not (call has_ctl_s3 kt))
+                      (then
+                        (do (call sb::str_buf_push_bytes out kt))
+                        (do (call sb::str_buf_push_u8 out 10))))))))))
         (set ch (call xd::xml_next_sibling dom ch))
         (set steps (add steps 1)))
       (ret (call sb::str_buf_finish out))))
