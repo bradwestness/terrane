@@ -92,16 +92,16 @@
       (if (lt nid 0) (then (ret "")))
       (if (ge aidx 0)
         (then
-          (if (eq kind 2) (then (ret (call xdoc::xml_attr_ns_uri dom nid aidx))))
-          (let an (call xdoc::xml_attr_name dom nid aidx))
+          (if (eq kind 2) (then (ret (call r_attr_pair dom nid aidx 16))))
+          (let an (call r_attr_pair dom nid aidx 0))
           (if (or (eq kind 0) (gt (len an) 16777216)) (then (ret an)))
           (let col (call cur::index_of_byte an 0 (len an) 58))
           (if (and (ge col 0) (lt (add col 1) (len an)))
             (then (ret (subslice_bytes an (add col 1) (sub (len an) (add col 1))))))
           (ret an)))
-      (if (eq kind 0) (then (ret (call xdoc::xml_name dom nid))))
-      (if (eq kind 1) (then (ret (call xdoc::xml_local_name dom nid))))
-      (ret (call xdoc::xml_ns_uri dom nid))))
+      (if (eq kind 0) (then (ret (call r_name dom nid))))
+      (if (eq kind 1) (then (ret (call r_local_name dom nid))))
+      (ret (call r_ns_uri dom nid))))
 
   (fn eval_str_func
     (params (ref dom bytes) (val ctx_node i64) (ref fname bytes) (ref packed bytes) (val argc i64))
@@ -110,7 +110,7 @@
     (body
       (if (call cur::bytes_eq fname "string")
         (then
-          (if (eq argc 0) (then (ret (call xp_str (call xdoc::xml_text dom ctx_node)))))
+          (if (eq argc 0) (then (ret (call xp_str (call r_item_string_val dom ctx_node -1)))))
           (ret (call xp_str (call xpath_val_to_string dom (call arg_at packed 0))))))
       (if (call cur::bytes_eq fname "concat")
         (then
@@ -159,14 +159,14 @@
         (then
           (let_mut s "")
           (if (eq argc 0)
-            (then (set s (call xdoc::xml_text dom ctx_node)))
+            (then (set s (call r_item_string_val dom ctx_node -1)))
             (else (set s (call xpath_val_to_string dom (call arg_at packed 0)))))
           (ret (call xp_num (len s)))))
       (if (call cur::bytes_eq fname "normalize-space")
         (then
           (let_mut s "")
           (if (eq argc 0)
-            (then (set s (call xdoc::xml_text dom ctx_node)))
+            (then (set s (call r_item_string_val dom ctx_node -1)))
             (else (set s (call xpath_val_to_string dom (call arg_at packed 0)))))
           (ret (call xp_str (call fn_normalize_space s)))))
       (ret "")))
@@ -195,7 +195,7 @@
         (then (ret (call xp_bool (not (call xpath_val_to_bool dom (call arg_at packed 0)))))))
       (if (call cur::bytes_eq fname "number")
         (then
-          (if (eq argc 0) (then (ret (call xp_num (call parse_i64_trimmed (call xdoc::xml_text dom ctx_node))))))
+          (if (eq argc 0) (then (ret (call xp_num (call parse_i64_trimmed (call r_item_string_val dom ctx_node -1))))))
           (ret (call xp_num (call xpath_val_to_i64 dom (call arg_at packed 0))))))
       (if (call cur::bytes_eq fname "sum")
         (then

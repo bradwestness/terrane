@@ -116,7 +116,7 @@
               (let cn (load_u8 expr p_next))
               (set has_step (or (call is_xp_name_start cn) (eq cn 42) (eq cn 46) (eq cn 64)))))
           (if (and (not is_desc) (not has_step))
-            (then (ret (call xp_single_ns (call xdoc::xml_root dom) 0))))
+            (then (ret (call xp_single_ns (call r_root dom) 0))))
           (let first (call parse_one_step dom expr env st (call xp_empty_ns) true is_desc depth))
           (if (eq (call xp_tag first) XP_ERR) (then (ret first)))
           (ret (call eval_path_tail dom expr env st first depth))))

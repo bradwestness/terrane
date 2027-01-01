@@ -130,6 +130,22 @@
         (set i (add i 1)))
       (ret total)))
 
+  (fn ctz64_nonzero
+    (params (val x_in i64))
+    (eff)
+    (ens (and (ge result 0) (le result 63)))
+    (ret i64)
+    (body
+      (let_mut x x_in)
+      (let_mut n 0)
+      (if (eq (band x 4294967295) 0) (then (set n (add n 32)) (set x (shr_u x 32))))
+      (if (eq (band x 65535) 0) (then (set n (add n 16)) (set x (shr_u x 16))))
+      (if (eq (band x 255) 0) (then (set n (add n 8)) (set x (shr_u x 8))))
+      (if (eq (band x 15) 0) (then (set n (add n 4)) (set x (shr_u x 4))))
+      (if (eq (band x 3) 0) (then (set n (add n 2)) (set x (shr_u x 2))))
+      (if (eq (band x 1) 0) (then (set n (add n 1))))
+      (ret n)))
+
   (fn bitset_next_set
     (params (ref bs BitSet) (val from i64))
     (eff)
@@ -154,18 +170,9 @@
         (let shifted (shr_u (load w widx) bit_off))
         (if (ne shifted 0)
           (then
-            (let_mut b bit_off)
-            (let_mut cur shifted)
-            (while
-              (inv (and (ge b bit_off) (le b 64)))
-              (decreases (sub 64 b))
-              (lt b 64)
-              (if (ne (band cur 1) 0)
-                (then
-                  (let candidate (add (mul widx 64) b))
-                  (if (lt candidate nb) (then (ret candidate)) (else (ret -1)))))
-              (set cur (shr_u cur 1))
-              (set b (add b 1)))))
+            (let tz (call ctz64_nonzero shifted))
+            (let candidate (add (mul widx 64) (add bit_off tz)))
+            (if (lt candidate nb) (then (ret candidate)) (else (ret -1)))))
         (set widx (add widx 1))
         (set bit_off 0))
       (ret -1)))

@@ -69,8 +69,24 @@
       (let total_bits (add (mul (sub length 1) 8) hi_bit))
       (ret (new RevBits true src start total_bits))))
 
-  ; Reads `n` bits (`0 <= n <= 24`) moving backwards toward `start` (MSB-first from stream end).
-  ; Returns -1 if fewer than `n` bits remain.
+  ; Constant-shift helpers keep symbolic `int2bv` shifts out of Z3 bit-reader proofs.
+  (fn shr_u_0_7
+    (params (val w i64) (val sh i64))
+    (eff)
+    (req (and (ge sh 0) (le sh 7)))
+    (ret i64)
+    (body
+      (if (eq sh 0) (then (ret w)))
+      (if (eq sh 1) (then (ret (shr_u w 1))))
+      (if (eq sh 2) (then (ret (shr_u w 2))))
+      (if (eq sh 3) (then (ret (shr_u w 3))))
+      (if (eq sh 4) (then (ret (shr_u w 4))))
+      (if (eq sh 5) (then (ret (shr_u w 5))))
+      (if (eq sh 6) (then (ret (shr_u w 6))))
+      (ret (shr_u w 7))))
+
+  ; Reads `n` bits (`0 <= n <= 24`) moving backwards toward `start` (MSB-first from stream end)
+  ; via O(1) 4-byte word load + shift/mask (zero bit-by-bit loop). Returns -1 if fewer than `n` bits remain.
   (fn rev_read_bits
     (params (mut rb RevBits) (val n i64))
     (eff)
@@ -86,21 +102,26 @@
       (let slen (len src))
       (if (or (lt start 0) (gt start slen)) (then (ret -1)))
       (let new_bp (sub bp n))
-      (let_mut acc 0)
-      (let_mut i 0)
-      (while (inv (and (ge i 0) (le i n) (ge acc 0) (le acc 16777215))) (decreases (sub n i)) (lt i n)
-        (let bit_idx (sub (sub bp 1) i))
-        (let byte_off (div bit_idx 8))
-        (let bit_in_b (rem bit_idx 8))
-        (if (or (lt byte_off 0) (ge byte_off (sub slen start))) (then (ret -1)))
-        (let b (load_u8 src (add start byte_off)))
-        (let bit (band (shr_u b bit_in_b) 1))
-        (set acc (band (bor (shl acc 1) bit) 16777215))
-        (set i (add i 1)))
+      (let lo_byte (div new_bp 8))
+      (let hi_byte (div (sub bp 1) 8))
+      (let avail (sub slen start))
+      (if (or (lt lo_byte 0) (ge hi_byte avail)) (then (ret -1)))
+      (let base (add start lo_byte))
+      (let b0 (load_u8 src base))
+      (let_mut b1 0)
+      (if (lt (add lo_byte 1) avail) (then (set b1 (load_u8 src (add base 1)))))
+      (let_mut b2 0)
+      (if (lt (add lo_byte 2) avail) (then (set b2 (load_u8 src (add base 2)))))
+      (let_mut b3 0)
+      (if (lt (add lo_byte 3) avail) (then (set b3 (load_u8 src (add base 3)))))
+      (let word (bor b0 (bor (shl b1 8) (bor (shl b2 16) (shl b3 24)))))
+      (let shifted (call shr_u_0_7 word (rem new_bp 8)))
+      (let mask (sub (call zf::pow2_24 n) 1))
+      (let val_out (band shifted mask))
       (set_field rb bit_pos new_bp)
-      (ret acc)))
+      (ret (select (and (ge val_out 0) (le val_out 16777215)) val_out 0))))
 
-  ; Reads `n` bits (`0 <= n <= 11`) for Huffman lookup, zero-padding past bit_pos==0 (RFC 8878 §4.2.2).
+  ; Reads `n` bits (`1 <= n <= 11`) for Huffman lookup, zero-padding past bit_pos==0 (RFC 8878 §4.2.2) in O(1).
   (fn rev_peek_pad
     (params (ref rb RevBits) (val n i64))
     (eff)
@@ -109,24 +130,36 @@
     (ret i64)
     (body
       (let bp (get rb bit_pos))
+      (if (or (le bp 0) (gt bp 1048576)) (then (ret 0)))
       (let src (get rb src))
       (let start (get rb start))
       (let slen (len src))
-      (if (or (lt bp 0) (gt bp 1048576) (lt start 0) (gt start slen)) (then (ret 0)))
-      (let_mut acc 0)
-      (let_mut i 0)
-      (while (inv (and (ge i 0) (le i n) (ge acc 0) (lt acc 2048))) (decreases (sub n i)) (lt i n)
-        (let bit_idx (sub (sub bp 1) i))
-        (let_mut bit 0)
-        (if (ge bit_idx 0)
-          (then
-            (let byte_off (div bit_idx 8))
-            (let bit_in_b (rem bit_idx 8))
-            (if (and (ge byte_off 0) (lt byte_off (sub slen start)))
-              (then (set bit (band (shr_u (load_u8 src (add start byte_off)) bit_in_b) 1))))))
-        (set acc (band (bor (shl acc 1) bit) 2047))
-        (set i (add i 1)))
-      (ret acc)))
+      (if (or (lt start 0) (gt start slen)) (then (ret 0)))
+      (let avail (sub slen start))
+      (if (ge bp n)
+        (then
+          (let new_bp (sub bp n))
+          (let lo_byte (div new_bp 8))
+          (if (or (lt lo_byte 0) (ge lo_byte avail)) (then (ret 0)))
+          (let base (add start lo_byte))
+          (let b0 (load_u8 src base))
+          (let_mut b1 0)
+          (if (lt (add lo_byte 1) avail) (then (set b1 (load_u8 src (add base 1)))))
+          (let_mut b2 0)
+          (if (lt (add lo_byte 2) avail) (then (set b2 (load_u8 src (add base 2)))))
+          (let word (bor b0 (bor (shl b1 8) (shl b2 16))))
+          (let shifted (call shr_u_0_7 word (rem new_bp 8)))
+          (let mask (sub (call zf::pow2_24 n) 1))
+          (let v (band shifted mask))
+          (ret (select (and (ge v 0) (lt v 2048)) v 0))))
+      ; Fewer than `n` bits left: load low `bp` bits from `src[start..start+2)` and scale by 2^(n - bp).
+      (let_mut b0 0)
+      (if (gt avail 0) (then (set b0 (load_u8 src start))))
+      (let_mut b1 0)
+      (if (gt avail 1) (then (set b1 (load_u8 src (add start 1)))))
+      (let raw (band (bor b0 (shl b1 8)) (sub (call zf::pow2_24 bp) 1)))
+      (let v2 (band (mul raw (call zf::pow2_24 (sub n bp))) 2047))
+      (ret (select (and (ge v2 0) (lt v2 2048)) v2 0))))
 
   
 

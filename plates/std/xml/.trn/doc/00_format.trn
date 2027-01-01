@@ -1,6 +1,7 @@
 ; `std/xml/doc` part 0: `XML1` binary DOM constants, validator, O(1) readers, and parser state.
 (module std/xml/doc
   (use std/core/cursor as cur)
+  (use std/core/hash as hsh)
   (use std/core/parse as prs)
   (use std/alloc/str_buf as sb)
 
