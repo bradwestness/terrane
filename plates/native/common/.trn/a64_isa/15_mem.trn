@@ -72,10 +72,10 @@
     (ret unit)
     (body
       (do (call a64_emit_expr ctx src ast a1 (add depth 1)))
-      (do (call a64_push_x0 ctx))
-      ; Clamp n >= 0: cmp x0,#0; csel x0,xzr,x0,lt
+      ; Clamp n >= 0 BEFORE pushing so slice header [x0+0] never stores negative length
       (do (call a64_insn ctx 4043309087))
       (do (call a64_insn ctx 2592125920))
+      (do (call a64_push_x0 ctx))
       ; Saturate huge counts so lsl/add never wrap past arena bounds (always triggers OOM in __rt_alloc_zero)
       (if is_buf
         (then
