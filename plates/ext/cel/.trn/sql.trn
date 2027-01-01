@@ -121,7 +121,7 @@
       (ret "")))
 
   (fn escape_like_lit
-    (params (ref s bytes) (val pfx_pct bool) (val sfx_pct bool))
+    (params (ref s bytes) (val pfx_pct bool) (val sfx_pct bool) (val escape_lbrack bool))
     (eff alloc)
     (ret bytes)
     (body
@@ -133,7 +133,7 @@
         (decreases (sub n i))
         (lt i n)
         (let c (load_u8 s i))
-        (if (or (eq c 92) (or (eq c 37) (eq c 95)))
+        (if (or (eq c 92) (or (eq c 37) (eq c 95)) (and escape_lbrack (eq c 91)))
           (then (do (call sb::str_buf_push_u8 b 92))))
         (do (call sb::str_buf_push_u8 b c))
         (set i (add i 1)))
@@ -245,16 +245,20 @@
       (if (ne cty COL_TEXT) (then (ret (call set_err st "CEL SQL type mismatch"))))
       (let arg_id (call ca::cel_extra_at ast (call ca::cel_c1 ast nid)))
       (if (ne (call ca::cel_kind ast arg_id) ca::NK_STR) (then (ret (call set_err st "LIKE pattern must be string literal"))))
-      (let pat (call escape_like_lit (call ca::cel_str_val ast arg_id) (or is_ew is_ct) (or is_sw is_ct)))
+      (let pat (call escape_like_lit (call ca::cel_str_val ast arg_id) (or is_ew is_ct) (or is_sw is_ct)
+                     (eq (get st dialect) sq::DIALECT_MSSQL)))
       (if (eq (get st dialect) sq::DIALECT_CASSANDRA)
         (then (ret (call set_err st "CQL WHERE does not support LIKE"))))
       (let qcol (call sq::sql_quote_ident col (get st dialect)))
+      (if (eq (len qcol) 0) (then (ret (call set_err st "invalid SQL column identifier"))))
       (do (call push_sql st qcol))
       (do (call push_sql st " LIKE "))
       (set_field st params (call sq::params_push_text (get st params) pat))
       (if (not (call push_placeholder st)) (then (ret false)))
-      (if (ne (get st dialect) sq::DIALECT_CLICKHOUSE)
-        (then (do (call push_sql st " ESCAPE '\\'"))))
+      (if (eq (get st dialect) sq::DIALECT_MYSQL)
+        (then (do (call push_sql st " ESCAPE '\\\\'")))
+        (elif (ne (get st dialect) sq::DIALECT_CLICKHOUSE)
+          (do (call push_sql st " ESCAPE '\\'"))))
       (ret true)))
 
   (fn compile_node

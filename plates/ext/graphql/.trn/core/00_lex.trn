@@ -1,0 +1,216 @@
+; Bounded GraphQL lexer, balanced token skippers, and JSON response envelopes (`ext/graphql/core`, part 00).
+(module ext/graphql/core
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/json/builder as jb)
+
+  (const DEFAULT_MAX_DEPTH i64 6)
+  (const DEFAULT_MAX_NODES i64 64)
+  (const MAX_DEPTH_HARD i64 16)
+  (const MAX_NODES_HARD i64 256)
+  (const MAX_ARGS_JSON_BYTES i64 65536)
+  (const MAX_VAR_REFS i64 64)
+
+  (struct ParsedGqlQuery
+    (field ok bool)
+    (field error bytes)
+    (field op_kind bytes)
+    (field root_field bytes)
+    (field select_csv bytes)
+    (field wants_typename bool)
+    (field filter_cel bytes)
+    (field order_by bytes)
+    (field limit i64)
+    (field offset i64)
+    (field expand bytes)
+    (field depth i64)
+    (field nodes i64)
+    (field is_introspection bool)
+    (field args_json bytes))
+
+  (struct GqlState
+    (field pos i64)
+    (field max_depth i64)
+    (field max_nodes i64)
+    (field max_seen_depth i64)
+    (field nodes i64)
+    (field var_refs i64)
+    (field filter_cel bytes)
+    (field order_by bytes)
+    (field limit i64)
+    (field offset i64)
+    (field wants_typename bool)
+    (field is_intro bool)
+    (field err bytes)
+    (field args_json bytes))
+
+  (fn is_ident_start (params (val c i64)) (eff) (ret bool)
+    (body (ret (or (or (and (ge c 65) (le c 90)) (and (ge c 97) (le c 122))) (eq c 95)))))
+
+  (fn is_ident_cont (params (val c i64)) (eff) (ret bool)
+    (body (ret (or (call is_ident_start c) (and (ge c 48) (le c 57))))))
+
+  (fn is_hex_c (params (val c i64)) (eff) (ret bool)
+    (body (ret (or (and (ge c 48) (le c 57)) (and (ge c 65) (le c 70)) (and (ge c 97) (le c 102))))))
+
+  (fn set_gql_err (params (mut st GqlState) (ref msg bytes)) (eff) (ret bool)
+    (body (if (eq (len (get st err)) 0) (then (set_field st err msg))) (ret false)))
+
+  (fn clamped_pos (params (val pos i64) (val n i64)) (eff) (req (ge n 0)) (ens (and (ge result 0) (le result n))) (ret i64)
+    (body (ret (select (lt pos 0) 0 (select (gt pos n) n pos)))))
+
+  (fn skip_ws_comm
+    (params (ref src bytes) (val pos i64))
+    (eff)
+    (req (and (ge pos 0) (le pos (len src))))
+    (ens (and (ge result pos) (le result (len src))))
+    (ret i64)
+    (body
+      (let n (len src)) (let_mut p pos)
+      (while (inv (and (ge p pos) (le p n))) (decreases (sub n p)) (lt p n)
+        (let c (load_u8 src p))
+        (if (or (or (eq c 32) (eq c 9)) (or (or (eq c 10) (eq c 13)) (eq c 44)))
+          (then (set p (add p 1)))
+          (else
+            (if (eq c 35)
+              (then
+                (let nl (call cur::index_of_byte src p n 10))
+                (set p (select (ge nl 0) (add nl 1) n)))
+              (else (ret p))))))
+      (ret p)))
+
+  (fn read_ident_end
+    (params (ref src bytes) (val pos i64))
+    (eff)
+    (req (and (ge pos 0) (le pos (len src))))
+    (ens (and (ge result pos) (le result (len src))))
+    (ret i64)
+    (body
+      (let n (len src))
+      (if (or (ge pos n) (not (call is_ident_start (load_u8 src pos)))) (then (ret pos)))
+      (let_mut p (add pos 1))
+      (while (inv (and (ge p pos) (le p n))) (decreases (sub n p)) (lt p n)
+        (if (call is_ident_cont (load_u8 src p)) (then (set p (add p 1))) (else (ret p))))
+      (ret p)))
+
+  ; Strict GraphQL/JSON string literal scanner: rejects raw CTLs (< 0x20) and invalid escape sequences.
+  (fn read_str_end
+    (params (ref src bytes) (val pos i64))
+    (eff)
+    (req (and (ge pos 0) (le pos (len src))))
+    (ens (or (eq result -1) (and (gt result pos) (le result (len src)))))
+    (ret i64)
+    (body
+      (let n (len src))
+      (if (or (ge pos n) (ne (load_u8 src pos) 34)) (then (ret -1)))
+      (let_mut p (add pos 1))
+      (while (inv (and (ge p (add pos 1)) (le p n))) (decreases (sub n p)) (lt p n)
+        (let c (load_u8 src p))
+        (if (eq c 34) (then (ret (add p 1))))
+        (if (eq c 92)
+          (then
+            (if (ge (add p 1) n) (then (ret -1)))
+            (let esc (load_u8 src (add p 1)))
+            (if (eq esc 117)
+              (then
+                (if (gt (add p 5) (sub n 1)) (then (ret -1)))
+                (if (or (not (call is_hex_c (load_u8 src (add p 2))))
+                        (not (call is_hex_c (load_u8 src (add p 3))))
+                        (not (call is_hex_c (load_u8 src (add p 4))))
+                        (not (call is_hex_c (load_u8 src (add p 5)))))
+                  (then (ret -1)))
+                (set p (add p 6)))
+              (else
+                (let ok_e (or (eq esc 34) (eq esc 92) (eq esc 47) (eq esc 98)
+                              (eq esc 102) (eq esc 110) (eq esc 114) (eq esc 116)))
+                (if (not ok_e) (then (ret -1)))
+                (set p (add p 2)))))
+          (else
+            (if (lt c 32) (then (ret -1)))
+            (set p (add p 1)))))
+      (ret -1)))
+
+  ; String- and comment-aware balanced `(...)` skipper; returns index of matching `)` or `-1`.
+  (fn skip_balanced_parens
+    (params (ref src bytes) (val open_pos i64))
+    (eff)
+    (req (and (ge open_pos 0) (le open_pos (len src))))
+    (ens (or (eq result -1) (and (gt result open_pos) (lt result (len src)))))
+    (ret i64)
+    (body
+      (let n (len src))
+      (if (or (ge open_pos n) (ne (load_u8 src open_pos) 40)) (then (ret -1)))
+      (let_mut p (add open_pos 1))
+      (let_mut depth 1)
+      (while (inv (and (ge p (add open_pos 1)) (le p n) (ge depth 1) (le depth 64))) (decreases (sub n p)) (lt p n)
+        (let c (load_u8 src p))
+        (if (eq c 34)
+          (then
+            (let se (call read_str_end src p))
+            (if (lt se 0) (then (ret -1)))
+            (set p se))
+          (elif (eq c 35)
+            (let nl (call cur::index_of_byte src p n 10))
+            (set p (select (ge nl 0) (add nl 1) n)))
+          (elif (eq c 40)
+            (if (ge depth 64) (then (ret -1)))
+            (set depth (add depth 1))
+            (set p (add p 1)))
+          (elif (eq c 41)
+            (if (eq depth 1) (then (ret p)))
+            (set depth (sub depth 1))
+            (set p (add p 1)))
+          (else (set p (add p 1)))))
+      (ret -1)))
+
+  ; Checks whether `item` is already present in comma-separated `csv`.
+  (fn csv_contains
+    (params (ref csv bytes) (ref item bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len csv)) (let il (len item))
+      (if (or (eq n 0) (eq il 0)) (then (ret false)))
+      (let_mut p 0)
+      (while (inv (and (ge p 0) (le p n))) (decreases (sub n p)) (lt p n)
+        (let cm (call cur::index_of_byte csv p n 44))
+        (let e (select (ge cm 0) cm n))
+        (if (and (eq (sub e p) il) (call cur::slices_eq csv p il item 0 il)) (then (ret true)))
+        (set p (select (ge cm 0) (add cm 1) n)))
+      (ret false)))
+
+  (fn gql_ok_json
+    (params (ref root_field bytes) (ref raw_value_json bytes))
+    (eff alloc)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let out (call jb::json_new 256))
+      (do (call jb::json_begin_object out))
+      (do (call jb::json_key out "data"))
+      (do (call jb::json_begin_object out))
+      (do (call jb::json_key out root_field))
+      (if (gt (len raw_value_json) 0)
+        (then (do (call jb::json_raw out raw_value_json)))
+        (else (do (call jb::json_null out))))
+      (do (call jb::json_end_object out))
+      (do (call jb::json_end_object out))
+      (ret (call jb::json_finish out))))
+
+  (fn gql_error_json
+    (params (ref message bytes))
+    (eff alloc)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let out (call jb::json_new 128))
+      (do (call jb::json_begin_object out))
+      (do (call jb::json_key out "errors"))
+      (do (call jb::json_begin_array out))
+      (do (call jb::json_begin_object out))
+      (do (call jb::json_field_str out "message" message))
+      (do (call jb::json_end_object out))
+      (do (call jb::json_end_array out))
+      (do (call jb::json_end_object out))
+      (ret (call jb::json_finish out))))
+)

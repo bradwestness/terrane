@@ -70,6 +70,27 @@
             (set p (add p 1)))))
       (ret -1)))
 
+  (fn is_safe_odata_field_path
+    (params (ref src bytes) (val a0 i64) (val a1 i64))
+    (eff)
+    (req (and (ge a0 0) (le a0 a1) (le a1 (len src))))
+    (ret bool)
+    (body
+      (if (or (ge a0 a1) (not (call is_alpha_c (load_u8 src a0)))) (then (ret false)))
+      (if (eq (load_u8 src (sub a1 1)) 46) (then (ret false)))
+      (let_mut i (add a0 1))
+      (let_mut prev_dot false)
+      (while (inv (and (ge i (add a0 1)) (le i a1))) (decreases (sub a1 i)) (lt i a1)
+        (let c (load_u8 src i))
+        (if (eq c 46)
+          (then
+            (if prev_dot (then (ret false)))
+            (set prev_dot true))
+          (elif (call is_word_c c) (set prev_dot false))
+          (else (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
   ; Translates `contains(col, 'lit')` / `startswith(col, 'lit')` / `endswith(col, 'lit')`.
   ; Returns exclusive end index after `')'`, or `-1` on syntax error.
   (fn emit_odata_str_fn
@@ -85,7 +106,7 @@
       (let cm (call cur::index_of_byte src a0 n 44))
       (if (le cm a0) (then (ret -1)))
       (let a1 (call cur::trim_end src a0 cm))
-      (if (le a1 a0) (then (ret -1)))
+      (if (not (call is_safe_odata_field_path src a0 a1)) (then (ret -1)))
       (do (call sb::str_buf_push_slice out src a0 (sub a1 a0)))
       (do (call sb::str_buf_push_u8 out 46))
       (do (call sb::str_buf_push_bytes out method))
@@ -174,11 +195,37 @@
                       (else (do (call sb::str_buf_push_slice out odata_filter p (sub we p)))))
                     (set p we))))
               (else
+                ; Reject CEL-only punctuation outside string literals (`[]{}?"&|!:\;`)
+                (if (or (eq c 91) (eq c 93) (eq c 123) (eq c 125) (eq c 34) (eq c 63)
+                        (eq c 58) (eq c 38) (eq c 124) (eq c 33) (eq c 92) (eq c 59))
+                  (then (ret (call mk_odata_err "disallowed syntax in OData $filter"))))
+                (if (and (eq c 47) (lt (add p 1) e0) (eq (load_u8 odata_filter (add p 1)) 47))
+                  (then (ret (call mk_odata_err "disallowed comment in OData $filter"))))
                 (do (call sb::str_buf_push_u8 out c))
                 (set p (add p 1)))))))
       (let cel (call sb::str_buf_finish out))
-      (if (not (call ca::cel_is_valid_expr cel))
+      (let parsed (call ca::parse_cel cel))
+      (if (or (lt (len parsed) 2) (ne (load_u8 parsed 0) 0))
         (then (ret (call mk_odata_err "invalid OData $filter expression"))))
+      (let ast (subslice_bytes parsed 1 (sub (len parsed) 1)))
+      (if (not (call ca::cel_validate ast))
+        (then (ret (call mk_odata_err "invalid OData $filter expression"))))
+      ; Reject CEL macros, list/map literals, ternary, index, or non-OData method calls
+      (let nc (call ca::cel_node_count ast))
+      (let_mut ni 0)
+      (while (inv (and (ge ni 0) (le ni nc))) (decreases (sub nc ni)) (lt ni nc)
+        (let nk (call ca::cel_kind ast ni))
+        (if (or (eq nk ca::NK_MACRO) (eq nk ca::NK_LIST) (eq nk ca::NK_MAP)
+                (eq nk ca::NK_TERNARY) (eq nk ca::NK_INDEX))
+          (then (ret (call mk_odata_err "unsupported construct in OData $filter"))))
+        (if (eq nk ca::NK_CALL)
+          (then
+            (let mn (call ca::cel_str_val ast ni))
+            (if (and (not (call cur::bytes_eq mn "contains"))
+                     (not (call cur::bytes_eq mn "startsWith"))
+                     (not (call cur::bytes_eq mn "endsWith")))
+              (then (ret (call mk_odata_err "unsupported function in OData $filter"))))))
+        (set ni (add ni 1)))
       (let res (call sb::str_buf_new 256))
       (do (call sb::str_buf_push_u8 res 0))
       (do (call sb::str_buf_push_bytes res cel))
@@ -207,6 +254,35 @@
       (if (or (le (len compiled) 1) (ne (load_u8 compiled 0) 1)) (then (ret "")))
       (ret (subslice_bytes compiled 1 (sub (len compiled) 1)))))
 
+  (fn sanitize_odata_expand
+    (params (ref raw bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len raw))
+      (if (eq n 0) (then (ret "")))
+      (let out (call sb::str_buf_new 64))
+      (let_mut p 0) (let_mut cnt 0)
+      (while (inv (and (ge p 0) (le p n) (ge cnt 0) (le cnt 8))) (decreases (sub n p)) (and (lt p n) (lt cnt 8))
+        (let cm (call cur::index_of_byte raw p n 44))
+        (let e (select (ge cm 0) cm n))
+        (let a (call cur::trim_start raw p e))
+        (let b (call cur::trim_end raw a e))
+        (if (and (lt a b) (call is_alpha_c (load_u8 raw a)))
+          (then
+            (let_mut ok true)
+            (let_mut k (add a 1))
+            (while (inv (and (ge k (add a 1)) (le k b))) (decreases (sub b k)) (lt k b)
+              (if (not (call is_word_c (load_u8 raw k))) (then (set ok false) (break)))
+              (set k (add k 1)))
+            (if ok
+              (then
+                (if (gt cnt 0) (then (do (call sb::str_buf_push_u8 out 44))))
+                (do (call sb::str_buf_push_slice out raw a (sub b a)))
+                (set cnt (add cnt 1))))))
+        (set p (select (ge cm 0) (add cm 1) n)))
+      (ret (call sb::str_buf_finish out))))
+
   (fn parse_odata_query
     (params (ref entity_set bytes) (ref raw_query bytes) (ref default_select_csv bytes)
             (val default_limit i64) (val max_limit i64))
@@ -228,7 +304,7 @@
       (let top_s (call url::query_get raw_query "$top"))
       (let skip_s (call url::query_get raw_query "$skip"))
       (let cnt_s (call url::query_get raw_query "$count"))
-      (let exp_s (call url::query_get raw_query "$expand"))
+      (let exp_s (call sanitize_odata_expand (call url::query_get raw_query "$expand")))
       (let lim (select (gt (len top_s) 0) (call prs::parse_i64_at top_s 0 0) 0))
       (let off (select (gt (len skip_s) 0) (call prs::parse_i64_at skip_s 0 0) 0))
       (let inc (call cur::bytes_eq_ci cnt_s "true"))

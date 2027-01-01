@@ -46,15 +46,15 @@ Extracts the raw `"variables"` JSON object slice from a GraphQL HTTP POST JSON b
 | "{\"query\":\"{ x }\"}" | "{}" |
 
 ### `gql_handle_meta_route(method: bytes, path: bytes, endpoint: bytes, title: bytes, sdl: bytes, sample_query: bytes, playground_enabled: bool) -> bytes`
-Handles `GET <endpoint>/sdl` (`200 text/plain`) and `GET <endpoint>` (`200 text/html` when
-`playground_enabled == true`, or `404 application/json` when `false`). Returns `""` when the
-request does not match either meta route.
+Handles `GET <endpoint>/sdl` (`200 text/plain` when `playground_enabled == true`, or `404` when
+disabled) and `GET <endpoint>` (`200 text/html` when `playground_enabled == true`, or `404
+application/json` when `false`). Returns `""` when the request does not match either meta route.
 
 | method | path | endpoint | title | sdl | sample_query | playground_enabled | returns |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | "POST" | "/graphql" | "/graphql" | "Shop" | "type Query { id: Int }" | "{ id }" | true | "" |
 | "GET" | "/other" | "/graphql" | "Shop" | "type Query { id: Int }" | "{ id }" | false | "" |
-| "GET" | "/graphql/sdl" | "/graphql" | "Shop" | "x" | "{ id }" | false | b"\xc8\x00\x19\x00text/plain; charset=utf-8\x01\x00\x00\x00x" |
+| "GET" | "/graphql/sdl" | "/graphql" | "Shop" | "x" | "{ id }" | true | b"\xc8\x00\x19\x00text/plain; charset=utf-8\x01\x00\x00\x00x" |
 
 ### `gql_introspection_response(sdl: bytes, allow_introspection: bool) -> bytes`
 Returns a `200 application/json` `__schema` introspection envelope when `allow_introspection == true`,

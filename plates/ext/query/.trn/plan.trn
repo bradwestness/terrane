@@ -12,6 +12,7 @@
 
   (const DEFAULT_LIMIT i64 50)
   (const MAX_LIMIT_HARD i64 1000)
+  (const MAX_OFFSET_HARD i64 100000)
   (const MAX_SELECT_COLS i64 64)
   (const MAX_ORDER_COLS i64 8)
   (const MAX_BATCH_IDS i64 500)
@@ -118,7 +119,8 @@
       (let req_lim (get plan limit))
       (let lim0 (select (gt req_lim 0) req_lim def_lim))
       (let lim (select (le lim0 hard_max) lim0 hard_max))
-      (let off (select (ge (get plan offset) 0) (get plan offset) 0))
+      (let off0 (select (ge (get plan offset) 0) (get plan offset) 0))
+      (let off (select (le off0 MAX_OFFSET_HARD) off0 MAX_OFFSET_HARD))
       (ret (new QueryPlan (get plan resource) (get plan select_csv) (get plan filter_cel)
                           (get plan order_by) lim off (get plan include_count) (get plan expand)))))
 

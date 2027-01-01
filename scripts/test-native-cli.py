@@ -32090,7 +32090,7 @@ Exercises lazy HWM zeroing and returns `0` on success.
             try:
                 base = f"http://127.0.0.1:{port}"
                 st, _, body = http_req(f"{base}/graphql/sdl")
-                assert st == 200 and "type Order" in body, (st, body)
+                assert st == 404, f"prod GraphQL SDL must fail closed, got {st}: {body}"
                 st, _, _ = http_req(f"{base}/graphql")
                 assert st == 404, f"prod GraphQL playground must fail closed, got {st}"
                 st, _, _ = http_req(f"{base}/odata/playground")
@@ -32157,6 +32157,8 @@ Exercises lazy HWM zeroing and returns `0` on success.
             proc2, port2 = start_server(1)
             try:
                 base2 = f"http://127.0.0.1:{port2}"
+                st, _, body = http_req(f"{base2}/graphql/sdl")
+                assert st == 200 and "type Order" in body, (st, body)
                 st, _, body = http_req(f"{base2}/graphql")
                 assert st == 200 and "GraphQL Playground" in body and "<svg" in body, (st, body[:200])
                 st, _, body = http_req(

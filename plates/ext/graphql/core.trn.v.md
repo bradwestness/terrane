@@ -12,6 +12,7 @@ excessive nesting, node count, malformed syntax, or disabled introspection.
 - `std/core` (allow: `pure`)
 - `std/alloc` (allow: `alloc`)
 - `std/json` (allow: `alloc`)
+- `std/cel` (allow: `alloc`)
 - `ext/query` (allow: `alloc`)
 
 ## Constants
