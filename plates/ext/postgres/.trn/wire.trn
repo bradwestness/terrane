@@ -126,11 +126,25 @@
       (store_u8 out 4 4) (store_u8 out 5 210) (store_u8 out 6 22) (store_u8 out 7 47)
       (ret out)))
 
+  (fn has_nul_byte
+    (params (ref s bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len s))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (if (eq (load_u8 s i) 0) (then (ret true)))
+        (set i (add i 1)))
+      (ret false)))
+
   (fn encode_startup
     (params (ref user bytes) (ref database bytes) (ref app_name bytes))
     (eff alloc)
     (ret bytes)
     (body
+      (if (or (call has_nul_byte user) (call has_nul_byte database) (call has_nul_byte app_name))
+        (then (ret (alloc_bytes 0))))
       (let body (call sb::str_buf_new 128))
       (do (call push_i32_be body 196608))
       (do (call sb::str_buf_push_bytes body "user"))
@@ -151,8 +165,9 @@
           (do (call sb::str_buf_push_u8 body 0))))
       (do (call sb::str_buf_push_u8 body 0))
       (let raw (call sb::str_buf_finish body))
-      (let out (call sb::str_buf_new (add (select (le (len raw) 4096) (len raw) 4096) 8)))
-      (let rlen (select (le (len raw) 16777216) (len raw) 16777216))
+      (let rlen (len raw))
+      (if (gt rlen 16777216) (then (ret (alloc_bytes 0))))
+      (let out (call sb::str_buf_new (add (select (le rlen 4096) rlen 4096) 8)))
       (do (call push_i32_be out (add rlen 4)))
       (do (call sb::str_buf_push_bytes out raw))
       (ret (call sb::str_buf_finish out))))
@@ -162,7 +177,8 @@
     (eff alloc)
     (ret bytes)
     (body
-      (let plen (select (le (len payload) 16777216) (len payload) 16777216))
+      (let plen (len payload))
+      (if (gt plen 16777216) (then (ret (alloc_bytes 0))))
       (let out (call sb::str_buf_new (add (select (le plen 4096) plen 4096) 8)))
       (do (call sb::str_buf_push_u8 out tag))
       (do (call push_i32_be out (add plen 4)))
@@ -180,6 +196,7 @@
     (eff alloc)
     (ret bytes)
     (body
+      (if (call has_nul_byte mech) (then (ret (alloc_bytes 0))))
       (let b (call sb::str_buf_new 128))
       (do (call sb::str_buf_push_bytes b mech))
       (do (call sb::str_buf_push_u8 b 0))
@@ -192,6 +209,7 @@
     (eff alloc)
     (ret bytes)
     (body
+      (if (call has_nul_byte sql) (then (ret (alloc_bytes 0))))
       (let b (call sb::str_buf_new 128))
       (do (call sb::str_buf_push_bytes b sql))
       (do (call sb::str_buf_push_u8 b 0))
@@ -202,6 +220,7 @@
     (eff alloc)
     (ret bytes)
     (body
+      (if (or (call has_nul_byte stmt_name) (call has_nul_byte sql)) (then (ret (alloc_bytes 0))))
       (let b (call sb::str_buf_new 160))
       (do (call sb::str_buf_push_bytes b stmt_name))
       (do (call sb::str_buf_push_u8 b 0))
@@ -215,6 +234,7 @@
     (eff alloc)
     (ret bytes)
     (body
+      (if (or (call has_nul_byte portal) (call has_nul_byte stmt_name)) (then (ret (alloc_bytes 0))))
       (let b (call sb::str_buf_new 160))
       (do (call sb::str_buf_push_bytes b portal))
       (do (call sb::str_buf_push_u8 b 0))
@@ -234,6 +254,7 @@
     (eff alloc)
     (ret bytes)
     (body
+      (if (call has_nul_byte name) (then (ret (alloc_bytes 0))))
       (let b (call sb::str_buf_new 64))
       (do (call sb::str_buf_push_u8 b kind_byte))
       (do (call sb::str_buf_push_bytes b name))
@@ -245,6 +266,7 @@
     (eff alloc)
     (ret bytes)
     (body
+      (if (call has_nul_byte portal) (then (ret (alloc_bytes 0))))
       (let b (call sb::str_buf_new 64))
       (do (call sb::str_buf_push_bytes b portal))
       (do (call sb::str_buf_push_u8 b 0))
@@ -277,7 +299,7 @@
     (ens (ge (len result) 7))
     (ret bytes)
     (body
-      (let nlen (select (le (len name) 1024) (len name) 1024))
+      (let nlen (select (call has_nul_byte name) 0 (select (le (len name) 1024) (len name) 1024)))
       (let out (alloc_bytes (add nlen 7)))
       (store_u8 out 0 67)
       (let mlen (add nlen 6))

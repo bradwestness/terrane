@@ -1,5 +1,6 @@
 ; Pure-Terrane Turso / libSQL Hrana-over-HTTP client (`ext/libsql/client`).
 (module ext/libsql/client
+  (use std/core/cursor as cur)
   (use std/alloc/str_buf as sb)
   (use ext/http/client as hc)
   (use ext/sql/driver as sq)
@@ -28,6 +29,125 @@
       (let e (alloc_bytes 0))
       (ret (new LibSqlResult false status e 0 msg))))
 
+  (fn has_ctl_bytes
+    (params (ref s bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len s))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 s i))
+        (if (or (eq c 0) (eq c 10) (eq c 13)) (then (ret true)))
+        (set i (add i 1)))
+      (ret false)))
+
+  (fn is_allowed_endpoint
+    (params (ref ep bytes) (val has_auth bool))
+    (eff)
+    (ens (implies (eq (len ep) 0) (not result)))
+    (ret bool)
+    (body
+      (let n (len ep))
+      (if (or (eq n 0) (call has_ctl_bytes ep)) (then (ret false)))
+      (if (and (ge n 8) (call cur::slices_eq ep 0 8 "https://" 0 8)) (then (ret true)))
+      (if (and (ge n 7) (call cur::slices_eq ep 0 7 "http://" 0 7))
+        (then
+          (if (not has_auth) (then (ret true)))
+          ; Allow http:// with auth_token only for explicit loopback endpoints.
+          (if (and (ge n 16) (call cur::slices_eq ep 7 9 "127.0.0.1" 0 9))
+            (then
+              (if (or (eq n 16) (eq (load_u8 ep 16) 58) (eq (load_u8 ep 16) 47)) (then (ret true)))))
+          (if (and (ge n 16) (call cur::slices_eq ep 7 9 "localhost" 0 9))
+            (then
+              (if (or (eq n 16) (eq (load_u8 ep 16) 58) (eq (load_u8 ep 16) 47)) (then (ret true)))))
+          (if (and (ge n 12) (call cur::slices_eq ep 7 5 "[::1]" 0 5))
+            (then
+              (if (or (eq n 12) (eq (load_u8 ep 12) 58) (eq (load_u8 ep 12) 47)) (then (ret true)))))
+          (ret false)))
+      (ret false)))
+
+  (fn quote_cols_csv_sqlite
+    (params (ref csv bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len csv))
+      (let ts (call cur::trim_start csv 0 n))
+      (let te (call cur::trim_end csv ts n))
+      (if (or (ge ts te) (and (eq (sub te ts) 1) (eq (load_u8 csv ts) 42)))
+        (then (ret "*")))
+      (let out (call sb::str_buf_new 96))
+      (let_mut pos ts)
+      (let_mut cnt 0)
+      (while (inv (and (ge pos ts) (le pos te) (ge cnt 0) (le cnt pos))) (decreases (sub te pos)) (lt pos te)
+        (let cm (call cur::index_of_byte csv pos te 44))
+        (let se (select (ge cm 0) cm te))
+        (let cs (call cur::trim_start csv pos se))
+        (let ce (call cur::trim_end csv cs se))
+        (if (ge cs ce) (then (ret "")))
+        (let q (call sq::sql_quote_ident (subslice_bytes csv cs (sub ce cs)) sq::DIALECT_SQLITE))
+        (if (eq (len q) 0) (then (ret "")))
+        (if (gt cnt 0) (then (do (call sb::str_buf_push_bytes out ", "))))
+        (do (call sb::str_buf_push_bytes out q))
+        (set cnt (add cnt 1))
+        (set pos (select (ge cm 0) (add cm 1) te)))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn dir_eq_ci
+    (params (ref s bytes) (val off i64) (val slen i64) (ref lit bytes))
+    (eff)
+    (req (and (ge off 0) (ge slen 0) (le off (len s)) (le slen (sub (len s) off))))
+    (ret bool)
+    (body
+      (if (ne slen (len lit)) (then (ret false)))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i slen))) (decreases (sub slen i)) (lt i slen)
+        (let c0 (load_u8 s (add off i)))
+        (let c (select (and (ge c0 97) (le c0 122)) (sub c0 32) c0))
+        (if (ne c (load_u8 lit i)) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  (fn quote_order_by_sqlite
+    (params (ref ob bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len ob))
+      (let ts (call cur::trim_start ob 0 n))
+      (let te (call cur::trim_end ob ts n))
+      (if (ge ts te) (then (ret "")))
+      (let out (call sb::str_buf_new 64))
+      (let_mut pos ts)
+      (let_mut cnt 0)
+      (while (inv (and (ge pos ts) (le pos te) (ge cnt 0) (le cnt pos))) (decreases (sub te pos)) (lt pos te)
+        (let cm (call cur::index_of_byte ob pos te 44))
+        (let se (select (ge cm 0) cm te))
+        (let is_ (call cur::trim_start ob pos se))
+        (let ie (call cur::trim_end ob is_ se))
+        (if (ge is_ ie) (then (ret "")))
+        (let sp (call cur::index_of_byte ob is_ ie 32))
+        (let ce (select (ge sp 0) sp ie))
+        (let q (call sq::sql_quote_ident (subslice_bytes ob is_ (sub ce is_)) sq::DIALECT_SQLITE))
+        (if (eq (len q) 0) (then (ret "")))
+        (let_mut dir_s "")
+        (if (ge sp 0)
+          (then
+            (let ds (call cur::trim_start ob (add sp 1) ie))
+            (let dl (sub ie ds))
+            (if (call dir_eq_ci ob ds dl "ASC")
+              (then (set dir_s " ASC"))
+              (elif (call dir_eq_ci ob ds dl "DESC")
+                (set dir_s " DESC"))
+              (else (ret "")))))
+        (if (gt cnt 0) (then (do (call sb::str_buf_push_bytes out ", "))))
+        (do (call sb::str_buf_push_bytes out q))
+        (if (gt (len dir_s) 0) (then (do (call sb::str_buf_push_bytes out dir_s))))
+        (set cnt (add cnt 1))
+        (set pos (select (ge cm 0) (add cm 1) te)))
+      (ret (call sb::str_buf_finish out))))
+
   (fn libsql_config_default
     (params (ref endpoint bytes) (ref auth_token bytes))
     (eff alloc)
@@ -46,7 +166,7 @@
       (ret (new LibSqlConfig (get cfg endpoint) (get cfg auth_token) ca_pem (get cfg timeout_ms)))))
 
   (fn mk_http_client
-    (params (ref cfg LibSqlConfig))
+    (params (ref cfg LibSqlConfig) (val attach_auth bool))
     (eff alloc)
     (ret hc::HttpClient)
     (body
@@ -55,7 +175,7 @@
       (let c2 (call hc::client_with_ca_pem c1 (get cfg ca_pem)))
       (let c3 (call hc::client_with_http2 c2 false))
       (let c4 (call hc::client_with_retry c3 1 50 200 false))
-      (if (gt (len (get cfg auth_token)) 0)
+      (if (and attach_auth (gt (len (get cfg auth_token)) 0))
         (then (ret (call hc::client_with_bearer c4 (get cfg auth_token)))))
       (ret c4)))
 
@@ -65,8 +185,8 @@
     (ens (or (gt (len (get cfg endpoint)) 0) (not result)))
     (ret bool)
     (body
-      (if (eq (len (get cfg endpoint)) 0) (then (ret false)))
-      (let c (call mk_http_client cfg))
+      (if (not (call is_allowed_endpoint (get cfg endpoint) false)) (then (ret false)))
+      (let c (call mk_http_client cfg false))
       (let r (call hc::client_send c "GET" "/health" "" ""))
       (ret (and (get r ok) (eq (get r status) 200)))))
 
@@ -78,10 +198,15 @@
     (body
       (if (or (eq (len sql) 0) (eq (len (get cfg endpoint)) 0))
         (then (ret (call ls_err 0 "empty SQL or libSQL endpoint"))))
+      (let has_auth (gt (len (get cfg auth_token)) 0))
+      (if (not (call is_allowed_endpoint (get cfg endpoint) has_auth))
+        (then (ret (call ls_err 0 "libSQL endpoint must use https:// when auth_token is configured"))))
+      (if (and has_auth (call has_ctl_bytes (get cfg auth_token)))
+        (then (ret (call ls_err 0 "invalid control byte in libSQL auth_token"))))
       (let sql_norm (call sq::rewrite_placeholders sql sq::DIALECT_SQLITE))
       (let req_body (call hr::libsql_encode_pipeline_req sql_norm params_tlv))
       (if (eq (len req_body) 0) (then (ret (call ls_err 0 "failed to encode Hrana request"))))
-      (let c (call mk_http_client cfg))
+      (let c (call mk_http_client cfg true))
       (let res (call hc::client_send c "POST" "/v2/pipeline" "Content-Type: application/json\r\nAccept: application/json" req_body))
       (if (not (get res ok)) (then (ret (call ls_err (get res status) (get res err_msg)))))
       (let st (get res status))
@@ -119,12 +244,18 @@
         (then (ret (call ls_err 0 "empty table or CEL expression"))))
       (let qtbl (call sq::sql_quote_ident table sq::DIALECT_SQLITE))
       (if (eq (len qtbl) 0) (then (ret (call ls_err 0 "invalid table identifier"))))
+      (let cols (call quote_cols_csv_sqlite columns_csv))
+      (if (eq (len cols) 0) (then (ret (call ls_err 0 "invalid column list"))))
+      (let_mut qob "")
+      (if (gt (len order_by) 0)
+        (then
+          (set qob (call quote_order_by_sqlite order_by))
+          (if (eq (len qob) 0) (then (ret (call ls_err 0 "invalid ORDER BY clause"))))))
       (let comp (call csql::compile_where cel_expr schema_cols sq::DIALECT_SQLITE))
       (if (not (call csql::where_is_ok comp))
         (then (ret (call ls_err 0 (call csql::where_error comp)))))
       (let where_sql (call csql::where_sql comp))
       (let params_tlv (call csql::where_params comp))
-      (let cols (select (gt (len columns_csv) 0) columns_csv "*"))
       (let q (call sb::str_buf_new 192))
       (do (call sb::str_buf_push_bytes q "SELECT "))
       (do (call sb::str_buf_push_bytes q cols))
@@ -132,10 +263,10 @@
       (do (call sb::str_buf_push_bytes q qtbl))
       (do (call sb::str_buf_push_bytes q " WHERE "))
       (do (call sb::str_buf_push_bytes q where_sql))
-      (if (gt (len order_by) 0)
+      (if (gt (len qob) 0)
         (then
           (do (call sb::str_buf_push_bytes q " ORDER BY "))
-          (do (call sb::str_buf_push_bytes q order_by))))
+          (do (call sb::str_buf_push_bytes q qob))))
       (if (gt limit 0)
         (then
           (do (call sb::str_buf_push_bytes q " LIMIT "))

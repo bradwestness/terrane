@@ -158,7 +158,8 @@
       (let off0 (get conn rx_off))
       (let off (select (and (ge off0 0) (le off0 blen)) off0 blen))
       (let rem (sub blen off))
-      (if (gt clen (sub 33554432 rem)) (then (ret unit)))
+      (if (gt clen (sub 33554432 rem))
+        (then (set_field conn ok false) (set_field conn last_err "PostgreSQL RX buffer overflow") (ret unit)))
       (if (le clen (sub cap blen))
         (then
           (copy_bytes buf blen chunk 0 clen)
@@ -197,7 +198,8 @@
       (let off0 (get conn rx_off))
       (let off (select (and (ge off0 0) (le off0 blen)) off0 blen))
       (let rem (sub blen off))
-      (if (gt clen (sub 33554432 rem)) (then (ret unit)))
+      (if (gt clen (sub 33554432 rem))
+        (then (set_field conn ok false) (set_field conn last_err "PostgreSQL RX buffer overflow") (ret unit)))
       (if (le clen (sub cap blen))
         (then
           (copy_bytes buf blen tmp 0 clen)
@@ -358,15 +360,27 @@
       (ret unit)))
 
   (fn handle_auth_msg
-    (params (mut conn PgConn) (ref body bytes) (ref password bytes) (mut cfb_box bytes) (mut sv_box bytes))
+    (params (mut conn PgConn) (ref body bytes) (ref password bytes) (mut cfb_box bytes) (mut sv_box bytes) (val scram_state i64))
     (eff alloc net rng)
     (ret i64)
     (body
       (if (lt (len body) 4) (then (ret -1)))
       (let code (call read_be32 body 0))
-      (if (eq code 0) (then (ret 1)))
+      (if (eq code 0)
+        (then
+          ; Reject AuthenticationOk while a SCRAM-SHA-256 exchange is incomplete/unverified.
+          (if (or (eq scram_state 1) (eq scram_state 2))
+            (then
+              (set_field conn last_err "SCRAM-SHA-256 server signature missing before AuthenticationOk")
+              (ret -1)))
+          (ret 1)))
       (if (eq code 3)
         (then
+          (if (not (get conn use_tls))
+            (then
+              (set_field conn last_err "refusing cleartext password authentication without TLS")
+              (ret -1)))
+          (if (ne scram_state 0) (then (set_field conn last_err "unexpected cleartext auth during SCRAM") (ret -1)))
           (let pw (call sb::str_buf_new 64))
           (do (call sb::str_buf_push_bytes pw password))
           (do (call sb::str_buf_push_u8 pw 0))
@@ -375,6 +389,7 @@
           (ret 0)))
       (if (eq code 10)
         (then
+          (if (ne scram_state 0) (then (set_field conn last_err "duplicate SASL init") (ret -1)))
           (if (lt (call cur::index_of_slice body 4 "SCRAM-SHA-256") 0)
             (then
               (set_field conn last_err "server does not offer SCRAM-SHA-256")
@@ -385,11 +400,13 @@
           (let n_cfb (select (le (len cfb) (len cfb_box)) (len cfb) (len cfb_box)))
           (if (gt n_cfb 0) (then (copy_bytes cfb_box 0 cfb 0 n_cfb)))
           (if (lt n_cfb (len cfb_box)) (then (store_u8 cfb_box n_cfb 0)))
-          (if (not (call transport_write conn (call wire::encode_sasl_initial "SCRAM-SHA-256" cfm)))
-            (then (ret -1)))
-          (ret 0)))
+          (let frame (call wire::encode_sasl_initial "SCRAM-SHA-256" cfm))
+          (if (eq (len frame) 0) (then (ret -1)))
+          (if (not (call transport_write conn frame)) (then (ret -1)))
+          (ret 10)))
       (if (eq code 11)
         (then
+          (if (ne scram_state 1) (then (set_field conn last_err "unexpected SASLContinue") (ret -1)))
           (let z0 (call cur::index_of_byte cfb_box 0 (len cfb_box) 0))
           (let cfb_len (select (ge z0 0) z0 (len cfb_box)))
           (let cfb (subslice_bytes cfb_box 0 cfb_len))
@@ -403,11 +420,13 @@
           (let n_sv (select (le (len sv) (len sv_box)) (len sv) (len sv_box)))
           (if (gt n_sv 0) (then (copy_bytes sv_box 0 sv 0 n_sv)))
           (if (lt n_sv (len sv_box)) (then (store_u8 sv_box n_sv 0)))
-          (if (not (call transport_write conn (call wire::encode_password_msg (get fin client_final))))
-            (then (ret -1)))
-          (ret 0)))
+          (let frame (call wire::encode_password_msg (get fin client_final)))
+          (if (eq (len frame) 0) (then (ret -1)))
+          (if (not (call transport_write conn frame)) (then (ret -1)))
+          (ret 11)))
       (if (eq code 12)
         (then
+          (if (ne scram_state 2) (then (set_field conn last_err "unexpected SASLFinal") (ret -1)))
           (let z1 (call cur::index_of_byte sv_box 0 (len sv_box) 0))
           (let sv_len (select (ge z1 0) z1 (len sv_box)))
           (let exp_sv (subslice_bytes sv_box 0 sv_len))
@@ -416,7 +435,7 @@
             (then
               (set_field conn last_err "SCRAM-SHA-256 server signature mismatch")
               (ret -1)))
-          (ret 0)))
+          (ret 12)))
       (set_field conn last_err "unsupported PostgreSQL auth method")
       (ret -1)))
 
@@ -427,6 +446,9 @@
     (body
       (let dt (call dummy_tls))
       (let_mut conn (call mk_pg_conn false false -1 dt))
+      (let startup (call wire::encode_startup (get cfg user) (get cfg database) "terrane-pg"))
+      (if (eq (len startup) 0)
+        (then (set_field conn last_err "invalid startup parameters") (ret conn)))
       (let fd (call tcp::connect_timeout (get cfg host) (get cfg port) (get cfg timeout_ms)))
       (if (lt fd 0)
         (then (set_field conn last_err "TCP connect failed") (ret conn)))
@@ -440,21 +462,27 @@
           (let ans (call tcp::read fd 1))
           (if (eq (len ans) 0)
             (then (do (call tcp::close fd)) (set_field conn last_err "SSLRequest EOF") (ret conn)))
-          (if (eq (load_u8 ans 0) 83)
+          (let rb (load_u8 ans 0))
+          (if (eq rb 83)
             (then
               (set tconn (call tls::tls_handshake_client fd (get cfg host) (get cfg tls_cfg)))
               (if (not (call tls::tls_is_open tconn))
-                (then (set_field conn last_err "PostgreSQL TLS 1.3 handshake failed") (ret conn)))
+                (then (do (call tcp::close fd)) (set_field conn last_err "PostgreSQL TLS 1.3 handshake failed") (ret conn)))
               (set use_tls true))
+            (elif (eq rb 78)
+              (if (ne (get cfg ssl_mode) SSL_PREFER)
+                (then (do (call tcp::close fd)) (set_field conn last_err "server refused SSL") (ret conn))))
             (else
-              (if (eq (get cfg ssl_mode) SSL_REQUIRE)
-                (then (do (call tcp::close fd)) (set_field conn last_err "server refused SSL") (ret conn)))))))
+              (do (call tcp::close fd))
+              (set_field conn last_err "invalid SSLRequest response byte")
+              (ret conn)))))
       (set conn (call mk_pg_conn true use_tls (select use_tls -1 fd) tconn))
-      (let startup (call wire::encode_startup (get cfg user) (get cfg database) "terrane-pg"))
       (if (not (call transport_write conn startup))
         (then (do (call pg_close conn)) (set_field conn last_err "startup write failed") (ret conn)))
       (let cfb_box (alloc_bytes 128))
       (let sv_box (alloc_bytes 128))
+      (let_mut scram_state 0)
+      (let_mut auth_ok false)
       (let_mut step 0)
       (while (inv (and (ge step 0) (le step 256))) (decreases (sub 256 step)) (lt step 256)
         (let m (call read_msg conn))
@@ -463,8 +491,12 @@
         (let tag (get m tag))
         (if (eq tag 82)
           (then
-            (let ar (call handle_auth_msg conn (get m body) (get cfg password) cfb_box sv_box))
-            (if (lt ar 0) (then (do (call pg_close conn)) (ret conn)))))
+            (let ar (call handle_auth_msg conn (get m body) (get cfg password) cfb_box sv_box scram_state))
+            (if (lt ar 0) (then (do (call pg_close conn)) (ret conn)))
+            (if (eq ar 1) (then (set auth_ok true)))
+            (if (eq ar 10) (then (set scram_state 1)))
+            (if (eq ar 11) (then (set scram_state 2)))
+            (if (eq ar 12) (then (set scram_state 3)))))
         (if (eq tag 69)
           (then
             (let em (call wire::parse_error_message (get m body)))
@@ -473,6 +505,11 @@
             (ret conn)))
         (if (eq tag 90)
           (then
+            (if (or (not auth_ok) (eq scram_state 1) (eq scram_state 2))
+              (then
+                (do (call pg_close conn))
+                (set_field conn last_err "ReadyForQuery received before authentication completed")
+                (ret conn)))
             (if (ge (len (get m body)) 1) (then (set_field conn tx_status (load_u8 (get m body) 0))))
             (ret conn)))
         (set step (add step 1)))

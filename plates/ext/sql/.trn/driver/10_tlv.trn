@@ -1,0 +1,190 @@
+; Typed parameter-list TLV helpers (`ext/sql/driver`).
+(module ext/sql/driver
+
+  ; --- Typed parameter-list TLV (`[u32_le count][tag u8, payload...]*`) ---
+  (fn rd_u32
+    (params (ref b bytes) (val off i64))
+    (eff)
+    (req (and (ge off 0) (ge (len b) 4) (le off (sub (len b) 4))))
+    (ens (and (ge result 0) (le result 4294967295)))
+    (ret i64)
+    (body
+      (let b0 (load_u8 b off))
+      (let b1 (load_u8 b (add off 1)))
+      (let b2 (load_u8 b (add off 2)))
+      (let b3 (load_u8 b (add off 3)))
+      (ret (bor b0 (bor (shl b1 8) (bor (shl b2 16) (shl b3 24)))))))
+
+  (fn rd_i64
+    (params (ref b bytes) (val off i64))
+    (eff)
+    (req (and (ge off 0) (ge (len b) 8) (le off (sub (len b) 8))))
+    (ret i64)
+    (body
+      (let lo (call rd_u32 b off))
+      (let hi (call rd_u32 b (add off 4)))
+      (ret (bor lo (shl hi 32)))))
+
+  (fn params_new
+    (params)
+    (eff alloc)
+    (ens (eq (len result) 4))
+    (ret bytes)
+    (body (ret (alloc_bytes 4))))
+
+  (fn params_count
+    (params (ref plist bytes))
+    (eff)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (if (lt (len plist) 4) (then (ret 0)))
+      (ret (call rd_u32 plist 0))))
+
+  (fn plist_clone_inc
+    (params (ref plist bytes) (val extra i64))
+    (eff alloc)
+    (req (and (ge extra 1) (le extra 1048576)))
+    (ens (and (ge (get result count) 4) (le (get result count) (len (get result data)))))
+    (ret sb::StrBuf)
+    (body
+      (let pn (len plist))
+      (let_mut cnt0 0)
+      (if (ge pn 4) (then (set cnt0 (call rd_u32 plist 0))))
+      (let cnt (select (lt cnt0 1000000) (add cnt0 1) 1000000))
+      (let cap0 (add (select (le pn 65000) pn 4096) (select (le extra 4096) extra 4096)))
+      (let cap (select (le cap0 65536) cap0 65536))
+      (let out (call sb::str_buf_new cap))
+      (do (call sb::str_buf_push_u32_le out cnt))
+      (if (gt pn 4) (then (do (call sb::str_buf_push_slice out plist 4 (sub pn 4)))))
+      (ret out)))
+
+  (fn params_push_null
+    (params (ref plist bytes))
+    (eff alloc)
+    (ens (ge (len result) 5))
+    (ret bytes)
+    (body
+      (let out (call plist_clone_inc plist 1))
+      (do (call sb::str_buf_push_u8 out PARAM_NULL))
+      (let res (call sb::str_buf_finish out))
+      (if (lt (len res) 5) (then (ret (alloc_bytes 5))))
+      (ret res)))
+
+  (fn params_push_int
+    (params (ref plist bytes) (val val i64))
+    (eff alloc)
+    (ens (ge (len result) 13))
+    (ret bytes)
+    (body
+      (let out (call plist_clone_inc plist 9))
+      (do (call sb::str_buf_push_u8 out PARAM_INT))
+      (do (call sb::str_buf_push_u32_le out (band val 4294967295)))
+      (do (call sb::str_buf_push_u32_le out (band (shr_u val 32) 4294967295)))
+      (let res (call sb::str_buf_finish out))
+      (if (lt (len res) 13) (then (ret (alloc_bytes 13))))
+      (ret res)))
+
+  (fn params_push_bool
+    (params (ref plist bytes) (val val bool))
+    (eff alloc)
+    (ens (ge (len result) 6))
+    (ret bytes)
+    (body
+      (let out (call plist_clone_inc plist 2))
+      (do (call sb::str_buf_push_u8 out PARAM_BOOL))
+      (do (call sb::str_buf_push_u8 out (select val 1 0)))
+      (let res (call sb::str_buf_finish out))
+      (if (lt (len res) 6) (then (ret (alloc_bytes 6))))
+      (ret res)))
+
+  (fn params_push_text
+    (params (ref plist bytes) (ref val bytes))
+    (eff alloc)
+    (ens (ge (len result) 9))
+    (ret bytes)
+    (body
+      (let vn (len val))
+      (let clamped (select (le vn 1048570) vn 1048570))
+      (let out (call plist_clone_inc plist (add clamped 5)))
+      (do (call sb::str_buf_push_u8 out PARAM_TEXT))
+      (do (call sb::str_buf_push_u32_le out clamped))
+      (if (gt clamped 0) (then (do (call sb::str_buf_push_slice out val 0 clamped))))
+      (let res (call sb::str_buf_finish out))
+      (if (lt (len res) 9) (then (ret (alloc_bytes 9))))
+      (ret res)))
+
+  ; Seeks to byte offset of 0-based param `idx` in `plist`, returning `-1` if out of bounds.
+  (fn param_offset_at
+    (params (ref plist bytes) (val idx i64))
+    (eff)
+    (ens (and (ge result -1) (lt result (len plist))))
+    (ret i64)
+    (body
+      (let n (len plist))
+      (if (or (lt n 4) (lt idx 0)) (then (ret -1)))
+      (let cnt (call rd_u32 plist 0))
+      (if (ge idx cnt) (then (ret -1)))
+      (let_mut p 4)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i idx) (ge p 4) (le p n))) (decreases (sub idx i)) (and (lt i idx) (lt p n))
+        (let tag (load_u8 plist p))
+        (set p (add p 1))
+        (if (eq tag PARAM_NULL)
+          (then (set p p))
+          (elif (eq tag PARAM_INT)
+            (if (gt 8 (sub n p)) (then (ret -1)))
+            (set p (add p 8)))
+          (elif (eq tag PARAM_BOOL)
+            (if (gt 1 (sub n p)) (then (ret -1)))
+            (set p (add p 1)))
+          (elif (eq tag PARAM_TEXT)
+            (if (gt 4 (sub n p)) (then (ret -1)))
+            (let sl (call rd_u32 plist p))
+            (set p (add p 4))
+            (if (gt sl (sub n p)) (then (ret -1)))
+            (set p (add p sl)))
+          (else (ret -1)))
+        (set i (add i 1)))
+      (if (or (ne i idx) (ge p n)) (then (ret -1)))
+      (ret p)))
+
+  (fn params_kind_at
+    (params (ref plist bytes) (val idx i64))
+    (eff)
+    (ens (and (ge result -1) (le result 3)))
+    (ret i64)
+    (body
+      (let p (call param_offset_at plist idx))
+      (if (lt p 0) (then (ret -1)))
+      (let t (load_u8 plist p))
+      (if (gt t 3) (then (ret -1)))
+      (ret t)))
+
+  (fn params_int_at
+    (params (ref plist bytes) (val idx i64))
+    (eff)
+    (ret i64)
+    (body
+      (let p (call param_offset_at plist idx))
+      (if (lt p 0) (then (ret 0)))
+      (let n (len plist))
+      (let t (load_u8 plist p))
+      (if (and (eq t PARAM_INT) (ge (sub n p) 9)) (then (ret (call rd_i64 plist (add p 1)))))
+      (if (and (eq t PARAM_BOOL) (ge (sub n p) 2)) (then (ret (load_u8 plist (add p 1)))))
+      (ret 0)))
+
+  (fn params_text_at
+    (params (ref plist bytes) (val idx i64))
+    (eff)
+    (ret bytes)
+    (body
+      (let p (call param_offset_at plist idx))
+      (if (lt p 0) (then (ret "")))
+      (let n (len plist))
+      (if (or (ne (load_u8 plist p) PARAM_TEXT) (lt (sub n p) 5)) (then (ret "")))
+      (let sl (call rd_u32 plist (add p 1)))
+      (let s0 (add p 5))
+      (if (gt sl (sub n s0)) (then (ret "")))
+      (ret (subslice_bytes plist s0 sl))))
+)
