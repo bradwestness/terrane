@@ -368,8 +368,10 @@
       (let err (call rd_i16_be resp (add p2 4)))
       (let hw (call rd_i64_be resp (add p2 6)))
       (let ab_cnt (call rd_i32_be resp (add p2 30)))
+      (if (or (lt ab_cnt -1) (gt ab_cnt 1024))
+        (then (ret (new KafkaFetchResp false -1 hw ""))))
       (let_mut rec_off (add p2 34))
-      (if (and (gt ab_cnt 0) (le ab_cnt 1024))
+      (if (gt ab_cnt 0)
         (then
           (let skip (mul ab_cnt 16))
           (if (gt skip (sub n rec_off)) (then (ret (new KafkaFetchResp false -1 hw ""))))

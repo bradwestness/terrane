@@ -17917,7 +17917,7 @@ class NativeCliSuite:
                                     parts = dict(kv.split("=", 1) for kv in cfb.split(","))
                                     assert parts["n"] == "alice"
                                     salt = b"kafkasalt1234567"
-                                    iters = 16
+                                    iters = 4096
                                     full_nonce = parts["r"] + "srvnonce99"
                                     sfirst = f"r={full_nonce},s={base64.b64encode(salt).decode()},i={iters}"
                                     scram_state = {"cfb": cfb, "sfirst": sfirst, "salt": salt, "iters": iters, "nonce": full_nonce}

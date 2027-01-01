@@ -135,6 +135,11 @@
             (set_field conn last_err "connection closed")
             (ret (new resp::RespVal false resp::RESP_INVALID 0 false "connection closed" "" 0 0))))
         (let rem (sub blen off))
+        (if (gt (len chunk) (sub 16778240 rem))
+          (then
+            (set_field conn ok false)
+            (set_field conn last_err "RESP frame exceeds 16 MiB limit")
+            (ret (new resp::RespVal false resp::RESP_INVALID 0 false "RESP frame exceeds 16 MiB limit" "" 0 0))))
         (let init_cap (select (le rem 32768) (add rem 4096) 32768))
         (let nb (call sb::str_buf_new init_cap))
         (if (gt rem 0) (then (do (call sb::str_buf_push_slice nb buf off rem))))
@@ -413,21 +418,42 @@
       (if (and (get v ok) (eq (get v kind) resp::RESP_INT)) (then (ret (get v int_val))))
       (ret -1)))
 
+  (fn wait_pubsub_ack
+    (params (mut conn RedisConn) (ref want_kind bytes))
+    (eff alloc net)
+    (ret bool)
+    (body
+      (let_mut steps 0)
+      (while (inv (and (ge steps 0) (le steps 32))) (decreases (sub 32 steps)) (lt steps 32)
+        (let v (call read_frame conn))
+        (if (or (not (get conn ok)) (not (get v ok))) (then (ret false)))
+        (if (or (eq (get v kind) resp::RESP_ARRAY) (eq (get v kind) resp::RESP_PUSH))
+          (then
+            (let it0 (call resp::array_item (get v raw_body) 0))
+            (if (and (get it0 ok) (call cur::bytes_eq (get it0 str_val) want_kind))
+              (then (ret true)))))
+        (set steps (add steps 1)))
+      (ret false)))
+
   (fn redis_subscribe
     (params (mut conn RedisConn) (ref channel bytes))
     (eff alloc net)
     (ret bool)
     (body
-      (let v (call redis_exec_raw conn (call resp::encode_cmd2 "SUBSCRIBE" channel)))
-      (ret (and (get v ok) (or (eq (get v kind) resp::RESP_ARRAY) (eq (get v kind) resp::RESP_PUSH))))))
+      (if (not (get conn ok)) (then (ret false)))
+      (if (not (call transport_write conn (call resp::encode_cmd2 "SUBSCRIBE" channel)))
+        (then (set_field conn ok false) (set_field conn last_err "write failed") (ret false)))
+      (ret (call wait_pubsub_ack conn "subscribe"))))
 
   (fn redis_unsubscribe
     (params (mut conn RedisConn) (ref channel bytes))
     (eff alloc net)
     (ret bool)
     (body
-      (let v (call redis_exec_raw conn (call resp::encode_cmd2 "UNSUBSCRIBE" channel)))
-      (ret (and (get v ok) (or (eq (get v kind) resp::RESP_ARRAY) (eq (get v kind) resp::RESP_PUSH))))))
+      (if (not (get conn ok)) (then (ret false)))
+      (if (not (call transport_write conn (call resp::encode_cmd2 "UNSUBSCRIBE" channel)))
+        (then (set_field conn ok false) (set_field conn last_err "write failed") (ret false)))
+      (ret (call wait_pubsub_ack conn "unsubscribe"))))
 
   (fn redis_next_message
     (params (mut conn RedisConn))
