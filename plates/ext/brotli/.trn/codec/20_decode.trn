@@ -174,11 +174,24 @@
       (let ebs (new BlockTypeState false code 1 0 1 0 emp emp))
       (ret (new MetaTrees false code ebs ebs ebs 0 0 (alloc 1) (alloc 1) (alloc 1) emp emp emp))))
 
+  (fn charge_tree_budget
+    (params (mut budget buf) (val cost i64))
+    (eff)
+    (req (and (ge (len budget) 1) (ge cost 0) (le cost 65536)))
+    (ret bool)
+    (body
+      (let rem (load budget 0))
+      (if (or (lt rem 0) (gt cost rem)) (then (ret false)))
+      (store budget 0 (sub rem cost))
+      (ret true)))
+
   (fn read_compressed_meta_header
-    (params (mut r BitReader))
+    (params (mut r BitReader) (mut budget buf))
     (eff alloc)
+    (req (ge (len budget) 1))
     (ret MetaTrees)
     (body
+      (if (not (call charge_tree_budget budget 6)) (then (ret (call mt_err ERR_LIMIT))))
       (let bs_l (call read_block_type_state r))
       (if (not (get bs_l ok)) (then (ret (call mt_err (get bs_l err)))))
       (let bs_i (call read_block_type_state r))
@@ -196,6 +209,7 @@
       (let nbl_d (get bs_d ntypes))
       (if (or (lt nbl_l 1) (gt nbl_l 256) (lt nbl_i 1) (gt nbl_i 256) (lt nbl_d 1) (gt nbl_d 256))
         (then (ret (call mt_err ERR_INVALID))))
+      (if (not (call charge_tree_budget budget nbl_i)) (then (ret (call mt_err ERR_LIMIT))))
       (let cmodes (alloc nbl_l))
       (let_mut ci 0)
       (while (inv (and (ge ci 0) (le ci nbl_l))) (decreases (sub nbl_l ci)) (lt ci nbl_l)
@@ -205,10 +219,12 @@
         (set ci (add ci 1)))
       (let ntrees_l (call read_var_u8 r))
       (if (lt ntrees_l 1) (then (ret (call mt_err ERR_TRUNCATED))))
+      (if (not (call charge_tree_budget budget ntrees_l)) (then (ret (call mt_err ERR_LIMIT))))
       (let cm_l (call read_context_map r (mul nbl_l 64) ntrees_l))
       (if (not (get cm_l ok)) (then (ret (call mt_err (get cm_l err)))))
       (let ntrees_d (call read_var_u8 r))
       (if (lt ntrees_d 1) (then (ret (call mt_err ERR_TRUNCATED))))
+      (if (not (call charge_tree_budget budget ntrees_d)) (then (ret (call mt_err ERR_LIMIT))))
       (let cm_d (call read_context_map r (mul nbl_d 4) ntrees_d))
       (if (not (get cm_d ok)) (then (ret (call mt_err (get cm_d err)))))
       (let lit_bank (call read_tree_bank r ntrees_l 256))
@@ -265,12 +281,12 @@
       (ret ERR_OK)))
 
   (fn decode_compressed_meta
-    (params (mut r BitReader) (mut o OutBuf) (mut ring buf) (val ridx_in i64) (val mlen i64) (val max_win i64))
+    (params (mut r BitReader) (mut o OutBuf) (mut ring buf) (val ridx_in i64) (val mlen i64) (val max_win i64) (mut budget buf))
     (eff alloc)
-    (req (and (ge (len ring) 4) (ge ridx_in 0) (le ridx_in 3) (ge mlen 1) (le mlen 16777216) (ge max_win 1008) (le max_win 33554432)))
+    (req (and (ge (len ring) 4) (ge (len budget) 1) (ge ridx_in 0) (le ridx_in 3) (ge mlen 1) (le mlen 16777216) (ge max_win 1008) (le max_win 33554432)))
     (ret i64)
     (body
-      (let mt (call read_compressed_meta_header r))
+      (let mt (call read_compressed_meta_header r budget))
       (if (not (get mt ok)) (then (ret (call neg_err (get mt err)))))
       (let npostfix (get mt npostfix))
       (let ndirect (get mt ndirect))
@@ -390,9 +406,13 @@
       (store ring 1 15)
       (store ring 2 11)
       (store ring 3 4)
+      (let budget (alloc 1))
+      (let max_trees (add 64 (div max_out 8)))
+      (store budget 0 max_trees)
       (let_mut ridx 3)
+      (let_mut empty_meta 0)
       (let_mut done false)
-      (while (inv (and (ge ridx 0) (le ridx 3))) (not done)
+      (while (inv (and (ge ridx 0) (le ridx 3) (ge empty_meta 0) (le empty_meta 1024))) (not done)
         (let islast (call br_read_bits r 1))
         (if (lt islast 0) (then (ret (call mk_err ERR_TRUNCATED))))
         (if (eq islast 1)
@@ -406,7 +426,10 @@
             (if (or (lt mnib_c 0) (gt mnib_c 3)) (then (ret (call mk_err ERR_TRUNCATED))))
             (if (eq mnib_c 3)
               (then
-                ; Metadata block (RFC 7932 §9.2)
+                ; Metadata block (RFC 7932 §9.2): cannot be marked ISLAST=1; cap consecutive/total metadata blocks
+                (if (eq islast 1) (then (ret (call mk_err ERR_INVALID))))
+                (if (ge empty_meta 1024) (then (ret (call mk_err ERR_LIMIT))))
+                (set empty_meta (add empty_meta 1))
                 (let resv (call br_read_bits r 1))
                 (let mskip (call br_read_bits r 2))
                 (if (or (lt resv 0) (lt mskip 0) (gt mskip 3)) (then (ret (call mk_err ERR_TRUNCATED))))
@@ -445,7 +468,7 @@
                     (set_field r pos (add rpos mlen)))
                   (else
                     (if (or (lt max_win 1008) (gt max_win 33554432)) (then (ret (call mk_err ERR_INVALID))))
-                    (let nri (call decode_compressed_meta r o ring ridx mlen max_win))
+                    (let nri (call decode_compressed_meta r o ring ridx mlen max_win budget))
                     (if (lt nri 0)
                       (then
                         (let err_c (select (lt nri -10) ERR_INVALID (sub 0 (select (lt nri -10) -1 nri))))
@@ -454,5 +477,6 @@
                     (set ridx nri)))
                 (if (eq islast 1) (then (set done true))))))))
       (if (not (call br_align_zero_rewind r)) (then (ret (call mk_err ERR_INVALID))))
+      (if (ne (get r pos) n) (then (ret (call mk_err ERR_INVALID))))
       (ret (new BrotliResult true ERR_OK (call out_finish o max_out)))))
 )

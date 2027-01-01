@@ -45,12 +45,12 @@
     (body
       (let slen (len session_id))
       (let plen (len payload_b64))
-      (if (or (gt slen 4096) (gt plen 256)) (then (ret (alloc_bytes 0))))
+      (if (or (eq slen 0) (gt slen 4096) (eq plen 0) (gt plen 256)) (then (ret (alloc_bytes 0))))
       (let msg (alloc_bytes (add (add 6 slen) plen)))
       (copy_bytes msg 0 "csrf:" 0 5)
-      (if (gt slen 0) (then (copy_bytes msg 5 session_id 0 slen)))
+      (copy_bytes msg 5 session_id 0 slen)
       (store_u8 msg (add 5 slen) 58)
-      (if (gt plen 0) (then (copy_bytes msg (add 6 slen) payload_b64 0 plen)))
+      (copy_bytes msg (add 6 slen) payload_b64 0 plen)
       (ret msg)))
 
   (fn csrf_mint_with_nonce
@@ -64,6 +64,7 @@
       (do (call store_be64 raw 16 now_sec))
       (let p_b64 (call enc::b64url_encode raw))
       (let mac_in (call csrf_mac_input session_id p_b64))
+      (if (eq (len mac_in) 0) (then (ret (alloc_bytes 0))))
       (let tag (call mac::hmac_sha256 secret mac_in))
       (let t_b64 (call enc::b64url_encode tag))
       (let pn (len p_b64))
@@ -113,6 +114,7 @@
       (let got_tag (call enc::b64url_decode t_b64))
       (if (or (ne (len raw) 24) (ne (len got_tag) 32)) (then (ret false)))
       (let mac_in (call csrf_mac_input session_id p_b64))
+      (if (eq (len mac_in) 0) (then (ret false)))
       (if (not (call mac::hmac_sha256_verify secret mac_in got_tag)) (then (ret false)))
       (let issued (call load_be64 raw 16))
       (if (or (lt issued 0) (gt issued 1000000000000)) (then (ret false)))

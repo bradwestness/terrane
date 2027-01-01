@@ -80,7 +80,7 @@
     (params (ref src bytes) (val pos i64) (val end i64))
     (eff)
     (req (and (ge pos 0) (le pos end) (le end (len src))))
-    (ens (and (ge result -1) (le result 65535)))
+    (ens (and (ge result -1) (le result 65535) (implies (ge result 0) (ge (sub end pos) 4))))
     (ret i64)
     (body
       (if (lt (sub end pos) 4) (then (ret -1)))
@@ -208,10 +208,18 @@
                     (eq esc 102) (eq esc 110) (eq esc 114) (eq esc 116))
               (then (set i (add i 2)))
               (elif (eq esc 117)
-                (if (lt (sub end i) 6) (then (ret -1)))
                 (let cp (call parse_hex4 src (add i 2) end))
                 (if (lt cp 0) (then (ret -1)))
-                (set i (add i 6)))
+                (if (and (ge cp 55296) (le cp 57343))
+                  (then
+                    (if (or (ge cp 56320) (lt (sub end i) 8)
+                            (ne (load_u8 src (add i 6)) 92) (ne (load_u8 src (add i 7)) 117))
+                      (then (ret -1)))
+                    (let lo (call parse_hex4 src (add i 8) end))
+                    (if (or (lt lo 56320) (gt lo 57343)) (then (ret -1)))
+                    (set i (add i 12)))
+                  (else
+                    (set i (add i 6)))))
               (else (ret -1))))
           (else
             (set i (add i 1)))))
@@ -285,12 +293,11 @@
               (else (break))))))
       (ret i)))
 
-  ; Scans a single RFC 8259 JSON value starting at `src[start..end)` (ignoring leading whitespace)
-  ; and returns its exclusive end index, or `-1` if malformed or deeper than `MAX_DEPTH`.
-  (fn skip_value
-    (params (ref src bytes) (val start i64) (val end i64))
+  ; Scans a single RFC 8259 JSON value starting at `src[start..end)` with remaining depth cap `max_d`.
+  (fn skip_value_depth
+    (params (ref src bytes) (val start i64) (val end i64) (val max_d i64))
     (eff)
-    (req (and (ge start 0) (le start end) (le end (len src))))
+    (req (and (ge start 0) (le start end) (le end (len src)) (ge max_d 0) (le max_d MAX_DEPTH)))
     (ens (or (eq result -1) (and (gt result start) (le result end))))
     (ret i64)
     (body
@@ -300,7 +307,7 @@
       (let_mut depth 0)
       (let_mut state ST_VALUE)
       (while
-        (inv (and (ge i start) (le i end) (ge depth 0) (le depth MAX_DEPTH)
+        (inv (and (ge i start) (le i end) (ge depth 0) (le depth max_d)
                   (ge state 0) (le state 2)
                   (implies (gt depth 0) (gt i start))
                   (implies (eq state ST_AFTER_VALUE) (gt depth 0))))
@@ -328,7 +335,7 @@
                 (set i num_end)
                 (set state ST_AFTER_VALUE))
               (elif (eq c 123)
-                (if (ge depth MAX_DEPTH) (then (ret -1)))
+                (if (ge depth max_d) (then (ret -1)))
                 (let j (call skip_ws_bound src (add p 1) end))
                 (if (and (lt j end) (eq (load_u8 src j) 125))
                   (then
@@ -342,7 +349,7 @@
                     (set i j)
                     (set state ST_OBJ_KEY))))
               (elif (eq c 91)
-                (if (ge depth MAX_DEPTH) (then (ret -1)))
+                (if (ge depth max_d) (then (ret -1)))
                 (let j (call skip_ws_bound src (add p 1) end))
                 (if (and (lt j end) (eq (load_u8 src j) 93))
                   (then
@@ -399,6 +406,17 @@
                 (set state ST_AFTER_VALUE))
               (else (ret -1))))))
       (ret -1)))
+
+  ; Scans a single RFC 8259 JSON value starting at `src[start..end)` (ignoring leading whitespace)
+  ; and returns its exclusive end index, or `-1` if malformed or deeper than `MAX_DEPTH`.
+  (fn skip_value
+    (params (ref src bytes) (val start i64) (val end i64))
+    (eff)
+    (req (and (ge start 0) (le start end) (le end (len src))))
+    (ens (or (eq result -1) (and (gt result start) (le result end))))
+    (ret i64)
+    (body
+      (ret (call skip_value_depth src start end MAX_DEPTH))))
 
   ; Returns `true` iff `src` is a complete RFC 8259 JSON document with depth `<= 64`.
   (fn validate
@@ -568,7 +586,7 @@
         (let cpos (call skip_ws_bound src ke end))
         (if (or (ge cpos end) (ne (load_u8 src cpos) 58)) (then (ret -2)))
         (let vs (call skip_ws_bound src (add cpos 1) end))
-        (let ve (call skip_value src vs end))
+        (let ve (call skip_value_depth src vs end (sub MAX_DEPTH 1)))
         (if (lt ve 0) (then (ret -2)))
         (if (call json_str_equals src ks ke key)
           (then (set found vs)))
@@ -596,7 +614,7 @@
       (let vs (call object_find_start src start end key))
       (if (eq vs -2) (then (ret -1)))
       (if (lt vs 0) (then (ret 0)))
-      (let ve (call skip_value src vs end))
+      (let ve (call skip_value_depth src vs end (sub MAX_DEPTH 1)))
       (if (lt ve 0) (then (ret -1)))
       (store out_span 0 vs)
       (store out_span 1 ve)
@@ -625,7 +643,7 @@
         (decreases (sub end i))
         (lt i end)
         (let es (call skip_ws_bound src i end))
-        (let ee (call skip_value src es end))
+        (let ee (call skip_value_depth src es end (sub MAX_DEPTH 1)))
         (if (lt ee 0) (then (ret -1)))
         (set count (add count 1))
         (let sep (call skip_ws_bound src ee end))
@@ -666,7 +684,7 @@
         (decreases (sub end i))
         (lt i end)
         (let es (call skip_ws_bound src i end))
-        (let ee (call skip_value src es end))
+        (let ee (call skip_value_depth src es end (sub MAX_DEPTH 1)))
         (if (lt ee 0) (then (ret -1)))
         (if (eq idx index)
           (then
@@ -940,7 +958,7 @@
         (decreases (sub end i))
         (lt i end)
         (let es (call skip_ws_bound src i end))
-        (let ee (call skip_value src es end))
+        (let ee (call skip_value_depth src es end (sub MAX_DEPTH 1)))
         (if (lt ee 0) (then (ret -1)))
         (if (eq idx index) (then (set found es)))
         (set idx (add idx 1))

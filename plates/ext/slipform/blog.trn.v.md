@@ -104,9 +104,10 @@ directive (e.g., `@figure(filename="a.png", alt="Demo")`) or tag, or `""` if abs
 
 ### `blog_xml_escape(s: bytes) -> bytes`
 
-Escapes `&`, `<`, `>`, `"`, and `'` for XML / Atom / RSS documents.
+Escapes `&`, `<`, `>`, `"`, and `'` for XML / Atom / RSS documents and strips illegal XML 1.0
+control bytes (`< 0x20` except tab, LF, CR).
 
-- Returns `len(result) >= len(s)`
+- Returns `len(result) >= 0`
 
 | s | returns |
 | --- | --- |
@@ -114,9 +115,10 @@ Escapes `&`, `<`, `>`, `"`, and `'` for XML / Atom / RSS documents.
 
 ### `blog_json_escape(s: bytes) -> bytes`
 
-Escapes `"`, `\`, and control characters (`\n`, `\r`, `\t`, `< 0x20`) for RFC 8259 JSON string literals.
+Escapes `"`, `\`, HTML-breaking `<`, `>`, `&`, `'`, and control characters (`\n`, `\r`, `\t`,
+`< 0x20`) for script-safe RFC 8259 JSON string literals.
 
-- Returns `len(result) >= len(s)`
+- Returns `len(result) >= 0`
 
 | s | returns |
 | --- | --- |

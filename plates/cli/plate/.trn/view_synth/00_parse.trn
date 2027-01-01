@@ -503,12 +503,32 @@
       (if (call eq_ci_lit src s n "src") (then (ret true)))
       (if (call eq_ci_lit src s n "action") (then (ret true)))
       (if (call eq_ci_lit src s n "formaction") (then (ret true)))
+      (if (call eq_ci_lit src s n "data") (then (ret true)))
+      (if (call eq_ci_lit src s n "poster") (then (ret true)))
+      (if (call eq_ci_lit src s n "background") (then (ret true)))
+      (if (call eq_ci_lit src s n "codebase") (then (ret true)))
+      (if (call eq_ci_lit src s n "cite") (then (ret true)))
+      (if (call eq_ci_lit src s n "manifest") (then (ret true)))
       (if (call eq_ci_lit src s n "pave-get") (then (ret true)))
       (if (call eq_ci_lit src s n "pave-post") (then (ret true)))
       (if (call eq_ci_lit src s n "pave-put") (then (ret true)))
       (if (call eq_ci_lit src s n "pave-patch") (then (ret true)))
       (if (call eq_ci_lit src s n "pave-delete") (then (ret true)))
       (ret (call eq_ci_lit src s n "pave-sse"))))
+
+  ; Returns true if attribute `src[s..s+n)` is an executable/CSS sink (`on*`, `style`, `srcdoc`).
+  (fn is_unsafe_attr
+    (params (ref src bytes) (val s i64) (val n i64))
+    (eff)
+    (req (and (ge s 0) (ge n 0) (le s (len src)) (le n (sub (len src) s))))
+    (ret bool)
+    (body
+      (if (and (ge n 3)
+               (or (eq (load_u8 src s) 111) (eq (load_u8 src s) 79))
+               (or (eq (load_u8 src (add s 1)) 110) (eq (load_u8 src (add s 1)) 78)))
+        (then (ret true)))
+      (if (call eq_ci_lit src s n "style") (then (ret true)))
+      (ret (call eq_ci_lit src s n "srcdoc"))))
 
   (fn push_escaped_lit
     (params (mut out sb::StrBuf) (ref raw bytes))
@@ -571,19 +591,70 @@
         (set i (add i 1)))
       (ret false)))
 
-  (fn svg_contains_script
+  (fn svg_has_ci_lit
+    (params (ref raw bytes) (ref lit bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len raw))
+      (let ln (len lit))
+      (if (or (eq ln 0) (lt n ln)) (then (ret false)))
+      (let lim (sub n ln))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i (add lim 1)))) (decreases (sub (add lim 1) i)) (le i lim)
+        (if (call eq_ci_lit raw i ln lit) (then (ret true)))
+        (set i (add i 1)))
+      (ret false)))
+
+  (fn svg_has_event_attr
     (params (ref raw bytes))
     (eff)
     (ret bool)
     (body
       (let n (len raw))
-      (if (lt n 7) (then (ret false)))
-      (let lim (sub n 7))
       (let_mut i 0)
-      (while (inv (and (ge i 0) (le i (add lim 1)))) (decreases (sub (add lim 1) i)) (le i lim)
-        (if (call eq_ci_lit raw i 7 "<script") (then (ret true)))
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 raw i))
+        (let pre_ws (or (eq c 32) (eq c 9) (eq c 10) (eq c 13) (eq c 47)))
+        (if (and pre_ws (lt (add i 3) n))
+          (then
+            (let c1 (load_u8 raw (add i 1)))
+            (let c2 (load_u8 raw (add i 2)))
+            (if (and (or (eq c1 111) (eq c1 79)) (or (eq c2 110) (eq c2 78)))
+              (then
+                (let_mut j (add i 3))
+                (while (inv (and (ge j (add i 3)) (le j n))) (decreases (sub n j)) (lt j n)
+                  (let cj (load_u8 raw j))
+                  (if (or (and (ge cj 65) (le cj 90)) (and (ge cj 97) (le cj 122)))
+                    (then (set j (add j 1)))
+                    (else (break))))
+                (if (gt j (add i 3))
+                  (then
+                    (while (inv (and (ge j (add i 3)) (le j n))) (decreases (sub n j))
+                      (and (lt j n) (call is_ws (load_u8 raw j)))
+                      (set j (add j 1)))
+                    (if (and (lt j n) (eq (load_u8 raw j) 61)) (then (ret true)))))))))
         (set i (add i 1)))
       (ret false)))
+
+  (fn svg_contains_script
+    (params (ref raw bytes))
+    (eff)
+    (ret bool)
+    (body
+      (if (or (call svg_has_ci_lit raw "<script")
+              (call svg_has_ci_lit raw "<foreignobject")
+              (call svg_has_ci_lit raw "<iframe")
+              (call svg_has_ci_lit raw "<object")
+              (call svg_has_ci_lit raw "<embed")
+              (call svg_has_ci_lit raw "<animate")
+              (call svg_has_ci_lit raw "<set")
+              (call svg_has_ci_lit raw "<handler")
+              (call svg_has_ci_lit raw "javascript:")
+              (call svg_has_ci_lit raw "vbscript:")
+              (call svg_has_ci_lit raw "data:"))
+        (then (ret true)))
+      (ret (call svg_has_event_attr raw))))
 
   ; Resolves `@asset(name)` (`want_svg = false`) or `@svg(name)` (`want_svg = true`) against
   ; `plate_dir/_plate.trn.v.md` `## Assets` mounts. Returns `[0, val...]` or `[1, err...]`.

@@ -25,7 +25,7 @@ Wires the pure `Only: alloc` decision core (`examples/ruleflow/engine`) to offli
 - `ext/kafka` (allow: `alloc, clock, fs, net, rng`)
 
 ## Limits
-- Wasm size: <= 384 KB
+- Wasm size: <= 448 KB
 - Memory: <= 8 MB
 - Fuel: <= 40,000,000
 - Max fn params: <= 10

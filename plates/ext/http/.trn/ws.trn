@@ -351,7 +351,7 @@
       (if (not (call has_ci_token upg "websocket")) (then (ret false)))
       (if (not (call has_ci_token conn "upgrade")) (then (ret false)))
       (if (not (call cur::bytes_eq ver "13")) (then (ret false)))
-      (ret (and (ge (len key) 16) (le (len key) 64)))))
+      (ret (and (ge (len key) 16) (le (len key) 64) (call is_ws_tok_clean key)))))
 
   (fn dummy_tls
     (params)

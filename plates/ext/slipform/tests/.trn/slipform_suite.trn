@@ -65,6 +65,18 @@
       (let f4_doc "````markdown\n```trn\n(ret 2)\n```\n````\n")
       (let f4_html (call md::md_record_field (call md::md_render_doc f4_doc "" "") 3))
       (if (not (call tstr::contains f4_html "```trn")) (then (ret false)))
+      ; 0x1E smuggling in safe mode (flags=0) must never inject unescaped HTML into body_html
+      (let rs_doc "---\ntitle: A\x1eB\x1eC\x1e<script>alert(1)</script>\n---\nHello\n")
+      (let rs_body (call md::md_record_field (call md::md_render_doc rs_doc "" "") 3))
+      (if (call tstr::contains rs_body "<script>") (then (ret false)))
+      ; Raw HTML allowlist (flags=1) must reject event handlers, iframe/svg, entity-encoded javascript:, multi-tag injection
+      (let xss_md "<div onmouseover=\"alert(1)\">x</div>\n\n<figure><script>alert(1)</script></figure>\n\n<a href=\"&#x6a;avascript:alert(1)\">x</a>\n\n<svg onload=\"alert(1)\"></svg>\n")
+      (let xss_body (call md::md_record_field (call md::md_render_doc_ex xss_md "" "" 1) 3))
+      (if (or (call tstr::contains xss_body "<div")
+              (call tstr::contains xss_body "<figure>")
+              (call tstr::contains xss_body "<script>")
+              (call tstr::contains xss_body "<svg")
+              (call tstr::contains xss_body "<a ")) (then (ret false)))
       (ret true)))
 
   (fn test_sidebar_search_and_sitemap
@@ -87,6 +99,10 @@
       (if (not (call tstr::contains j "\\\"world\\\"")) (then (ret false)))
       (let sm (call idx::ssg_sitemap_append_urls "<urlset>\n</urlset>" "https://terrane.westness.cc/docs/\n"))
       (if (not (call tstr::contains sm "<loc>https://terrane.westness.cc/docs/</loc>")) (then (ret false)))
+      ; Sidebar tab smuggling and unsafe wikilink slug must never emit javascript: hrefs
+      (let bad_sb "### Nav\n- [[Hi\tjavascript:alert(1)|Home]]\n- [[Bad|javascript:alert(1)]]\n")
+      (let bad_sb_html (call idx::ssg_render_sidebar_html bad_sb "" "" ""))
+      (if (call tstr::contains bad_sb_html "href=\"javascript:") (then (ret false)))
       (ret true)))
 
   (fn test_blog_and_extra_languages
@@ -133,6 +149,9 @@
       (let ld (call bg::blog_json_ld_post "Hi" "Desc" "https://ex.com/hi" "2025-07-04" "Brad" "https://ex.com" "https://ex.com/a.webp"))
       (if (not (call tstr::contains ld "\"@type\":\"BlogPosting\"")) (then (ret false)))
       (if (not (call tstr::contains ld "\"image\":\"https://ex.com/a.webp\"")) (then (ret false)))
+      ; JSON-LD must escape </script> breakout characters
+      (let ld_xss (call bg::blog_json_ld_post "</script><script>x</script>" "d" "https://ex.com" "2025-07-04" "B" "https://ex.com" ""))
+      (if (call tstr::contains ld_xss "</script>") (then (ret false)))
       (ret true)))
 
   (fn test_gfm_callouts_footnotes_tasks_and_links
@@ -177,6 +196,11 @@
       (let nav (call fd::pagination_nav_html p "/blog/"))
       (if (not (call tstr::contains nav "aria-current=\"page\">2</span>")) (then (ret false)))
       (if (not (call tstr::contains nav "href=\"/blog/page/3/\"")) (then (ret false)))
+      ; Pagination base_path and RSS/Atom URLs must neutralize javascript: schemes
+      (let nav_bad (call fd::pagination_nav_html p "javascript:alert(1)"))
+      (if (call tstr::contains nav_bad "javascript:") (then (ret false)))
+      (let rss_bad (call fd::rss_feed_xml "Blog" "javascript:alert(1)" "d" (call fd::feed_item_row "T" "javascript:alert(2)" "2026-04-15" "S" "B")))
+      (if (call tstr::contains rss_bad "javascript:") (then (ret false)))
       (let og (call fd::blog_og_meta "Title & Co" "Desc" "https://ex.com/p1" "My Site" "https://ex.com/og.webp" "article"))
       (if (not (call tstr::contains og "property=\"og:title\" content=\"Title &amp; Co\"")) (then (ret false)))
       (if (not (call tstr::contains og "name=\"twitter:card\" content=\"summary_large_image\"")) (then (ret false)))

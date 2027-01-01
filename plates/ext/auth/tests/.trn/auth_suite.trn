@@ -40,6 +40,10 @@
       ; Reject HS256 token submitted to JWKS verifier (algorithm confusion defense)
       (let r_conf (call jwt::jwt_verify_jwks hs TEST_JWKS "https://auth.example" "api" 1750000000 30))
       (if (or (get r_conf ok) (ne (get r_conf err_code) jwt::JWT_ERR_ALG)) (then (ret false)))
+      ; Reject RFC 7515 "crit" header extension
+      (let crit_tok (call jwt::jwt_sign_hs256 "{\"alg\":\"HS256\",\"crit\":[\"exp\"]}" pay "super-secret-signing-key-32bytes"))
+      (let r_crit (call jwt::jwt_verify_hs256 crit_tok "super-secret-signing-key-32bytes" "https://auth.example" "api" 1750000000 30))
+      (if (or (get r_crit ok) (ne (get r_crit err_code) jwt::JWT_ERR_FORMAT)) (then (ret false)))
       ; 2. EdDSA sign + verify via JWKS (RFC 8032 test1 seed -> kid "ed-1")
       (let seed1 (call enc::hex_decode "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"))
       (if (ne (len seed1) 32) (then (ret false)))
@@ -79,6 +83,10 @@
       (let sc (call sess::session_set_cookie_header "sid" tok "/" 3600 true "Lax"))
       (let expected_hdr (call enc::ct_eq (call sess::cookie_get "host: app\ncookie: theme=dark; sid=abc123; lang=en\n" "sid") "abc123"))
       (if (not expected_hdr) (then (ret false)))
+      ; Multi-Cookie header lines (HTTP/2) + invalid cookie name fail-closed
+      (let multi_ck (call enc::ct_eq (call sess::cookie_get "cookie: theme=dark\ncookie: sid=xyz789\n" "sid") "xyz789"))
+      (if (not multi_ck) (then (ret false)))
+      (if (ne (len (call sess::session_set_cookie_header "bad=name" tok "/" 3600 true "Lax")) 0) (then (ret false)))
       (let clr (call sess::session_clear_cookie_header "sid" "/" true))
       (if (or (lt (len sc) 40) (lt (len clr) 30)) (then (ret false)))
       (ret true)))
@@ -97,6 +105,17 @@
       (if (call csrf::csrf_verify secret "sess-42" ctok 1750009000 3600) (then (ret false)))
       (if (not (call csrf::csrf_verify_double_submit ctok ctok)) (then (ret false)))
       (if (call csrf::csrf_verify_double_submit "" "") (then (ret false)))
+      ; Empty or >4096B session_id must fail closed (never HMAC over empty input)
+      (if (ne (len (call csrf::csrf_mint_with_nonce secret "" nonce16 1750000000)) 0) (then (ret false)))
+      (let big_sid (alloc_bytes 4100))
+      (if (ne (len (call csrf::csrf_mint_with_nonce secret big_sid nonce16 1750000000)) 0) (then (ret false)))
+      (if (call csrf::csrf_verify secret big_sid ctok 1750000100 3600) (then (ret false)))
+      ; OAuth2 unsafe URL/redirect & tenant traversal fail closed
+      (if (ne (len (call oauth::oauth2_authorize_url "http://evil.example/auth" "c" "https://app/cb" "" "" "" "")) 0) (then (ret false)))
+      (if (ne (len (call oauth::oauth2_authorize_url "https://idp.example/auth" "c" "javascript:alert(1)" "" "" "" "")) 0) (then (ret false)))
+      (let ms_bad (call oauth::oauth2_microsoft_preset "../evil#frag"))
+      (if (not (call enc::ct_eq (get ms_bad issuer) "https://login.microsoftonline.com/common/v2.0")) (then (ret false)))
+      (if (ne (len (call entra::entra_token_url "http://evil.example" "common")) 0) (then (ret false)))
       ; RFC 7636 PKCE S256
       (let ch (call oauth::pkce_challenge_s256 "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"))
       (if (not (call enc::ct_eq ch "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM")) (then (ret false)))
@@ -112,6 +131,8 @@
       (if (not (get oidc_ok ok)) (then (ret false)))
       (let oidc_bad_nonce (call oauth::oidc_verify_id_token TEST_ES_JWT TEST_JWKS "https://auth.example" "api" "wrong-nonce" 1750000000 30))
       (if (get oidc_bad_nonce ok) (then (ret false)))
+      (let oidc_no_iss (call oauth::oidc_verify_id_token TEST_ES_JWT TEST_JWKS "" "api" "n-42" 1750000000 30))
+      (if (get oidc_no_iss ok) (then (ret false)))
       (ret true)))
 
   (fn test_entra_wli_and_managed_identity

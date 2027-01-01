@@ -61,9 +61,15 @@
       (if (not (call std/core/cursor::bytes_eq (call std/http/server::response_header r4 "Pave-Refresh") "true"))
         (then (ret false)))
 
-      ; Unsafe redirect URL neutralized to `/`
+      ; Unsafe redirect URLs (javascript:, //evil, /\evil, external https) neutralized to `/`
       (let redir_bad (call ext/pave/hyper::pave_redirect "javascript:alert(1)"))
       (if (not (call std/core/cursor::bytes_eq (call std/http/server::response_header redir_bad "Pave-Redirect") "/"))
+        (then (ret false)))
+      (let redir_proto (call ext/pave/hyper::pave_redirect "//evil.example/phish"))
+      (if (not (call std/core/cursor::bytes_eq (call std/http/server::response_header redir_proto "Pave-Redirect") "/"))
+        (then (ret false)))
+      (let redir_bs (call ext/pave/hyper::pave_redirect "/\\evil.example"))
+      (if (not (call std/core/cursor::bytes_eq (call std/http/server::response_header redir_bs "Pave-Redirect") "/"))
         (then (ret false)))
       (let redir_ok (call ext/pave/hyper::pave_redirect "/dashboard"))
       (if (not (call std/core/cursor::bytes_eq (call std/http/server::response_header redir_ok "Pave-Redirect") "/dashboard"))
@@ -104,6 +110,9 @@
         (then (ret false)))
       (let r_xss (call ext/pave/page::redirect_see_other "javascript:alert(1)"))
       (if (not (call std/core/cursor::bytes_eq (call std/http/server::response_header r_xss "Location") "/"))
+        (then (ret false)))
+      (let r_open (call ext/pave/page::redirect_see_other "https://evil.example/login"))
+      (if (not (call std/core/cursor::bytes_eq (call std/http/server::response_header r_open "Location") "/"))
         (then (ret false)))
 
       ; RSS & XML + dev live-reload helpers
@@ -200,6 +209,10 @@
       (if (not (call std/core/cursor::bytes_eq (get fp filename) "cat.png")) (then (ret false)))
       (if (not (call std/core/cursor::bytes_eq (get fp content_type) "image/png")) (then (ret false)))
       (if (not (call std/core/cursor::bytes_eq (call ext/pave/forms::multipart_part_bytes mp_body fp) "PNGDATA123")) (then (ret false)))
+      ; Multipart LF/CRLF parser differential & Content-Type name spoofing defenses
+      (let mp_diff "------trn99\nContent-Disposition: form-data; name=\"role\"\n\nuser\n------trn99\r\nContent-Disposition: form-data; name=\"bio\"\r\nContent-Type: text/plain; name=\"admin\"\r\n\r\nhello\r\n------trn99--\r\n")
+      (if (not (call std/core/cursor::bytes_eq (call ext/pave/forms::multipart_field mp_diff bnd "role") "user")) (then (ret false)))
+      (if (ne (len (call ext/pave/forms::multipart_field mp_diff bnd "admin")) 0) (then (ret false)))
       (ret true)))
 
   (fn test_pave_webview_bridge_and_swap

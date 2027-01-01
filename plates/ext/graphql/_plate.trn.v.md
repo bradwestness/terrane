@@ -14,6 +14,7 @@ helpers (`ext/graphql/http`).
 - `std/core` (allow: `pure`)
 - `std/alloc` (allow: `alloc`)
 - `std/json` (allow: `alloc`)
+- `std/cel` (allow: `alloc`)
 - `std/http` (allow: `alloc`)
 - `ext/query` (allow: `alloc`)
 

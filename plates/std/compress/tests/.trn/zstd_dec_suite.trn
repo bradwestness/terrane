@@ -49,5 +49,10 @@
       ; 5. Bad magic -> ERR_INVALID
       (let bad_m (call zd::zstd_decompress "not-a-zstd-frame" 1024))
       (if (or (get bad_m ok) (ne (get bad_m err) zf::ERR_INVALID)) (then (ret false)))
+
+      ; 6. Zero-length compressed Huffman literal block (ltype=2, rsize=0) -> ERR_INVALID
+      (let zero_huff "\x28\xb5\x2f\xfd\x00\x00\x3d\x00\x00\x02\xc0\x00\x80\xb0\x01\x00")
+      (let zh_r (call zd::zstd_decompress zero_huff 64))
+      (if (or (get zh_r ok) (ne (get zh_r err) zf::ERR_INVALID)) (then (ret false)))
       (ret true)))
 )

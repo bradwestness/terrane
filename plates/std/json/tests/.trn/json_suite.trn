@@ -193,9 +193,13 @@
     (ret bool)
     (body
       (if (not (call std/json/parser::validate (call make_nested_arrays 64))) (then (ret false)))
-      (if (call std/json/parser::validate (call make_nested_arrays 65)) (then (ret false)))
+      (let a65 (call make_nested_arrays 65))
+      (if (call std/json/parser::validate a65) (then (ret false)))
+      (if (ne (call std/json/parser::array_len a65 0 (len a65)) -1) (then (ret false)))
       (if (not (call std/json/parser::validate (call make_nested_objects 64))) (then (ret false)))
-      (if (call std/json/parser::validate (call make_nested_objects 65)) (then (ret false)))
+      (let o65 (call make_nested_objects 65))
+      (if (call std/json/parser::validate o65) (then (ret false)))
+      (if (call std/json/parser::has_key o65 "a") (then (ret false)))
       (ret true)))
 
   (fn test_rfc8259_rejections_and_surrogates
@@ -219,11 +223,24 @@
       (if (call std/json/parser::validate "\"\\u123g\"") (then (ret false)))
       (if (call std/json/parser::validate "{\"a\":1, \"b\":}") (then (ret false)))
       (if (call std/json/parser::validate "[1 2]") (then (ret false)))
-      ; Lone high & low surrogates must decode to empty bytes
+      ; Lone high & low surrogates must be rejected consistently by validate, get_string_or, and unescape_string
+      (if (call std/json/parser::validate "\"\\uD800\"") (then (ret false)))
+      (if (call std/json/parser::validate "\"\\uDC00\"") (then (ret false)))
+      (if (not (call std/json/parser::validate "\"\\uD83D\\uDE00\"")) (then (ret false)))
+      (let fb (call std/json/parser::get_string_or "{\"a\":\"\\uD800\"}" "a" "FB"))
+      (if (not (call bytes_match fb "FB")) (then (ret false)))
       (let hi (call std/json/parser::unescape_string "\"\\uD800\"" 0 8))
       (if (ne (len hi) 0) (then (ret false)))
       (let lo (call std/json/parser::unescape_string "\"\\uDC00\"" 0 8))
       (if (ne (len lo) 0) (then (ret false)))
+      ; Invalid slice bounds in JsonBuilder must emit "" rather than corrupt syntax
+      (let jb (call std/json/builder::json_new 64))
+      (do (call std/json/builder::json_begin_object jb))
+      (do (call std/json/builder::json_field_str_slice jb "k" "abc" 10 5))
+      (do (call std/json/builder::json_field_bool jb "ok" true))
+      (do (call std/json/builder::json_end_object jb))
+      (let jout (call std/json/builder::json_finish jb))
+      (if (not (call bytes_match jout "{\"k\":\"\",\"ok\":true}")) (then (ret false)))
       (ret true)))
 
   (fn test_builder_depth_framing

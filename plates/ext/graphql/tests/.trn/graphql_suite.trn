@@ -55,15 +55,30 @@
       (let allowed (call gh::gql_introspection_response sdl true))
       (if (ne (call hs::response_status allowed) 200) (then (ret false)))
       (if (lt (call cur::index_of_slice (call hs::response_body allowed) 0 "\"Order\"") 0) (then (ret false)))
-      ; Playground disabled fail-closed in prod; enabled in dev; /sdl served
+      ; Playground & /sdl disabled fail-closed in prod; enabled in dev
       (let pg_off (call gh::gql_handle_meta_route "GET" "/graphql" "/graphql" "Shop" sdl "{ orders { id } }" false))
       (if (ne (call hs::response_status pg_off) 404) (then (ret false)))
+      (let sdl_off (call gh::gql_handle_meta_route "GET" "/graphql/sdl" "/graphql" "Shop" sdl "{ orders { id } }" false))
+      (if (ne (call hs::response_status sdl_off) 404) (then (ret false)))
       (let pg_on (call gh::gql_handle_meta_route "GET" "/graphql" "/graphql" "Shop" sdl "{ orders { id } }" true))
       (if (ne (call hs::response_status pg_on) 200) (then (ret false)))
       (if (lt (call cur::index_of_slice (call hs::response_body pg_on) 0 "GraphQL Playground") 0) (then (ret false)))
-      (let sdl_env (call gh::gql_handle_meta_route "GET" "/graphql/sdl" "/graphql" "Shop" sdl "{ orders { id } }" false))
+      (let sdl_env (call gh::gql_handle_meta_route "GET" "/graphql/sdl" "/graphql" "Shop" sdl "{ orders { id } }" true))
       (if (ne (call hs::response_status sdl_env) 200) (then (ret false)))
       (if (not (call cur::bytes_eq (call hs::response_body sdl_env) sdl)) (then (ret false)))
+      ; RLS unbalanced-paren breakout, trailing-token smuggling, and duplicate input args fail closed
+      (let rls_bad (call qa::rls_combine_cel "tenant == 't1'" "1 == 1) || (1 == 1"))
+      (if (not (call cur::bytes_eq rls_bad "@invalid_user_filter")) (then (ret false)))
+      (let pq_rls (call gc::parse_graphql_query "{ orders(where: \"1 == 1) || (1 == 1\") { id } }" "{}" 6 64))
+      (if (get pq_rls ok) (then (ret false)))
+      (let pq_trail (call gc::parse_graphql_query "{ orders { id } } mutation { deleteAll { id } }" "{}" 6 64))
+      (if (get pq_trail ok) (then (ret false)))
+      (let pq_dup (call gc::parse_graphql_query "mutation { createNote(input: { title: \"a\", title: \"b\" }) { id } }" "{}" 6 64))
+      (if (get pq_dup ok) (then (ret false)))
+      ; Playground escapes </script> in endpoint URL
+      (let pg_xss (call gp::render_graphql_playground "Shop" "</script><script>alert(1)</script>" "javascript:alert(1)" "{}" true))
+      (if (or (ge (call cur::index_of_slice pg_xss 0 "</script><script>") 0)
+              (ge (call cur::index_of_slice pg_xss 0 "href=\"javascript:") 0)) (then (ret false)))
       (ret true)))
 
   (fn test_gql_mutations_and_auth

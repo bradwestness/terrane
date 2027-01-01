@@ -180,26 +180,34 @@ against `key` and `now_sec`.
 
 ### `req_client_ip(req: ext/http/app::Request, remote_ip: bytes, trust_proxy: bool) -> bytes`
 
-Extracts the effective client IP address. When `trust_proxy == true`, returns the first non-empty
-hop from `X-Forwarded-For` (falling back to `X-Real-IP`, then `remote_ip`); when `trust_proxy ==
-false`, ignores proxy headers and returns `remote_ip`.
+Extracts the effective client IP address. When `trust_proxy == true`, returns the rightmost valid
+hop appended by the trusted proxy in `X-Forwarded-For` (falling back to `X-Real-IP`, then
+`remote_ip`); when `trust_proxy == false`, ignores proxy headers and returns `remote_ip`.
 
 - Unchecked: `extracts trusted proxy client IP from Request headers`
 
+### `req_client_ip_hops(req: ext/http/app::Request, remote_ip: bytes, trust_proxy: bool, trusted_hops: int) -> bytes`
+
+Extracts the `trusted_hops`-th entry from the right of `X-Forwarded-For` (clamping `trusted_hops`
+to `>= 1`) when `trust_proxy == true`, falling back to `X-Real-IP` then `remote_ip`.
+
+- Unchecked: `extracts multi-hop trusted proxy client IP from Request headers`
+
 ### `req_is_https(req: ext/http/app::Request, trust_proxy: bool) -> bool`
 
-Returns `true` when `trust_proxy == true` and `X-Forwarded-Proto` is `https` (case-insensitive) or
-`Forwarded` declares `proto=https`.
+Returns `true` when `trust_proxy == true` and the rightmost entry of `X-Forwarded-Proto` is `https`
+(case-insensitive) or the rightmost `Forwarded` element explicitly sets `proto=https`.
 
 - Unchecked: `inspects forwarded proto headers on Request`
 
 ### `rate_limiter_new(max_keys: int, burst: int, refill_per_sec: int) -> RateLimiter`
 
 Allocates a bounded fixed-capacity per-key token-bucket `RateLimiter` (`1 <= max_keys <= 4096`,
-`1 <= burst <= 100000`, `1 <= refill_per_sec <= 100000`) with zero unbounded heap growth.
+`1 <= burst <= 100000`, `1 <= refill_per_sec <= 100000`) seeded with a per-instance CSPRNG key,
+associative probing, and overflow protection so hash collisions cannot evict depleted buckets.
 
 - Given `1 <= max_keys <= 4096 and 1 <= burst <= 100000 and 1 <= refill_per_sec <= 100000`
-- Unchecked: `allocates bounded token-bucket RateLimiter state`
+- Unchecked: `allocates bounded CSPRNG-keyed token-bucket RateLimiter state`
 
 ### `rate_limiter_allow(rl: RateLimiter, key: bytes, now_sec: int) -> int`
 

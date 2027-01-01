@@ -266,7 +266,9 @@
           (else
             (let rhs (call eval_add dom expr env st ctx_node pos size depth))
             (if (eq (call xp_tag rhs) XP_ERR) (then (ret rhs)))
-            (set lhs (call xp_bool (call xp_compare_rel dom lhs rhs op)))
+            (let cmp_r (call xp_compare_rel dom st lhs rhs op))
+            (if (gt (len (get st err)) 0) (then (ret (call xp_err (get st err)))))
+            (set lhs (call xp_bool cmp_r))
             (let nxt (call skip_xp_ws expr st))
             (set curp (select (or (le nxt curp) (gt nxt n)) n nxt)))))
       (ret lhs)))
@@ -293,7 +295,9 @@
           (else
             (let rhs (call eval_rel dom expr env st ctx_node pos size depth))
             (if (eq (call xp_tag rhs) XP_ERR) (then (ret rhs)))
-            (set lhs (call xp_bool (call xp_compare_eq dom lhs rhs (eq op 2))))
+            (let cmp_e (call xp_compare_eq dom st lhs rhs (eq op 2)))
+            (if (gt (len (get st err)) 0) (then (ret (call xp_err (get st err)))))
+            (set lhs (call xp_bool cmp_e))
             (let nxt (call skip_xp_ws expr st))
             (set curp (select (or (le nxt curp) (gt nxt n)) n nxt)))))
       (ret lhs)))

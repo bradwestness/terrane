@@ -1,0 +1,162 @@
+; `std/xml/xpath` part 0b: O(1) raw `XML1` readers for DOMs already validated at `xpath_eval_env`.
+(module std/xml/xpath
+  (const R_NONE_U32 i64 4294967295)
+
+  (fn r_node_field
+    (params (ref dom bytes) (val id i64) (val foff i64))
+    (eff)
+    (ret i64)
+    (req (and (ge foff 0) (le foff 36)))
+    (body
+      (if (lt (len dom) 20) (then (ret -1)))
+      (let ncnt (call cur::read_u32_le dom 4))
+      (if (or (lt id 0) (ge id ncnt) (gt ncnt 2048)) (then (ret -1)))
+      (let off (add (add 20 (mul id 40)) foff))
+      (if (gt (add off 4) (len dom)) (then (ret -1)))
+      (ret (call cur::read_u32_le dom off))))
+
+  (fn r_opt_id
+    (params (val v i64))
+    (eff)
+    (ret i64)
+    (ens (and (ge result -1) (le result 2047)))
+    (body
+      (if (or (eq v R_NONE_U32) (lt v 0) (gt v 2047)) (then (ret -1)))
+      (ret v)))
+
+  (fn r_root
+    (params (ref dom bytes))
+    (eff)
+    (ret i64)
+    (body
+      (if (lt (len dom) 20) (then (ret -1)))
+      (let r (call cur::read_u32_le dom 8))
+      (if (or (lt r 0) (gt r 2047)) (then (ret -1)))
+      (ret r)))
+
+  (fn r_kind
+    (params (ref dom bytes) (val id i64))
+    (eff)
+    (ret i64)
+    (body
+      (let k (call r_node_field dom id 0))
+      (if (or (lt k xdoc::XML_ELEMENT) (gt k xdoc::XML_PI)) (then (ret 0)))
+      (ret k)))
+
+  (fn r_parent
+    (params (ref dom bytes) (val id i64))
+    (eff)
+    (ret i64)
+    (body (ret (call r_opt_id (call r_node_field dom id 4)))))
+
+  (fn r_first_child
+    (params (ref dom bytes) (val id i64))
+    (eff)
+    (ret i64)
+    (body (ret (call r_opt_id (call r_node_field dom id 8)))))
+
+  (fn r_next_sibling
+    (params (ref dom bytes) (val id i64))
+    (eff)
+    (ret i64)
+    (body (ret (call r_opt_id (call r_node_field dom id 12)))))
+
+  (fn r_pool_slice
+    (params (ref dom bytes) (val off i64) (val slen i64))
+    (eff)
+    (ret bytes)
+    (body
+      (let dlen (len dom))
+      (if (lt dlen 20) (then (ret "")))
+      (let pool_off (call cur::read_u32_le dom 16))
+      (if (or (lt pool_off 20) (gt pool_off dlen) (lt off 0) (lt slen 0)) (then (ret "")))
+      (let avail (sub dlen pool_off))
+      (if (or (gt off avail) (gt slen (sub avail off))) (then (ret "")))
+      (ret (subslice_bytes dom (add pool_off off) slen))))
+
+  (fn r_name
+    (params (ref dom bytes) (val id i64))
+    (eff)
+    (ret bytes)
+    (body (ret (call r_pool_slice dom (call r_node_field dom id 24) (call r_node_field dom id 28)))))
+
+  (fn r_local_name
+    (params (ref dom bytes) (val id i64))
+    (eff)
+    (ret bytes)
+    (body
+      (let k (call r_kind dom id))
+      (if (and (ne k xdoc::XML_ELEMENT) (ne k xdoc::XML_PI)) (then (ret "")))
+      (let nm (call r_name dom id))
+      (let col (call cur::index_of_byte nm 0 (len nm) 58))
+      (if (or (lt col 0) (ge (add col 1) (len nm))) (then (ret nm)))
+      (let st (add col 1))
+      (ret (subslice_bytes nm st (sub (len nm) st)))))
+
+  (fn r_ns_uri
+    (params (ref dom bytes) (val id i64))
+    (eff)
+    (ret bytes)
+    (body (ret (call r_pool_slice dom (call r_node_field dom id 32) (call r_node_field dom id 36)))))
+
+  (fn r_attr_count
+    (params (ref dom bytes) (val id i64))
+    (eff)
+    (ret i64)
+    (ens (and (ge result 0) (le result 4096)))
+    (body
+      (let c (call r_node_field dom id 20))
+      (if (or (lt c 0) (gt c 4096)) (then (ret 0)))
+      (ret c)))
+
+  (fn r_attr_pair
+    (params (ref dom bytes) (val id i64) (val idx i64) (val col_off i64))
+    (eff)
+    (ret bytes)
+    (req (and (ge col_off 0) (le col_off 16)))
+    (body
+      (let dlen (len dom))
+      (if (lt dlen 20) (then (ret "")))
+      (let ncnt (call cur::read_u32_le dom 4))
+      (let acnt (call cur::read_u32_le dom 12))
+      (if (or (lt id 0) (ge id ncnt) (gt ncnt 2048) (lt acnt 0) (gt acnt 4096)) (then (ret "")))
+      (let ast (call r_node_field dom id 16))
+      (let alc (call r_node_field dom id 20))
+      (if (or (lt idx 0) (ge idx alc) (lt ast 0) (gt ast acnt) (gt idx (sub acnt ast))) (then (ret "")))
+      (let a_base (add (add 20 (mul ncnt 40)) (mul (add ast idx) 24)))
+      (if (gt (add a_base 24) dlen) (then (ret "")))
+      (ret (call r_pool_slice dom (call cur::read_u32_le dom (add a_base col_off)) (call cur::read_u32_le dom (add a_base (add col_off 4)))))))
+
+  (fn r_collect_text
+    (params (ref dom bytes) (val id i64) (val depth i64) (mut out sb::StrBuf))
+    (eff alloc)
+    (ret unit)
+    (req (and (ge depth 0) (le depth 64)))
+    (decreases (sub 64 depth))
+    (body
+      (let k (call r_kind dom id))
+      (if (or (eq k xdoc::XML_TEXT) (eq k xdoc::XML_CDATA) (eq k xdoc::XML_COMMENT))
+        (then (do (call sb::str_buf_push_bytes out (call r_name dom id))) (ret unit)))
+      (if (eq k xdoc::XML_PI)
+        (then (do (call sb::str_buf_push_bytes out (call r_ns_uri dom id))) (ret unit)))
+      (if (or (ne k xdoc::XML_ELEMENT) (ge depth 64)) (then (ret unit)))
+      (let_mut ch (call r_first_child dom id))
+      (let_mut g 0)
+      (while (inv (and (ge g 0) (le g 2048))) (decreases (sub 2048 g)) (and (ge ch 0) (lt g 2048))
+        (let ck (call r_kind dom ch))
+        (if (or (eq ck xdoc::XML_ELEMENT) (eq ck xdoc::XML_TEXT) (eq ck xdoc::XML_CDATA))
+          (then (do (call r_collect_text dom ch (add depth 1) out))))
+        (set ch (call r_next_sibling dom ch))
+        (set g (add g 1)))
+      (ret unit)))
+
+  (fn r_item_string_val
+    (params (ref dom bytes) (val nid i64) (val aidx i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (ge aidx 0) (then (ret (call r_attr_pair dom nid aidx 8))))
+      (let_mut out (call sb::str_buf_new 32))
+      (do (call r_collect_text dom nid 0 out))
+      (ret (call sb::str_buf_finish out))))
+)

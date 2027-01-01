@@ -32,7 +32,7 @@
     (body
       (ret (or (and (ge status 200) (lt status 400)) (eq status 422)))))
 
-  ; Returns `true` iff `url` is a safe navigation/history URL (rejects `javascript:`, `data:`, `vbscript:`).
+  ; Returns `true` iff `url` is a safe navigation/history URL (rejects `javascript:`, `data:`, `vbscript:`, `//`, `/\`, `\`, and CTLs).
   (fn is_safe_url
     (params (ref url bytes))
     (eff)
@@ -40,12 +40,17 @@
     (body
       (let n (len url))
       (if (eq n 0) (then (ret false)))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let ch (load_u8 url i))
+        (if (or (le ch 31) (eq ch 127) (eq ch 92)) (then (ret false)))
+        (set i (add i 1)))
       (let c0 (load_u8 url 0))
-      (if (or (le c0 32) (eq c0 127)) (then (ret false)))
+      (if (eq c0 32) (then (ret false)))
       (if (or (eq c0 47) (eq c0 46) (eq c0 63) (eq c0 35))
         (then
-          ; Reject protocol-relative `//evil.example` open redirects.
-          (if (and (eq c0 47) (ge n 2) (eq (load_u8 url 1) 47)) (then (ret false)))
+          ; Reject protocol-relative `//evil.example` and `/\evil.example` open redirects.
+          (if (and (eq c0 47) (ge n 2) (or (eq (load_u8 url 1) 47) (eq (load_u8 url 1) 92))) (then (ret false)))
           (ret true)))
       (if (and (ge n 7) (call cur::bytes_eq_ci (subslice_bytes url 0 7) "http://")) (then (ret true)))
       (if (and (ge n 8) (call cur::bytes_eq_ci (subslice_bytes url 0 8) "https://")) (then (ret true)))

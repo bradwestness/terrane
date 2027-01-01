@@ -46,6 +46,19 @@
       (if (gt n 0) (then (copy_bytes out 0 src 0 n)))
       (ret out)))
 
+  (fn append_b
+    (params (ref a bytes) (ref b bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let na (len a))
+      (let nb (len b))
+      (if (or (gt na 4096) (gt nb 4096)) (then (ret "")))
+      (let out (alloc_bytes (add na nb)))
+      (if (gt na 0) (then (copy_bytes out 0 a 0 na)))
+      (if (gt nb 0) (then (copy_bytes out na b 0 nb)))
+      (ret out)))
+
   (fn test_deflate_zlib_roundtrip_and_bomb_caps
     (params)
     (eff alloc)
@@ -98,6 +111,12 @@
       (if (not (get bc ok)) (then (ret false)))
       (let bd (call def::zlib_decompress (get bc data) 512))
       (if (or (not (get bd ok)) (not (call cur::bytes_eq (get bd data) bin))) (then (ret false)))
+
+      ; 9. Trailing garbage bytes rejected in deflate_decompress & zlib_decompress
+      (let dt_r (call def::deflate_decompress (call append_b (get e_c data) "Z") 64))
+      (if (or (get dt_r ok) (ne (get dt_r err) def::ERR_INVALID)) (then (ret false)))
+      (let zt_r (call def::zlib_decompress (call append_b (get z_c data) "Z") 512))
+      (if (or (get zt_r ok) (ne (get zt_r err) def::ERR_INVALID)) (then (ret false)))
       (ret true)))
 
   (fn test_gzip_roundtrip_headers_and_checksums
@@ -173,5 +192,14 @@
       (if (not (get g2 ok)) (then (ret false)))
       (let gd2 (call gz::gzip_decompress (get g2 data) 64))
       (if (or (not (get gd2 ok)) (not (call cur::bytes_eq (get gd2 data) "hello!!"))) (then (ret false)))
+
+      ; 9. RFC 1952 multi-member GZIP concatenation + trailing garbage rejection
+      (let gm1 (call gz::gzip_compress "hello "))
+      (let gm2 (call gz::gzip_compress "world"))
+      (if (or (not (get gm1 ok)) (not (get gm2 ok))) (then (ret false)))
+      (let gcat (call gz::gzip_decompress (call append_b (get gm1 data) (get gm2 data)) 64))
+      (if (or (not (get gcat ok)) (not (call cur::bytes_eq (get gcat data) "hello world"))) (then (ret false)))
+      (let gtr_r (call gz::gzip_decompress (call append_b (get gm1 data) "X") 64))
+      (if (get gtr_r ok) (then (ret false)))
       (ret true)))
 )

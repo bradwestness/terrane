@@ -217,12 +217,28 @@
       (do (call app::res_html res 200 full_html))
       (ret unit)))
 
+  (fn is_safe_local_url
+    (params (ref url bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len url))
+      (if (eq n 0) (then (ret false)))
+      (if (ne (load_u8 url 0) 47) (then (ret false)))
+      (if (and (ge n 2) (or (eq (load_u8 url 1) 47) (eq (load_u8 url 1) 92))) (then (ret false)))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 url i))
+        (if (or (le c 31) (eq c 127) (eq c 92)) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
   (fn res_redirect
     (params (mut res app::Response) (ref req app::Request) (ref url bytes))
     (eff alloc net)
     (ret unit)
     (body
-      (let safe_u (select (call hb::html_safe_href url) url "/"))
+      (let safe_u (select (call is_safe_local_url url) url "/"))
       (if (call req_is_pave req)
         (then
           (do (call app::res_header res "Pave-Redirect" safe_u))
@@ -250,7 +266,7 @@
       (if (gt (len retarget) 0) (then (do (call app::res_header res "Pave-Retarget" retarget))))
       (if (gt (len reswap) 0) (then (do (call app::res_header res "Pave-Reswap" reswap))))
       (if (gt (len trigger) 0) (then (do (call app::res_header res "Pave-Trigger" trigger))))
-      (if (and (gt (len push_url) 0) (call hb::html_safe_href push_url))
+      (if (and (gt (len push_url) 0) (call is_safe_local_url push_url))
         (then (do (call app::res_header res "Pave-Push-Url" push_url))))
       (do (call app::res_html res st html))
       (ret unit)))

@@ -10,6 +10,7 @@ SameSite=Lax`), and `Cookie` request header extraction.
 
 ## Dependencies
 - `std/core` (allow: `pure`)
+- `std/alloc` (allow: `alloc`)
 - `std/http` (allow: `alloc`)
 - `std/crypto` (allow: `alloc, rng`)
 
@@ -51,8 +52,10 @@ support zero-downtime session key rotation.
 
 ### `session_set_cookie_header(cookie_name: bytes, token: bytes, path: bytes, max_age_sec: int, secure: bool, same_site: bytes) -> bytes`
 
-Builds a sanitized `Set-Cookie` header value (`<name>=<token>; Path=<path>; Max-Age=<n>;
-HttpOnly[; Secure]; SameSite=<Lax|Strict|None>`), stripping CRLF/semicolon characters from inputs.
+Builds a dynamically sized, sanitized `Set-Cookie` header value (`<name>=<token>; Path=<path>;
+Max-Age=<n>; HttpOnly[; Secure]; SameSite=<Lax|Strict|None>`), validating `cookie_name` against
+RFC 6265 token characters (returning `""` if invalid) and stripping control/semicolon bytes without
+ever truncating security flags.
 
 ### `session_clear_cookie_header(cookie_name: bytes, path: bytes, secure: bool) -> bytes`
 
@@ -71,5 +74,5 @@ absent.
 
 ### `cookie_get(req_headers: bytes, cookie_name: bytes) -> bytes`
 
-Extracts the value of `cookie_name` from the `Cookie:` header inside normalized `req_headers`,
-returning empty bytes if absent.
+Extracts the value of `cookie_name` across all `Cookie:` header lines inside normalized
+`req_headers`, returning empty bytes if absent.

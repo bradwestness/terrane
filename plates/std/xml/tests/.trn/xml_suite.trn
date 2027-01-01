@@ -36,6 +36,21 @@
       (if (call xdoc::xml_is_valid "<!-- a -- b --><a/>") (then (ret false)))
       (if (call xdoc::xml_is_valid "<a x=\"&bogus;\"/>") (then (ret false)))
       (if (call xdoc::xml_is_valid "<a/><b/>") (then (ret false)))
+      ; 4. Wave 2D security regressions: DAG DOM, serialization injection, dup expanded attr, CTLs, bad PI/decl
+      ; Crafted 2-node DAG DOM (node 0 has fc=1 AND nsib=1) must fail xml_validate_dom
+      (let dag_dom "XML1\x02\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x64\x00\x00\x00\x01\x00\x00\x00\xff\xff\xff\xff\x01\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\xff\xff\xff\xff\xff\xff\xff\xff\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00ab")
+      (if (call xdoc::xml_validate_dom dag_dom) (then (ret false)))
+      ; Serialization injection DOM (element name "a>b" invalid QName) must fail xml_validate_dom
+      (let inj_dom "XML1\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x3c\x00\x00\x00\x01\x00\x00\x00\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x03\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00a>b")
+      (if (call xdoc::xml_validate_dom inj_dom) (then (ret false)))
+      ; Duplicate expanded-name attributes across distinct prefixes bound to the same namespace URI
+      (if (call xdoc::xml_is_valid "<r xmlns:a=\"urn:x\" xmlns:b=\"urn:x\" a:k=\"1\" b:k=\"2\"/>") (then (ret false)))
+      ; Raw illegal control character, missing whitespace after PI target, uppercase XML decl, non-UTF-8 encoding
+      (if (call xdoc::xml_is_valid "<r>a\x01b</r>") (then (ret false)))
+      (if (call xdoc::xml_is_valid "<?foo!bar?><r/>") (then (ret false)))
+      (if (call xdoc::xml_is_valid "<?XML version=\"1.0\"?><r/>") (then (ret false)))
+      (if (call xdoc::xml_is_valid "<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?><r/>") (then (ret false)))
+      (if (not (call xdoc::xml_is_valid "<?xml version=\"1.0\" encoding=\"UTF-8\"?><r/>")) (then (ret false)))
       (ret true)))
 
   (fn test_xpath_axes_predicates_and_funcs

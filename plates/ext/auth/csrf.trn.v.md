@@ -25,6 +25,7 @@ constant-time verification (`csrf_mint`, `csrf_mint_with_nonce`, `csrf_verify`,
 
 Deterministic CSRF token minting using a 16-byte `nonce16` and `now_sec` Unix timestamp, returning
 `<b64url(nonce16 || issued_be64)>.<b64url(hmac_sha256(secret, "csrf:" || session_id || ":" || payload))>`.
+Fails closed (returns empty bytes) if `session_id` is empty or exceeds 4096 bytes.
 
 - Given `len(secret) >= 16 and len(nonce16) == 16`
 

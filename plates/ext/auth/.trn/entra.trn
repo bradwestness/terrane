@@ -1,5 +1,6 @@
 ; Pure-Terrane Microsoft Entra ID / Workload Identity / Managed Identity credential chain.
 (module ext/auth/entra
+  (use std/core/cursor as cur)
   (use std/alloc/str_buf as sb)
   (use std/time/clock as clk)
   (use std/text/str as tstr)
@@ -122,6 +123,33 @@
         (set i (add i 1)))
       (ret true)))
 
+  (fn is_clean_hdr_val
+    (params (ref s bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len s))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 s i))
+        (if (or (lt c 32) (ge c 127)) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  (fn is_allowed_entra_url
+    (params (ref url bytes) (val allow_imds bool))
+    (eff alloc)
+    (ret bool)
+    (body
+      (if (or (eq (len url) 0) (not (call is_clean_hdr_val url)) (call tstr::contains url "#")) (then (ret false)))
+      (let pu (call cw::parse_url url))
+      (if (not (get pu ok)) (then (ret false)))
+      (if (get pu is_https) (then (ret true)))
+      (let h (get pu host))
+      (if (or (call cur::bytes_eq h "127.0.0.1") (call cur::bytes_eq h "localhost")
+              (call cur::bytes_eq h "::1") (call cur::bytes_eq h "[::1]")) (then (ret true)))
+      (ret (and allow_imds (call cur::bytes_eq h "169.254.169.254")))))
+
   (fn entra_token_url
     (params (ref authority bytes) (ref tenant_id bytes))
     (eff alloc)
@@ -129,6 +157,8 @@
     (body
       (if (not (call is_safe_tenant_id tenant_id)) (then (ret (alloc_bytes 0))))
       (let auth (select (gt (len authority) 0) authority "https://login.microsoftonline.com"))
+      (if (or (call tstr::contains auth "?") (not (call is_allowed_entra_url auth false)))
+        (then (ret (alloc_bytes 0))))
       (let_mut alen (len auth))
       (if (and (gt alen 0) (eq (load_u8 auth (sub alen 1)) 47))
         (then (set alen (sub alen 1))))
@@ -347,8 +377,8 @@
     (body
       (if (or (eq (len url) 0) (eq (len form_body) 0))
         (then (ret (call entra_err 0 "invalid Entra token request"))))
-      (let pu (call cw::parse_url url))
-      (if (not (get pu ok)) (then (ret (call entra_err 0 "invalid Entra authority URL"))))
+      (if (not (call is_allowed_entra_url url false))
+        (then (ret (call entra_err 0 "invalid Entra authority URL"))))
       (let c0 (call hc::client_new ""))
       (let c1 (call hc::client_with_timeouts c0 (get cfg timeout_ms) (get cfg timeout_ms)))
       (let c2 (call hc::client_with_ca_pem c1 (get cfg ca_pem)))
@@ -403,17 +433,17 @@
       (do (call sb::str_buf_push_bytes hdr_sb "Metadata: true\r\nAccept: application/json"))
       (if (gt (len idep) 0)
         (then
-          (let pu (call cw::parse_url idep))
-          (if (not (get pu ok)) (then (ret (call entra_err 0 "invalid IDENTITY_ENDPOINT URL"))))
+          (if (not (call is_allowed_entra_url idep true)) (then (ret (call entra_err 0 "invalid IDENTITY_ENDPOINT URL"))))
           (set base_url "")
           (set target (call entra_app_service_target idep resource (get cfg client_id)))
           (if (gt (len (get cfg identity_header)) 0)
             (then
+              (if (not (call is_clean_hdr_val (get cfg identity_header)))
+                (then (ret (call entra_err 0 "invalid IDENTITY_HEADER"))))
               (do (call sb::str_buf_push_bytes hdr_sb "\r\nX-IDENTITY-HEADER: "))
               (do (call sb::str_buf_push_bytes hdr_sb (get cfg identity_header))))))
         (else
-          (let pu2 (call cw::parse_url base_url))
-          (if (not (get pu2 ok)) (then (ret (call entra_err 0 "invalid IMDS endpoint URL"))))
+          (if (not (call is_allowed_entra_url base_url true)) (then (ret (call entra_err 0 "invalid IMDS endpoint URL"))))
           (set target (call entra_imds_target resource (get cfg client_id)))))
       (let c0 (call hc::client_new base_url))
       (let c1 (call hc::client_with_timeouts c0 (get cfg timeout_ms) (get cfg timeout_ms)))

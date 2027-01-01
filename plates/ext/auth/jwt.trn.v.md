@@ -69,7 +69,9 @@ registered claims.
 
 ### `jwt_verify_jwks(token: bytes, jwks_json: bytes, expected_iss: bytes, expected_aud: bytes, now_sec: int, leeway_sec: int) -> JwtResult`
 
-Parses the JWT header (`alg`, optional `kid`), locates the matching asymmetric public key in a
-RFC 7517 JWKS JSON document (`{"keys":[...]}` supporting `OKP/Ed25519`, `EC/P-256`, and `RSA`
-keys), verifies the signature, and validates registered claims. Rejects `alg: "none"` and
+Parses the JWT header (`alg`, optional `kid`, rejecting unsupported RFC 7515 `"crit"` extensions and
+non-string `"kid"` values), locates the matching asymmetric signing key (`use == "sig"` / `key_ops`
+including `"verify"`, RSA modulus >= 2048 bits) in an RFC 7517 JWKS JSON document (`{"keys":[...]}`
+supporting `OKP/Ed25519`, `EC/P-256`, and `RSA` keys), verifies the signature, and validates
+registered claims (`exp` strictly in the future, `nbf`, `iss`, `aud`). Rejects `alg: "none"` and
 symmetric `HS*` keys in JWKS verification to prevent key-confusion attacks.

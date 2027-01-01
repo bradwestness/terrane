@@ -240,22 +240,24 @@
       (let c_zero 0)
       (let c_lo (select (eq nsym alpha) 0 1))
       (let c_hi (select (eq n_short 0) 1 (select (eq nsym alpha) 1 3)))
-      (let_mut sp 32768)
-      (let_mut si 0)
-      (while (inv (and (ge si 0) (le si alpha) (ge sp 0) (le sp 32768))) (decreases (sub alpha si)) (and (lt si alpha) (gt sp 0))
-        (if (ne (load used si) gen)
-          (then (if (not (call bw_write_bits w c_zero cl_c0)) (then (ret false))))
-          (else
-            (let l (load lens si))
-            (if (eq l lo_b)
-              (then (if (not (call bw_write_bits w c_lo cl_cl)) (then (ret false))))
-              (else (if (not (call bw_write_bits w c_hi cl_ch)) (then (ret false)))))
-            (if (and (ge l 1) (le l 15))
-              (then
-                (let dec (shr_u 32768 l))
-                (if (or (lt dec 0) (gt dec sp)) (then (ret false)))
-                (set sp (sub sp dec))))))
-        (set si (add si 1)))
+      (if (not (and (eq nsym alpha) (eq n_short 0)))
+        (then
+          (let_mut sp 32768)
+          (let_mut si 0)
+          (while (inv (and (ge si 0) (le si alpha) (ge sp 0) (le sp 32768))) (decreases (sub alpha si)) (and (lt si alpha) (gt sp 0))
+            (if (ne (load used si) gen)
+              (then (if (not (call bw_write_bits w c_zero cl_c0)) (then (ret false))))
+              (else
+                (let l (load lens si))
+                (if (eq l lo_b)
+                  (then (if (not (call bw_write_bits w c_lo cl_cl)) (then (ret false))))
+                  (else (if (not (call bw_write_bits w c_hi cl_ch)) (then (ret false)))))
+                (if (and (ge l 1) (le l 15))
+                  (then
+                    (let dec (shr_u 32768 l))
+                    (if (or (lt dec 0) (gt dec sp)) (then (ret false)))
+                    (set sp (sub sp dec))))))
+            (set si (add si 1)))))
       (ret true)))
 
   (fn find_ins_code

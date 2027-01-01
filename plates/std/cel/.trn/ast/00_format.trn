@@ -273,6 +273,7 @@
       (while (inv (and (ge i 0) (le i nc))) (decreases (sub nc i)) (lt i nc)
         (let off (add 16 (mul i 24)))
         (let k (load_u8 ast off))
+        (let aux (load_u8 ast (add off 1)))
         (if (or (lt k NK_NULL) (gt k NK_MACRO)) (then (ret false)))
         (let soff (call rd_u32 ast (add off 4)))
         (let slen (call rd_u32 ast (add off 8)))
@@ -287,7 +288,9 @@
         (if (eq k NK_TERNARY)
           (then (if (or (lt c0 0) (ge c0 i) (lt c1 0) (ge c1 i) (lt c2 0) (ge c2 i)) (then (ret false)))))
         (if (eq k NK_MACRO)
-          (then (if (or (lt c0 0) (ge c0 i) (lt c1 0) (ge c1 i)) (then (ret false)))))
+          (then
+            (if (or (lt c0 0) (ge c0 i) (lt c1 0) (ge c1 i) (lt c2 -1) (ge c2 i)) (then (ret false)))
+            (if (and (ne aux MAC_MAP) (ne c2 -1)) (then (ret false)))))
         (if (or (eq k NK_LIST) (eq k NK_MAP))
           (then
             (if (or (lt c0 0) (lt c1 0) (gt c0 ec) (gt c1 MAX_EXTRA)) (then (ret false)))
@@ -300,7 +303,7 @@
               (set j (add j 1)))))
         (if (eq k NK_CALL)
           (then
-            (if (and (ge c0 0) (ge c0 i)) (then (ret false)))
+            (if (or (and (ne aux 0) (lt c0 0)) (and (ge c0 0) (ge c0 i))) (then (ret false)))
             (if (or (lt c1 0) (lt c2 0) (gt c1 ec) (gt c2 (sub ec c1))) (then (ret false)))
             (let_mut j 0)
             (while (inv (and (ge j 0) (le j c2))) (decreases (sub c2 j)) (lt j c2)
@@ -327,7 +330,9 @@
     (body
       (let pl (get st pool))
       (let off (get pl count))
-      (if (or (lt off 0) (gt off (len (get pl data)))) (then (ret 0)))
+      (if (or (lt off 0) (gt off (len (get pl data)))) (then (let _e (call set_err st "CEL string pool overflow")) (ret 0)))
+      (if (or (gt (len s) 65536) (gt off (sub 65536 (len s))))
+        (then (let _e (call set_err st "CEL string pool limit exceeded")) (ret 0)))
       (do (call sb::str_buf_push_bytes pl s))
       (ret off)))
 

@@ -180,11 +180,12 @@
     (body
       (let hn (len hay)) (let nn (len needle))
       (if (eq nn 0) (then (ret true)))
-      (if (gt nn hn) (then (ret false)))
+      (if (or (gt nn hn) (gt hn 16384)) (then (ret false)))
+      (let c0 (load_u8 needle 0))
       (let lim (sub hn nn))
       (let_mut i 0)
       (while (inv (and (ge i 0) (le i (add lim 1)))) (decreases (sub (add lim 1) i)) (le i lim)
-        (if (call cur::slices_eq hay i nn needle 0 nn) (then (ret true)))
+        (if (and (eq (load_u8 hay i) c0) (call cur::slices_eq hay i nn needle 0 nn)) (then (ret true)))
         (set i (add i 1)))
       (ret false)))
 

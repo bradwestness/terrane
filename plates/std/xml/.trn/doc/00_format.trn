@@ -51,6 +51,7 @@
     (params (val total i64) (val pool_off i64) (val off i64) (val slen i64))
     (eff)
     (ret bool)
+    (ens (implies result (and (ge off 0) (ge slen 0) (ge pool_off 0) (le pool_off total) (le (add pool_off off) total) (le slen (sub total (add pool_off off))))))
     (body
       (if (or (lt off 0) (lt slen 0) (lt pool_off 0) (gt pool_off total))
         (then (ret false)))
@@ -81,7 +82,25 @@
       (let uoff (call cur::read_u32_le dom (add base 32)))
       (let ulen (call cur::read_u32_le dom (add base 36)))
       (if (not (call slice_ok (len dom) pool_off noff nlen)) (then (ret false)))
-      (ret (call slice_ok (len dom) pool_off uoff ulen))))
+      (if (not (call slice_ok (len dom) pool_off uoff ulen)) (then (ret false)))
+      (let npos (add pool_off noff))
+      (let upos (add pool_off uoff))
+      (if (not (call has_only_valid_xml_bytes dom npos nlen)) (then (ret false)))
+      (if (not (call has_only_valid_xml_bytes dom upos ulen)) (then (ret false)))
+      (if (or (eq kind XML_ELEMENT) (eq kind XML_PI))
+        (then
+          (if (not (call is_valid_qname_slice dom npos nlen)) (then (ret false)))))
+      (if (eq kind XML_CDATA)
+        (then
+          (if (call slice_contains3 dom npos nlen 93 93 62) (then (ret false)))))
+      (if (eq kind XML_COMMENT)
+        (then
+          (if (call slice_contains2 dom npos nlen 45 45) (then (ret false)))
+          (if (and (gt nlen 0) (eq (load_u8 dom (add npos (sub nlen 1))) 45)) (then (ret false)))))
+      (if (eq kind XML_PI)
+        (then
+          (if (call slice_contains2 dom upos ulen 63 62) (then (ret false)))))
+      (ret true)))
 
   (fn validate_attr_row
     (params (ref dom bytes) (val a_base i64) (val i i64) (val pool_off i64))
@@ -98,7 +117,10 @@
       (let ulen (call cur::read_u32_le dom (add base 20)))
       (if (not (call slice_ok (len dom) pool_off noff nlen)) (then (ret false)))
       (if (not (call slice_ok (len dom) pool_off voff vlen)) (then (ret false)))
-      (ret (call slice_ok (len dom) pool_off uoff ulen))))
+      (if (not (call slice_ok (len dom) pool_off uoff ulen)) (then (ret false)))
+      (if (not (call is_valid_qname_slice dom (add pool_off noff) nlen)) (then (ret false)))
+      (if (not (call has_only_valid_xml_bytes dom (add pool_off voff) vlen)) (then (ret false)))
+      (ret (call has_only_valid_xml_bytes dom (add pool_off uoff) ulen))))
 
   (fn xml_validate_dom
     (params (ref dom bytes))
@@ -126,8 +148,7 @@
       (while (inv (and (ge j 0) (le j acnt))) (decreases (sub acnt j)) (lt j acnt)
         (if (not (call validate_attr_row dom a_base j pool_off)) (then (ret false)))
         (set j (add j 1)))
-      (let rkind (call cur::read_u32_le dom (add 20 (mul root 40))))
-      (ret (eq rkind XML_ELEMENT))))
+      (ret (call validate_tree_edges dom ncnt root))))
 
   (fn xml_node_count
     (params (ref dom bytes))
@@ -254,6 +275,95 @@
       (let ulen (call cur::read_u32_le dom (add base 36)))
       (ret (call read_pool_slice dom pool_off uoff ulen))))
 
+  ; O(1) internal accessors for DOMs already validated at the top-level entrypoint.
+  (fn raw_node_field
+    (params (ref dom bytes) (val id i64) (val field_off i64))
+    (eff)
+    (ret i64)
+    (req (and (ge field_off 0) (le field_off 36)))
+    (body
+      (if (lt (len dom) 20) (then (ret -1)))
+      (let ncnt (call cur::read_u32_le dom 4))
+      (if (or (lt id 0) (ge id ncnt) (gt ncnt MAX_NODES)) (then (ret -1)))
+      (let off (add (add 20 (mul id 40)) field_off))
+      (if (gt (add off 4) (len dom)) (then (ret -1)))
+      (ret (call cur::read_u32_le dom off))))
+
+  (fn raw_kind
+    (params (ref dom bytes) (val id i64))
+    (eff)
+    (ret i64)
+    (body
+      (let k (call raw_node_field dom id 0))
+      (if (or (lt k XML_ELEMENT) (gt k XML_PI)) (then (ret 0)))
+      (ret k)))
+
+  (fn raw_first_child
+    (params (ref dom bytes) (val id i64))
+    (eff)
+    (ret i64)
+    (body (ret (call decode_opt_id (call raw_node_field dom id 8)))))
+
+  (fn raw_next_sibling
+    (params (ref dom bytes) (val id i64))
+    (eff)
+    (ret i64)
+    (body (ret (call decode_opt_id (call raw_node_field dom id 12)))))
+
+  (fn raw_name
+    (params (ref dom bytes) (val id i64))
+    (eff)
+    (ret bytes)
+    (body
+      (if (lt (len dom) 20) (then (ret "")))
+      (let pool_off (call cur::read_u32_le dom 16))
+      (let noff (call raw_node_field dom id 24))
+      (let nlen (call raw_node_field dom id 28))
+      (ret (call read_pool_slice dom pool_off noff nlen))))
+
+  (fn raw_ns_uri
+    (params (ref dom bytes) (val id i64))
+    (eff)
+    (ret bytes)
+    (body
+      (if (lt (len dom) 20) (then (ret "")))
+      (let pool_off (call cur::read_u32_le dom 16))
+      (let uoff (call raw_node_field dom id 32))
+      (let ulen (call raw_node_field dom id 36))
+      (ret (call read_pool_slice dom pool_off uoff ulen))))
+
+  (fn raw_attr_count
+    (params (ref dom bytes) (val id i64))
+    (eff)
+    (ret i64)
+    (ens (and (ge result 0) (le result MAX_ATTRS)))
+    (body
+      (let c (call raw_node_field dom id 20))
+      (if (or (lt c 0) (gt c MAX_ATTRS)) (then (ret 0)))
+      (ret c)))
+
+  (fn raw_attr_pair
+    (params (ref dom bytes) (val id i64) (val idx i64) (val off_col i64))
+    (eff)
+    (ret bytes)
+    (req (and (ge off_col 0) (le off_col 16)))
+    (body
+      (let dlen (len dom))
+      (if (lt dlen 20) (then (ret "")))
+      (let ncnt (call cur::read_u32_le dom 4))
+      (let acnt (call cur::read_u32_le dom 12))
+      (if (or (lt id 0) (ge id ncnt) (gt ncnt MAX_NODES) (lt acnt 0) (gt acnt MAX_ATTRS)) (then (ret "")))
+      (let ast (call raw_node_field dom id 16))
+      (let alc (call raw_node_field dom id 20))
+      (if (or (lt idx 0) (ge idx alc) (lt ast 0) (gt ast acnt) (gt idx (sub acnt ast)))
+        (then (ret "")))
+      (let pool_off (call cur::read_u32_le dom 16))
+      (let a_base (add (add 20 (mul ncnt 40)) (mul (add ast idx) 24)))
+      (if (gt (add a_base 24) dlen) (then (ret "")))
+      (let soff (call cur::read_u32_le dom (add a_base off_col)))
+      (let slen (call cur::read_u32_le dom (add a_base (add off_col 4))))
+      (ret (call read_pool_slice dom pool_off soff slen))))
+
   (fn collect_text_rec
     (params (ref dom bytes) (val id i64) (val depth i64) (mut out sb::StrBuf))
     (eff alloc)
@@ -261,24 +371,24 @@
     (req (and (ge depth 0) (le depth MAX_DEPTH)))
     (decreases (sub MAX_DEPTH depth))
     (body
-      (let k (call xml_kind dom id))
+      (let k (call raw_kind dom id))
       (if (or (eq k XML_TEXT) (eq k XML_CDATA) (eq k XML_COMMENT))
         (then
-          (do (call sb::str_buf_push_bytes out (call xml_name dom id)))
+          (do (call sb::str_buf_push_bytes out (call raw_name dom id)))
           (ret unit)))
       (if (eq k XML_PI)
         (then
-          (do (call sb::str_buf_push_bytes out (call xml_ns_uri dom id)))
+          (do (call sb::str_buf_push_bytes out (call raw_ns_uri dom id)))
           (ret unit)))
       (if (or (ne k XML_ELEMENT) (ge depth MAX_DEPTH)) (then (ret unit)))
-      (let_mut ch (call xml_first_child dom id))
+      (let_mut ch (call raw_first_child dom id))
       (let_mut guard 0)
       (while (inv (and (ge guard 0) (le guard MAX_NODES))) (decreases (sub MAX_NODES guard))
         (and (ge ch 0) (lt guard MAX_NODES))
-        (let ck (call xml_kind dom ch))
+        (let ck (call raw_kind dom ch))
         (if (or (eq ck XML_ELEMENT) (eq ck XML_TEXT) (eq ck XML_CDATA))
           (then (do (call collect_text_rec dom ch (add depth 1) out))))
-        (set ch (call xml_next_sibling dom ch))
+        (set ch (call raw_next_sibling dom ch))
         (set guard (add guard 1)))
       (ret unit)))
 
@@ -346,12 +456,13 @@
     (eff alloc)
     (ret bytes)
     (body
-      (let ac (call xml_attr_count dom id))
+      (if (not (call xml_validate_dom dom)) (then (ret "")))
+      (let ac (call raw_attr_count dom id))
       (let_mut i 0)
       (while (inv (and (ge i 0) (le i ac))) (decreases (sub ac i)) (lt i ac)
-        (if (call cur::bytes_eq (call xml_attr_name dom id i) name)
+        (if (call cur::bytes_eq (call raw_attr_pair dom id i 0) name)
           (then
-            (let v (call xml_attr_val dom id i))
+            (let v (call raw_attr_pair dom id i 8))
             (let_mut out (call sb::str_buf_new 32))
             (do (call sb::str_buf_push_u8 out 0))
             (do (call sb::str_buf_push_bytes out v))

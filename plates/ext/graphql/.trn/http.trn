@@ -39,6 +39,8 @@
       (let sdl_path (call sb::str_buf_finish sb_sdl))
       (if (call cur::bytes_eq path sdl_path)
         (then
+          (if (not playground_enabled)
+            (then (ret (call hs::json_response 404 (call gc::gql_error_json "GraphQL SDL discovery is disabled")))))
           (if (gt (len sdl) 0)
             (then (ret (call hs::text_response 200 sdl)))
             (else (ret (call hs::json_response 404 (call gc::gql_error_json "GraphQL SDL not configured")))))))

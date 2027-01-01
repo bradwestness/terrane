@@ -70,5 +70,21 @@
       (if (or (not (get sd2 ok)) (not (call cur::bytes_eq (get sd2 data) "short!"))) (then (ret false)))
       (let sc3 (call br::brotli_compress_slice_with "" 0 0 sc))
       (if (or (not (get sc3 ok)) (ne (len (get sc3 data)) 1)) (then (ret false)))
+
+      ; 7. All 256 literal byte values + compressible run must compress & roundtrip bit-exact (RFC 7932 single-symbol CL tree)
+      (let all256 (alloc_bytes 512))
+      (let_mut bi 0)
+      (while (inv (and (ge bi 0) (le bi 256))) (decreases (sub 256 bi)) (lt bi 256)
+        (store_u8 all256 bi bi)
+        (store_u8 all256 (add 256 bi) 65)
+        (set bi (add bi 1)))
+      (let c256 (call br::brotli_compress all256))
+      (if (not (get c256 ok)) (then (ret false)))
+      (let d256 (call br::brotli_decompress (get c256 data) 1024))
+      (if (or (not (get d256 ok)) (not (call cur::bytes_eq (get d256 data) all256))) (then (ret false)))
+
+      ; 8. Trailing byte after valid Brotli stream must be rejected with ERR_INVALID
+      (let bad_trail (call br::brotli_decompress "\x06\x00" 64))
+      (if (or (get bad_trail ok) (ne (get bad_trail err) br::ERR_INVALID)) (then (ret false)))
       (ret true)))
 )

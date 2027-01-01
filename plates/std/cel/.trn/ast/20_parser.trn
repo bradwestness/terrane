@@ -447,6 +447,7 @@
     (ret bytes)
     (body
       (let slen (len src))
+      (if (gt slen 16384) (then (ret "\x01CEL expression exceeds 16 KiB limit")))
       (let want (select (gt slen 2046) 2048 (select (lt slen 14) 16 (add slen 2))))
       (let tok_cap (select (gt want MAX_TOKENS) MAX_TOKENS want))
       (let node_cap (select (gt want MAX_NODES) MAX_NODES want))
@@ -468,7 +469,7 @@
           (if (eq (len er) 0) (then (ret "\x01CEL lex error")))
           (ret er)))
       (let root_id (call parse_prec st 0 0))
-      (if (or (lt root_id 0) (ne (call peek_kind st) TK_EOF))
+      (if (or (lt root_id 0) (gt (len (get st err)) 0) (ne (call peek_kind st) TK_EOF))
         (then
           (let msg (select (gt (len (get st err)) 0) (get st err) "unexpected trailing token in CEL expression"))
           (let eb (call sb::str_buf_new 64))
