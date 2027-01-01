@@ -23,7 +23,7 @@ group coordinator via `FindCoordinator`, and automatically refreshes metadata an
 - `ext/tls` (allow: `alloc, clock, fs, net, rng`)
 
 ## Limits
-- Wasm size: <= 256 KB
+- Wasm size: <= 320 KB
 - Memory: <= 4 MB
 - Fuel: <= 20,000,000
 - Overflow: checked
