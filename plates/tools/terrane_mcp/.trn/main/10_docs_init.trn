@@ -269,6 +269,8 @@
     (body
       (let filter (call std/json/parser::get_string_or args_raw "filter" ""))
       (let raw_dir (call std/json/parser::get_string_or args_raw "plates_dir" ""))
+      (if (and (gt (len raw_dir) 0) (not (call mcp_is_safe_ws_path raw_dir)))
+        (then (ret (call cli/mcp/proto::mcp_wrap_tool_result id_raw "invalid workspace-relative 'plates_dir'" true))))
       (let scope (call std/json/parser::get_string_or args_raw "scope" "std"))
       (let root (call resolve_plates_root raw_dir))
       (if (or (gt (len root) 1024) (gt (len filter) 256))

@@ -139,6 +139,9 @@
       (let_mut not_allowed 0)
       (if (ne has_allow 0)
         (then (set not_allowed (band mod_mask (bxor CAP_MASK_16 allow_bits)))))
+      ; `ffi` (bit 13 = 8192) is never implicitly granted without explicit allowlist opt-in.
+      (if (and (ne (band mod_mask 8192) 0) (eq (band allow_bits 8192) 0))
+        (then (set not_allowed (bor not_allowed 8192))))
       (let combined (band (bor denied not_allowed) CAP_MASK_16))
       (if (or (lt combined 0) (gt combined CAP_MASK_16)) (then (ret CAP_MASK_16)))
       (ret combined)))
@@ -343,6 +346,9 @@
     (body
       (let out (alloc 6))
       (let rec_count (load spec_buf 8))
+      (let max_r (div (sub (len spec_buf) SPEC_HDR_LEN) SPEC_REC_STRIDE))
+      (let lim0 (select (lt rec_count max_r) rec_count max_r))
+      (let lim (select (lt lim0 0) 0 lim0))
       (let_mut matched 0)
       (let_mut missing 0)
       (let_mut arity_err 0)
@@ -350,9 +356,9 @@
       (let_mut dups 0)
       (let_mut r 0)
       (while
-        (inv (and (ge r 0) (le r 256) (ge matched 0) (ge missing 0) (ge arity_err 0) (ge res_cheats 0) (ge dups 0)))
-        (decreases (sub 256 r))
-        (and (lt r rec_count) (lt r 256))
+        (inv (and (ge r 0) (le r lim) (ge matched 0) (ge missing 0) (ge arity_err 0) (ge res_cheats 0) (ge dups 0)))
+        (decreases (sub lim r))
+        (lt r lim)
         (let off (add SPEC_HDR_LEN (mul r SPEC_REC_STRIDE)))
         (if (le (add off SPEC_REC_STRIDE) (len spec_buf))
           (then

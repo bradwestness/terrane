@@ -27370,10 +27370,12 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
 
             # 4. Exercise MCP terrane_weir_validate (valid + missing-DLQ error w/ fix_hint) & terrane_weir_simulate
             bad_md = "# bad\n```mermaid\nflowchart LR\n  a([\"In\"]) --> v{\"V\"}\n  v --> s[\"Out\"]\n  d[[\"DLQ\"]]\n```\n"
+            rel_topo = (proj / "topology.md").relative_to(ws).as_posix()
             reqs = [
-                {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "terrane_weir_validate", "arguments": {"path": str(proj / "topology.md")}}},
+                {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "terrane_weir_validate", "arguments": {"path": rel_topo}}},
                 {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "terrane_weir_validate", "arguments": {"topology_md": bad_md}}},
-                {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "terrane_weir_simulate", "arguments": {"path": str(proj / "topology.md"), "ticks": 20, "inflow": 40}}},
+                {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "terrane_weir_simulate", "arguments": {"path": rel_topo, "ticks": 20, "inflow": 40}}},
+                {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "terrane_weir_validate", "arguments": {"path": "/etc/passwd"}}},
             ]
             payload = ("\n".join(json.dumps(r) for r in reqs) + "\n").encode("utf-8")
             mres = run_cmd([self.terrane, "mcp"], cwd=ws, input_data=payload)
@@ -27391,6 +27393,7 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             assert sim_m["ok"] is True and sim_m["conserved"] is True and sim_m["total_injected"] == 800, sim_m
             assert sim_m["total_dlq"] > 0 and sim_m["total_gate_flips"] >= 1, sim_m
             assert len(sim_m["stocks"]) == 1 and sim_m["stocks"][0]["id"] == "work_queue" and sim_m["stocks"][0]["peak_util_bps"] >= 8000, sim_m
+            assert by_id[4]["result"]["isError"] is True, by_id[4]
 
     def test_weir_dev_hotreload_and_ui_simulator(self) -> None:
         """Suite #104: Interactive /simulate & /api/simulate What-If UI and terrane dev Weir topology hot-reload."""
@@ -27566,13 +27569,19 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
                     "jsonrpc": "2.0",
                     "id": 2,
                     "method": "tools/call",
-                    "params": {"name": "terrane_pave_audit", "arguments": {"path": str(wproj)}},
+                    "params": {"name": "terrane_pave_audit", "arguments": {"path": wproj.relative_to(ws).as_posix()}},
                 },
                 {
                     "jsonrpc": "2.0",
                     "id": 3,
                     "method": "tools/call",
-                    "params": {"name": "terrane_pave_audit", "arguments": {"path": str(bad_proj)}},
+                    "params": {"name": "terrane_pave_audit", "arguments": {"path": bad_proj.relative_to(ws).as_posix()}},
+                },
+                {
+                    "jsonrpc": "2.0",
+                    "id": 4,
+                    "method": "tools/call",
+                    "params": {"name": "terrane_pave_audit", "arguments": {"path": "../outside"}},
                 },
             ]
             payload = ("\n".join(json.dumps(r) for r in reqs) + "\n").encode("utf-8")
@@ -27593,6 +27602,7 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
             aud_bad = json.loads(by_id[3]["result"]["content"][0]["text"])
             codes = {f["code"] for f in aud_bad["findings"]}
             assert aud_bad["ok"] is False and "MISSING_CSRF_GUARD" in codes and "PLAINTEXT_SECRET" in codes, aud_bad
+            assert by_id[4]["result"]["isError"] is True, by_id[4]
 
     def test_pave_desktop_phase3_manifest_bundle_install_and_favicon(self) -> None:
         """Suite #106: Pave Desktop Phase 3 (## App manifest, default Pave SVG/ICO icons, terrane init --desktop, terrane bundle across Linux/macOS/Windows, terrane install, and ext/pave SVG favicon)."""
@@ -31126,8 +31136,8 @@ Exercises lazy HWM zeroing and returns `0` on success.
                 t_err.join(timeout=1)
 
             log_txt = cli_log.read_text(encoding="utf-8")
-            assert "compose -f " in log_txt and " up -d postgres redis" in log_txt, log_txt
-            assert " stop postgres redis" in log_txt, log_txt
+            assert "compose -f " in log_txt and " up -d -- postgres redis" in log_txt, log_txt
+            assert " stop -- postgres redis" in log_txt, log_txt
             assert " app" not in log_txt, f"backing services must exclude app container: {log_txt!r}"
             env_file = (ws / ".terrane" / "dev" / "compose.env").read_text(encoding="utf-8")
             assert "DATABASE_URL=postgres://terrane:terrane@127.0.0.1:5432/app" in env_file, env_file

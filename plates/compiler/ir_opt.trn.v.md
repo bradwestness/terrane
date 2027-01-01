@@ -45,7 +45,7 @@ Optimizes a parsed Terrane `(module ...)` AST into semantics-preserving canonica
 
 ### `lift_closures(src: bytes, ast: buf) -> bytes`
 
-Desugars inline `(lambda FType [(cap (v T)...)] (params ...) body...)` expressions into top-level `(struct __LamEnv_N ...)` environment structs, lifted `(fn __lam_N ...)` functions, and `(fn_ref ...)` / `(closure ...)` values so `smt_vcgen`, `ir_opt`, `wasm_emit`, and native backends verify and compile every lambda uniformly. Returns `src` unchanged when no `(lambda ...)` form is present.
+Desugars inline `(lambda FType [(cap (v T)...)] (params ...) body...)` expressions into top-level `(struct LamEnv__N ...)` environment structs, lifted `(fn __lam_N ...)` functions, and `(fn_ref ...)` / `(closure ...)` values so `smt_vcgen`, `ir_opt`, `wasm_emit`, and native backends verify and compile every lambda uniformly. Returns `src` unchanged when no `(lambda ...)` form is present.
 
 - Returns `len(result) >= 0`
 

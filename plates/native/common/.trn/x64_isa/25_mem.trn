@@ -73,10 +73,10 @@
     (ret unit)
     (body
       (do (call x64_emit_expr ctx src ast a1 (add depth 1)))
-      (do (call cs::emit_u8 ctx 80))
-      ; clamp rax >= 0: test rax,rax; jns +2; xor eax,eax
+      ; clamp rax >= 0 BEFORE pushing so slice header [rax+0] never stores negative length
       (do (call x64_emit3 ctx 72 133 192))
       (do (call x64_emit4 ctx 121 2 49 192))
+      (do (call cs::emit_u8 ctx 80))
       ; Saturate huge counts so shl/add never wrap past arena bounds (always triggers OOM in __rt_alloc_zero)
       (if is_buf
         (then

@@ -2385,7 +2385,7 @@
           (set dwpos (call copy_bytes data_wrap dwpos data_sec 0 data_len))
           (set wpos (call write_section work wpos 11 data_wrap dwpos))))
 
-      (if (ge wpos work_cap) (then (ret (alloc_bytes 0))))
+      (if (or (ge wpos work_cap) (ne (load loc_tbl 12) 0)) (then (ret (alloc_bytes 0))))
       (let final_out (alloc_bytes wpos))
       (let _copied (call copy_bytes final_out 0 work 0 wpos))
       (ret final_out))))

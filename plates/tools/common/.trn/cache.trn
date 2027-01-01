@@ -301,13 +301,30 @@
         (set g (add g 1)))
       (ret removed)))
 
+  (fn is_safe_cache_entry
+    (params (ref s bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len s))
+      (if (or (eq n 0) (gt n 160)) (then (ret false)))
+      (if (or (call cur::bytes_eq s ".") (call cur::bytes_eq s "..")) (then (ret false)))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 s i))
+        (let ok (or (and (ge c 48) (le c 57)) (and (ge c 65) (le c 90))
+                    (and (ge c 97) (le c 122)) (eq c 95) (eq c 45) (eq c 46)))
+        (if (not ok) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
   (fn cache_touch_and_prune
     (params (ref subdir bytes) (ref fname bytes) (val max_entries i64))
     (eff alloc fs)
     (ens (and (ge result 0) (implies (or (lt max_entries 2) (gt max_entries 4096)) (eq result 0))))
     (ret i64)
     (body
-      (if (or (lt max_entries 2) (gt max_entries 4096) (not (call is_safe_cache_sub subdir)) (eq (len fname) 0) (gt (len fname) 160))
+      (if (or (lt max_entries 2) (gt max_entries 4096) (not (call is_safe_cache_sub subdir)) (not (call is_safe_cache_entry fname)))
         (then (ret 0)))
       (let dir_p (call cache_subdir_path subdir))
       (let idx_p (call cache_entry_path dir_p ".index"))
@@ -345,7 +362,7 @@
         (if (and (ge s0 0) (gt l0 0) (le s0 on) (le l0 (sub on s0)))
           (then
             (let old_name (subslice_bytes old_idx s0 l0))
-            (if (not (call cur::bytes_eq old_name fname))
+            (if (and (call is_safe_cache_entry old_name) (not (call cur::bytes_eq old_name fname)))
               (then
                 (let ep (call cache_entry_path dir_p old_name))
                 (if (host fs.delete ep) (then (set evicted (add evicted 1))))))))

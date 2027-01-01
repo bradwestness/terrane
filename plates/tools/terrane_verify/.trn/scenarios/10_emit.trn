@@ -564,14 +564,16 @@
 
   ; Flushes accumulated scenario statements into a bounded helper `(fn __sc_grp_K ...)` to stay well below `MAX_LOCALS=256`.
   (fn sc_flush_group
-    (params (val gid i64) (ref chunk bytes) (mut helpers_sb sb::StrBuf) (mut main_sb sb::StrBuf))
+    (params (val gid i64) (ref chunk bytes) (ref eff_clause bytes) (mut helpers_sb sb::StrBuf) (mut main_sb sb::StrBuf))
     (eff alloc)
     (ret unit)
     (body
       (if (eq (len chunk) 0) (then (ret unit)))
       (do (call sb::str_buf_push_bytes helpers_sb "  (fn __sc_grp_"))
       (do (call sb::str_buf_push_i64 helpers_sb gid))
-      (do (call sb::str_buf_push_bytes helpers_sb " (params (mut __ms buf)) (eff io clock rng alloc async fs http db net proc smt wasm) (ret i64) (body\n"))
+      (do (call sb::str_buf_push_bytes helpers_sb " (params (mut __ms buf)) "))
+      (do (call sb::str_buf_push_bytes helpers_sb eff_clause))
+      (do (call sb::str_buf_push_bytes helpers_sb " (ret i64) (body\n"))
       (do (call sb::str_buf_push_bytes helpers_sb "    (let_mut __m0 0)\n"))
       (do (call sb::str_buf_push_bytes helpers_sb chunk))
       (do (call sb::str_buf_push_bytes helpers_sb "    (ret 0)))\n"))

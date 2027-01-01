@@ -372,6 +372,8 @@
       (if (or (lt status 100) (gt status 599) (gt (add 8 ct_len) n))
         (then (ret (call err_frame "invalid status or content-type length in envelope"))))
       (let ct_end (add 4 ct_len))
+      (if (call has_ctl env 4 ct_end)
+        (then (ret (call err_frame "invalid control byte in envelope content-type"))))
       (let body_len (call read_u32_le env ct_end))
       (let body_start (add ct_end 4))
       (if (gt body_len (sub n body_start))
@@ -609,7 +611,7 @@
       (let _p2 (call std/alloc/str_buf::str_buf_push_u8 sb 32))
       (let _p3 (call std/alloc/str_buf::str_buf_push_bytes sb (call status_reason status)))
       (let _p4 (call std/alloc/str_buf::str_buf_push_bytes sb "\r\nContent-Type: "))
-      (if (eq (len content_type) 0)
+      (if (or (eq (len content_type) 0) (call has_ctl content_type 0 (len content_type)))
         (then (let _ct0 (call std/alloc/str_buf::str_buf_push_bytes sb "application/octet-stream")))
         (else (let _ct1 (call std/alloc/str_buf::str_buf_push_bytes sb content_type))))
       (let _p5 (call std/alloc/str_buf::str_buf_push_bytes sb "\r\nContent-Length: "))
@@ -646,7 +648,7 @@
                 (let _hv (call std/alloc/str_buf::str_buf_push_slice sb headers_tlv vo vl))
                 (let _hr (call std/alloc/str_buf::str_buf_push_bytes sb "\r\n"))))
             (set i (add i 1)))))
-      (if (gt (len allow) 0)
+      (if (and (gt (len allow) 0) (not (call has_ctl allow 0 (len allow))))
         (then
           (let _a1 (call std/alloc/str_buf::str_buf_push_bytes sb "Allow: "))
           (let _a2 (call std/alloc/str_buf::str_buf_push_bytes sb allow))
@@ -1096,18 +1098,52 @@
       (if (lt (len res) 1) (then (ret (call auth_err))))
       (ret res)))
 
-  (fn has_crlf
+  (fn has_ctl
     (params (ref b bytes) (val s i64) (val e i64))
-    (eff )
+    (eff)
     (req (and (ge s 0) (le s e) (le e (len b))))
     (ret bool)
     (body
       (let_mut i s)
       (while (inv (and (ge i s) (le i e))) (decreases (sub e i)) (lt i e)
         (let c (load_u8 b i))
-        (if (or (eq c 13) (eq c 10)) (then (ret true)))
+        (if (or (lt c 32) (eq c 127)) (then (ret true)))
         (set i (add i 1)))
       (ret false)))
+
+  (fn has_ctl_or_ws
+    (params (ref b bytes) (val s i64) (val e i64))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len b))))
+    (ret bool)
+    (body
+      (let_mut i s)
+      (while (inv (and (ge i s) (le i e))) (decreases (sub e i)) (lt i e)
+        (let c (load_u8 b i))
+        (if (or (le c 32) (eq c 127)) (then (ret true)))
+        (set i (add i 1)))
+      (ret false)))
+
+  (fn is_valid_hdr_name
+    (params (ref b bytes) (val s i64) (val e i64))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len b))))
+    (ret bool)
+    (body
+      (if (eq s e) (then (ret false)))
+      (let_mut i s)
+      (while (inv (and (ge i s) (le i e))) (decreases (sub e i)) (lt i e)
+        (let c (load_u8 b i))
+        (if (or (le c 32) (ge c 127) (eq c 58) (eq c 64)) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  (fn has_crlf
+    (params (ref b bytes) (val s i64) (val e i64))
+    (eff )
+    (req (and (ge s 0) (le s e) (le e (len b))))
+    (ret bool)
+    (body (ret (call has_ctl b s e))))
 
   (fn sb_push_curl_esc
     (params (mut sb std/alloc/str_buf::StrBuf) (ref b bytes) (val s i64) (val e i64))
@@ -1169,6 +1205,10 @@
       (if (gt (add pe 4) n) (then (ret (call live_req_err "truncated header count"))))
       (let hcnt (call std/core/cursor::read_u32_le req_tlv pe))
       (let mut_pos0 (add pe 4))
+      (if (or (eq ml 0) (call has_ctl_or_ws req_tlv ms me)
+              (eq ul 0) (call has_ctl_or_ws req_tlv us ue)
+              (call has_ctl req_tlv ps pe))
+        (then (ret (call live_req_err "invalid control or whitespace byte in HTTP request"))))
       (if (eq mode 0)
         (then
           (if (or (lt ul 7) (not (call std/core/cursor::slices_eq req_tlv us 7 "http://" 0 7)))
@@ -1206,7 +1246,7 @@
             (if (or (lt vl 0) (gt vl (sub n pos))) (then (break)))
             (let vs pos)
             (set pos (add pos vl))
-            (if (or (call has_crlf req_tlv ks (add ks kl)) (call has_crlf req_tlv vs (add vs vl)))
+            (if (or (not (call is_valid_hdr_name req_tlv ks (add ks kl))) (call has_ctl req_tlv vs (add vs vl)))
               (then (ret (call live_req_err "invalid CR/LF in HTTP header"))))
             (do (call std/alloc/str_buf::str_buf_push_slice hsb req_tlv ks kl))
             (do (call std/alloc/str_buf::str_buf_push_bytes hsb ": "))
@@ -1233,7 +1273,7 @@
       (do (call sb_push_curl_esc csb req_tlv us ue))
       (do (call std/alloc/str_buf::str_buf_push_bytes csb "\"\nrequest = \""))
       (do (call sb_push_curl_esc csb req_tlv ms me))
-      (do (call std/alloc/str_buf::str_buf_push_bytes csb "\"\nmax-time = 60\nsilent\nshow-error\n"))
+      (do (call std/alloc/str_buf::str_buf_push_bytes csb "\"\nmax-time = 60\nsilent\nshow-error\ngloboff\n"))
       (if (and (eq ml 4) (call std/core/cursor::slices_eq req_tlv ms 4 "HEAD" 0 4))
         (then (do (call std/alloc/str_buf::str_buf_push_bytes csb "head\n"))))
       (let_mut pos2 mut_pos0)
@@ -1253,6 +1293,8 @@
         (if (or (lt vl 0) (gt vl (sub n pos2))) (then (break)))
         (let vs pos2)
         (set pos2 (add pos2 vl))
+        (if (or (not (call is_valid_hdr_name req_tlv ks (add ks kl))) (call has_ctl req_tlv vs (add vs vl)))
+          (then (ret (call live_req_err "invalid control byte in curl header"))))
         (do (call std/alloc/str_buf::str_buf_push_bytes csb "header = \""))
         (do (call sb_push_curl_esc csb req_tlv ks (add ks kl)))
         (do (call std/alloc/str_buf::str_buf_push_bytes csb ": "))

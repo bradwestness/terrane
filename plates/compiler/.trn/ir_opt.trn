@@ -2812,7 +2812,7 @@
           (do (call w_node_raw src ast node_count a1 out wr))
           (do (call w_lit out wr " __lam_"))
           (do (call w_i64 out wr uid))
-          (do (call w_lit out wr " (new __LamEnv_"))
+          (do (call w_lit out wr " (new LamEnv__"))
           (do (call w_i64 out wr uid))
           (let_mut ci 0)
           (while
@@ -2824,7 +2824,7 @@
             (set ci (add ci 1)))
           (do (call w_lit out wr "))"))
           ; Emit lifted env struct into `lout`
-          (do (call w_lit lout lwr "\n  (struct __LamEnv_"))
+          (do (call w_lit lout lwr "\n  (struct LamEnv__"))
           (do (call w_i64 lout lwr uid))
           (set ci 0)
           (while
@@ -2845,7 +2845,7 @@
       (do (call w_lit lout lwr " (params"))
       (if (gt cap_cnt 0)
         (then
-          (do (call w_lit lout lwr " (mut __env __LamEnv_"))
+          (do (call w_lit lout lwr " (mut __env LamEnv__"))
           (do (call w_i64 lout lwr uid))
           (do (call w_u8 lout lwr 41))))
       (if (and (ge params_n 0) (lt params_n node_count) (eq (shr_u (load ast (add 4 (mul params_n 4))) 56) 1))
@@ -2933,7 +2933,7 @@
       (do (call w_u8 out wr 41))
       (ret unit)))
 
-  ; Desugars inline `(lambda ...)` expressions into top-level `(struct __LamEnv_N)` + `(fn __lam_N)` + `(fn_ref`/`closure)`.
+  ; Desugars inline `(lambda ...)` expressions into top-level `(struct LamEnv__N)` + `(fn __lam_N)` + `(fn_ref`/`closure)`.
   (fn lift_closures
     (params (ref src bytes) (ref ast buf))
     (eff alloc)

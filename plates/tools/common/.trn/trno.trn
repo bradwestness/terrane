@@ -67,7 +67,7 @@
     (ret bytes)
     (body
       (let buf_sb (call sb::str_buf_new 256))
-      (do (call sb::str_buf_push_bytes buf_sb "terrane-trno-art-v1"))
+      (do (call sb::str_buf_push_bytes buf_sb "terrane-trno-art-v2"))
       (do (call sb::str_buf_push_u8 buf_sb 0))
       (do (call sb::str_buf_push_bytes buf_sb target_triple))
       (do (call sb::str_buf_push_u8 buf_sb 0))

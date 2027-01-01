@@ -18,11 +18,38 @@
       (if (and (ge n 7) (call cur::slices_eq src 0 6 "oci://" 0 6)) (then (ret true)))
       (ret false)))
 
+  (fn is_safe_vendor_path
+    (params (ref s bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len s))
+      (if (or (eq n 0) (gt n 256)) (then (ret false)))
+      (let c0 (load_u8 s 0))
+      (if (or (eq c0 47) (eq c0 92) (eq c0 46)) (then (ret false)))
+      (let_mut seg_start 0)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n) (ge seg_start 0) (le seg_start i))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 s i))
+        (if (or (lt c 32) (eq c 127) (eq c 92) (eq c 58)) (then (ret false)))
+        (if (eq c 47)
+          (then
+            (if (or (eq i seg_start)
+                    (and (eq (sub i seg_start) 2) (eq (load_u8 s seg_start) 46) (eq (load_u8 s (add seg_start 1)) 46)))
+              (then (ret false)))
+            (set seg_start (add i 1))))
+        (set i (add i 1)))
+      (if (or (eq n seg_start)
+              (and (eq (sub n seg_start) 2) (eq (load_u8 s seg_start) 46) (eq (load_u8 s (add seg_start 1)) 46)))
+        (then (ret false)))
+      (ret true)))
+
   (fn vendor_plate_dir
     (params (ref plate_name bytes))
     (eff alloc)
     (ret bytes)
     (body
+      (if (not (call is_safe_vendor_path plate_name)) (then (ret (alloc_bytes 0))))
       (let out (call sb::str_buf_new 96))
       (do (call sb::str_buf_push_bytes out ".terrane/vendor/plates/"))
       (do (call sb::str_buf_push_bytes out plate_name))
@@ -33,6 +60,9 @@
     (eff alloc)
     (ret bytes)
     (body
+      (if (or (not (call is_safe_vendor_path plate_name)) (not (call is_safe_vendor_path alias))
+              (ge (call cur::index_of_byte alias 0 (len alias) 47) 0))
+        (then (ret (alloc_bytes 0))))
       (let out (call sb::str_buf_new 96))
       (do (call sb::str_buf_push_bytes out ".terrane/vendor/wasm/"))
       (do (call sb::str_buf_push_bytes out plate_name))

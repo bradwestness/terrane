@@ -254,6 +254,55 @@
           (ret fv)))
       (ret -1)))
 
+  ; Emits Checked/BV64 overflow and div-by-zero checks for binary integer ops (`i32` or `i64` width).
+  (fn emit_binop_checks
+    (params (ref src bytes) (mut st buf) (mut pool bytes) (mut out bytes) (val btag i64) (val smode i64) (val is32 bool) (val span_meta i64) (val l_h i64) (val r_h i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (if (or (eq btag 4) (eq btag 5))
+        (then (let _o (call emit_obligation src st pool out "div_non_zero" span_meta (call pool_sexpr1 st pool "not" (call pool_sexpr2 st pool "=" r_h (call pool_zero st pool)))))))
+      (if (and (eq btag 4) (ne smode MODE_INT))
+        (then
+          (if is32
+            (then (let _do (call emit_i32_div_overflow_check src st pool out "div_no_overflow" span_meta l_h r_h)))
+            (else (let _do (call emit_div_overflow_check src st pool out "div_no_overflow" span_meta l_h r_h))))))
+      (if (and (eq btag 5) (eq smode MODE_CHECKED))
+        (then
+          (if is32
+            (then (let _ro (call emit_i32_div_overflow_check src st pool out "rem_no_overflow" span_meta l_h r_h)))
+            (else (let _ro (call emit_div_overflow_check src st pool out "rem_no_overflow" span_meta l_h r_h))))))
+      (if (eq smode MODE_CHECKED)
+        (then
+          (if (eq btag 1)
+            (then
+              (if is32
+                (then (let _o1 (call emit_i32_overflow_check src st pool out "add_no_overflow" span_meta (call pool_sexpr2 st pool "+" l_h r_h))))
+                (else (let _o1 (call emit_overflow_check src st pool out "add_no_overflow" span_meta (call pool_sexpr2 st pool "+" l_h r_h)))))))
+          (if (eq btag 2)
+            (then
+              (if is32
+                (then (let _o2 (call emit_i32_overflow_check src st pool out "sub_no_overflow" span_meta (call pool_sexpr2 st pool "-" l_h r_h))))
+                (else (let _o2 (call emit_overflow_check src st pool out "sub_no_overflow" span_meta (call pool_sexpr2 st pool "-" l_h r_h)))))))
+          (if (eq btag 3)
+            (then
+              (if is32
+                (then (let _o3 (call emit_i32_overflow_check src st pool out "mul_no_overflow" span_meta (call pool_sexpr2 st pool "*" l_h r_h))))
+                (else (let _o3 (call emit_overflow_check src st pool out "mul_no_overflow" span_meta (call pool_sexpr2 st pool "*" l_h r_h)))))))))
+      (ret 0)))
+
+  ; Wraps/tags an integer binary op result when operating at `i32` width.
+  (fn finalize_i32_res
+    (params (mut st buf) (mut pool bytes) (val smode i64) (val is32 bool) (val res_h i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (if (not is32) (then (ret res_h)))
+      (if (eq smode MODE_BV64) (then (ret (call wrap_bv32_sext st pool res_h))))
+      (ret (call i32_expr_add st res_h))))
+
   ; Encodes a Terrane expression AST node `nid` into an SMT-LIB2 handle in `pool`.
   (fn encode_expr
     (params (ref src bytes) (ref ast buf) (val node_count i64) (ref fn_tbl buf) (val fn_count i64) (mut st buf) (mut pool bytes) (mut out bytes) (val nid i64) (val span_meta i64) (val emit_checks i64) (val rdepth i64))
@@ -668,24 +717,26 @@
                       ; (count var lo hi body) -> fresh int symbol bounded by [0, max(0, hi - lo)] and linked to exists/forall
                       (let cnt_h (call pool_fresh st pool "cnt" 0))
                       (let zero_h (call pool_zero st pool))
-                      (let _a0 (call gasm_push st (call pool_int_cmp st pool 17 cnt_h zero_h)))
-                      (let diff_op (select (eq (load st ST_SMT_MODE) MODE_BV64) "bvsub" "-"))
+                      (let _a0 (call asm_push st (call pool_int_cmp st pool 17 cnt_h zero_h)))
+                      (let is_bv (eq (load st ST_SMT_MODE) MODE_BV64))
+                      (let diff_op (select is_bv "bvsub" "-"))
                       (let diff_h (call pool_sexpr2 st pool diff_op hi_h lo_h))
                       (let le_lh (call pool_int_cmp st pool 15 lo_h hi_h))
-                      (let _a1 (call gasm_push st (call pool_sexpr2 st pool "=>" le_lh (call pool_int_cmp st pool 15 cnt_h diff_h))))
+                      (let ub_cmp (select is_bv (call pool_sexpr2 st pool "bvule" cnt_h diff_h) (call pool_int_cmp st pool 15 cnt_h diff_h)))
+                      (let _a1 (call asm_push st (call pool_sexpr2 st pool "=>" le_lh ub_cmp)))
                       (let ge_lh (call pool_int_cmp st pool 17 lo_h hi_h))
-                      (let _a2 (call gasm_push st (call pool_sexpr2 st pool "=>" ge_lh (call pool_sexpr2 st pool "=" cnt_h zero_h))))
+                      (let _a2 (call asm_push st (call pool_sexpr2 st pool "=>" ge_lh (call pool_sexpr2 st pool "=" cnt_h zero_h))))
                       (let ex_body (call pool_sexpr2 st pool "and" guard body_h))
                       (let e0 (load st 0))
                       (let _e1 (call pool_append_str st pool "(exists (("))
                       (let _e2 (call pool_append_handle st pool q_h))
-                      (if (eq (load st ST_SMT_MODE) MODE_BV64)
+                      (if is_bv
                         (then (let _e3 (call pool_append_str st pool " (_ BitVec 64))) ")))
                         (else (let _e3 (call pool_append_str st pool " Int)) "))))
                       (let _e4 (call pool_append_handle st pool ex_body))
                       (let e_end (call pool_append_str st pool ")"))
                       (let ex_h (bor (shl e0 32) (band (select (ge e_end e0) (sub e_end e0) 0) MASK_U32)))
-                      (let _a3 (call gasm_push st (call pool_sexpr2 st pool "=" (call pool_int_cmp st pool 16 cnt_h zero_h) ex_h)))
+                      (let _a3 (call asm_push st (call pool_sexpr2 st pool "=" (call pool_int_cmp st pool 16 cnt_h zero_h) ex_h)))
                       (ret cnt_h)))
                   (let is_ex (eq fh 177440971636737))
                   (let inner (select is_ex (call pool_sexpr2 st pool "and" guard body_h) (call pool_sexpr2 st pool "=>" guard body_h)))
@@ -1005,6 +1056,16 @@
           (let tgt_h (call encode_expr src ast node_count fn_tbl fn_count st pool out arg1 span_meta emit_checks (add rdepth 1)))
           (ret (call enum_tag_of st pool tgt_h))))
 
+      ; (i32 n) / (lambda ...) fail-closed
+      (if (and (eq flen 3) (eq fh 12098786307) (ge arg1 0) (lt arg1 node_count))
+        (then
+          (let v32 (call encode_expr src ast node_count fn_tbl fn_count st pool out arg1 span_meta emit_checks (add rdepth 1)))
+          (ret (call finalize_i32_res st pool (load st ST_SMT_MODE) true v32))))
+      (if (and (eq flen 6) (eq fh 177704263264624))
+        (then
+          (let _ul (call emit_obligation src st pool out "unlifted_lambda" span_meta (call pool_intern_str st pool "false")))
+          (ret (call pool_fresh st pool "lam" 0))))
+
       ; Binary ops (including N-ary `add`/`bor`, div/rem non-zero, and Checked/BV64 overflow obligations)
       (let btag (call binop_smt_tag fh flen))
       (if (and (gt btag 0) (ge arg1 0) (lt arg1 node_count))
@@ -1018,24 +1079,19 @@
               (let_mut ng 0)
               (while (inv (and (ge ng 0) (le ng node_count))) (decreases (sub node_count ng)) (and (ge cur 0) (lt cur node_count) (lt ng node_count))
                 (let rh2 (call encode_expr src ast node_count fn_tbl fn_count st pool out cur span_meta emit_checks (add rdepth 1)))
+                (let is32 (or (call is_i32_expr st l_h) (call is_i32_expr st rh2)))
                 (if (and (eq btag 1) (eq emit_checks 1) (eq smode MODE_CHECKED) (eq (call sym_sort st pool l_h) 0) (eq (call sym_sort st pool rh2) 0))
-                  (then (let _o1 (call emit_overflow_check src st pool out "add_no_overflow" span_meta (call pool_sexpr2 st pool "+" l_h rh2)))))
-                (set l_h (call encode_binop_tag st pool btag l_h rh2))
+                  (then (let _o1 (call emit_binop_checks src st pool out 1 smode is32 span_meta l_h rh2))))
+                (set l_h (call finalize_i32_res st pool smode is32 (call encode_binop_tag st pool btag l_h rh2)))
                 (set cur (load ast (add 7 (mul cur 4))))
                 (set ng (add ng 1)))
               (ret l_h)))
           (let r_h (call encode_expr src ast node_count fn_tbl fn_count st pool out arg2 span_meta emit_checks (add rdepth 1)))
+          (let is32 (or (call is_i32_expr st l_h) (call is_i32_expr st r_h)))
           (if (and (eq emit_checks 1) (eq (call sym_sort st pool l_h) 0) (eq (call sym_sort st pool r_h) 0))
-            (then
-              (if (or (eq btag 4) (eq btag 5))
-                (then (let _o (call emit_obligation src st pool out "div_non_zero" span_meta (call pool_sexpr1 st pool "not" (call pool_sexpr2 st pool "=" r_h (call pool_zero st pool)))))))
-              (if (and (eq btag 4) (ne smode MODE_INT)) (then (let _do (call emit_div_overflow_check src st pool out "div_no_overflow" span_meta l_h r_h))))
-              (if (and (eq btag 5) (eq smode MODE_CHECKED)) (then (let _ro (call emit_div_overflow_check src st pool out "rem_no_overflow" span_meta l_h r_h))))
-              (if (eq smode MODE_CHECKED)
-                (then
-                  (if (eq btag 2) (then (let _o2 (call emit_overflow_check src st pool out "sub_no_overflow" span_meta (call pool_sexpr2 st pool "-" l_h r_h)))))
-                  (if (eq btag 3) (then (let _o3 (call emit_overflow_check src st pool out "mul_no_overflow" span_meta (call pool_sexpr2 st pool "*" l_h r_h)))))))))
-          (ret (call encode_binop_tag st pool btag l_h r_h))))
+            (then (let _bc (call emit_binop_checks src st pool out btag smode is32 span_meta l_h r_h))))
+          (let res_b (call encode_binop_tag st pool btag l_h r_h))
+          (ret (call finalize_i32_res st pool smode (and is32 (le btag 11)) res_b))))
 
       ; Native `f64` math & conversion intrinsics (Real / Bool / Int sorts)
       (let f_res (call encode_float_op src ast node_count fn_tbl fn_count st pool out fh flen arg1 span_meta emit_checks (add rdepth 1)))
@@ -1534,6 +1590,48 @@
         (set cur_h new_obj)
         (set k (add k 1)))
       (ret cur_h)))
+
+  ; Walks a peeled `gh_buf[0..depth-1]` chain from `root_h` down to its leaf handle (creating fresh intermediates if absent).
+  (fn walk_get_chain_leaf
+    (params (mut st buf) (mut pool bytes) (val root_h i64) (ref gh_buf buf) (val depth i64))
+    (eff)
+    (req (and (ge (len st) ST_WORDS) (ge (len gh_buf) 17) (ge depth 1) (le depth 8)))
+    (ret i64)
+    (body
+      (let_mut cur root_h)
+      (let_mut d (sub depth 1))
+      (while (inv (and (ge d -1) (lt d depth))) (decreases (add d 1)) (ge d 0)
+        (let fh (load gh_buf d))
+        (let_mut nxt (call fld_get st cur fh))
+        (if (lt nxt 0)
+          (then
+            (set nxt (call pool_fresh st pool "fld" 0))
+            (let _fs (call fld_set st cur fh nxt))))
+        (set cur nxt)
+        (set d (sub d 1)))
+      (ret cur)))
+
+  ; Copy-on-write updates a `(get ...)` target AST node to `leaf_h`, rebinding the root variable in `env`.
+  ; Returns 1 if `target_id` was a `(get ...)` chain rooted at a live env variable, 0 otherwise.
+  (fn cow_update_get_target
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (mut st buf) (mut pool bytes) (val target_id i64) (val leaf_h i64))
+    (eff alloc)
+    (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge (len st) ST_WORDS)))
+    (ret i64)
+    (body
+      (let gh_buf (alloc 17))
+      (let gd (call peel_get_chain src ast node_count target_id gh_buf))
+      (if (le gd 0) (then (ret 0)))
+      (let r_id (load gh_buf 8))
+      (if (or (lt r_id 0) (ge r_id node_count)) (then (ret 0)))
+      (let rspan (load ast (add 5 (mul r_id 4))))
+      (let rlen (band rspan MASK_U32))
+      (let rh (call hash_slice src (shr_u rspan 32) rlen))
+      (let root_h (call env_get st rh rlen))
+      (if (lt root_h 0) (then (ret 0)))
+      (let new_root (call cow_update_get_chain st pool root_h gh_buf gd leaf_h))
+      (let _es (call env_set st rh rlen new_root))
+      (ret 1)))
 
   ; Havocs any caller variables passed to `mut` parameters of `(call callee args...)` inside a loop body.
   (fn havoc_call_mut_args
@@ -2235,7 +2333,7 @@
                               (and (eq klen 11) (eq kh 1763877732144027)))))))
             (if (not is_ctrl)
               (then (let _he (call havoc_expr_mut_calls src ast node_count fn_tbl fn_count st pool cur 0))))
-            ; (set x v) -> havoc x
+            ; (set x v) -> havoc x (preserving enum type ID and i32 width)
             (if (and (eq klen 3) (eq kh 12098964533) (ge a1 0) (lt a1 node_count))
               (then
                 (let nspan (load ast (add 5 (mul a1 4))))
@@ -2245,31 +2343,60 @@
                 (let vsort (call sym_sort st pool old_sym))
                 (let sym (call pool_fresh st pool "loop" vsort))
                 (if (eq vsort 0)
-                  (then (let _lr (call emit_i64_range_asm st pool sym))))
+                  (then
+                    (if (and (ge old_sym 0) (call is_i32_expr st old_sym))
+                      (then (let _lr32 (call emit_i32_range_asm st pool sym)))
+                      (else (let _lr (call emit_i64_range_asm st pool sym))))))
+                (if (ge old_sym 0)
+                  (then
+                    (let oeid (call fld_get st old_sym -2))
+                    (if (ge oeid 0) (then (let _ie (call init_enum_sym st pool sym oeid))))))
                 (let _e (call env_set st nh nlen sym))))
-            ; (set_field target field v) -> copy-on-write struct handle
+            ; (set_field target field v) -> copy-on-write struct handle (bare atom OR nested `(get ...)` chain)
             (if (and (eq klen 9) (eq kh 5358948269888168) (ge a1 0) (lt a1 node_count))
               (then
                 (let fld_id (load ast (add 7 (mul a1 4))))
                 (if (and (ge fld_id 0) (lt fld_id node_count))
                   (then
-                    (let tspan (load ast (add 5 (mul a1 4))))
-                    (let tlen (band tspan MASK_U32))
-                    (let th (call hash_slice src (shr_u tspan 32) tlen))
-                    (let tgt_h (call env_get st th tlen))
-                    (if (ge tgt_h 0)
+                    (let fspan (load ast (add 5 (mul fld_id 4))))
+                    (let flen2 (band fspan MASK_U32))
+                    (let fh2 (call hash_slice src (shr_u fspan 32) flen2))
+                    (let fsort (call struct_field_sort st fh2))
+                    (let fsym (call pool_fresh st pool "loop_fld" fsort))
+                    (if (eq fsort 0)
+                      (then (let _fr (call emit_i64_range_asm st pool fsym))))
+                    (if (eq (shr_u (load ast (add 4 (mul a1 4))) 56) 3)
                       (then
-                        (let fspan (load ast (add 5 (mul fld_id 4))))
-                        (let flen2 (band fspan MASK_U32))
-                        (let fh2 (call hash_slice src (shr_u fspan 32) flen2))
-                        (let fsort (call struct_field_sort st fh2))
-                        (let fsym (call pool_fresh st pool "loop_fld" fsort))
-                        (if (eq fsort 0)
-                          (then (let _fr (call emit_i64_range_asm st pool fsym))))
-                        (let new_st (call pool_fresh st pool "loop_st" 0))
-                        (let _cp (call copy_struct_fields st tgt_h new_st))
-                        (let _fs (call fld_set st new_st fh2 fsym))
-                        (let _es (call env_set st th tlen new_st))))))))
+                        (let tspan (load ast (add 5 (mul a1 4))))
+                        (let tlen (band tspan MASK_U32))
+                        (let th (call hash_slice src (shr_u tspan 32) tlen))
+                        (let tgt_h (call env_get st th tlen))
+                        (if (ge tgt_h 0)
+                          (then
+                            (let new_st (call pool_fresh st pool "loop_st" 0))
+                            (let _cp (call copy_struct_fields st tgt_h new_st))
+                            (let _fs (call fld_set st new_st fh2 fsym))
+                            (let _es (call env_set st th tlen new_st)))))
+                      (else
+                        (let gh_buf (alloc 17))
+                        (let gd (call peel_get_chain src ast node_count a1 gh_buf))
+                        (if (gt gd 0)
+                          (then
+                            (let r_id (load gh_buf 8))
+                            (if (and (ge r_id 0) (lt r_id node_count))
+                              (then
+                                (let rspan (load ast (add 5 (mul r_id 4))))
+                                (let rlen (band rspan MASK_U32))
+                                (let rh (call hash_slice src (shr_u rspan 32) rlen))
+                                (let root_h (call env_get st rh rlen))
+                                (if (ge root_h 0)
+                                  (then
+                                    (let cur_leaf (call walk_get_chain_leaf st pool root_h gh_buf gd))
+                                    (let new_st (call pool_fresh st pool "loop_st" 0))
+                                    (let _cp (call copy_struct_fields st cur_leaf new_st))
+                                    (let _fs (call fld_set st new_st fh2 fsym))
+                                    (let new_root (call cow_update_get_chain st pool root_h gh_buf gd new_st))
+                                    (let _es (call env_set st rh rlen new_root))))))))))))))
             ; (store buf idx val) / (store_u8 bytes idx val) / (copy_bytes dst ...) / (simd_* dst ...) -> copy-on-write buffer array havoc
             (if (and (eq (load st ST_TRACK_ARRAYS) 1)
                      (or (and (eq klen 5) (eq kh 207630364001408))
@@ -2279,9 +2406,33 @@
                                      (and (eq klen 12) (or (eq kh 4340310042220092) (eq kh 4431935741141375) (eq kh 4340310042168609) (eq kh 4401615207223416)))))))
                      (ge a1 0) (lt a1 node_count))
               (then
-                (let bspan (load ast (add 5 (mul a1 4))))
-                (let blen (band bspan MASK_U32))
-                (let _hb (call havoc_buf_var st pool (call hash_slice src (shr_u bspan 32) blen) blen))))
+                (if (eq (shr_u (load ast (add 4 (mul a1 4))) 56) 3)
+                  (then
+                    (let bspan (load ast (add 5 (mul a1 4))))
+                    (let blen (band bspan MASK_U32))
+                    (let _hb (call havoc_buf_var st pool (call hash_slice src (shr_u bspan 32) blen) blen)))
+                  (else
+                    (let gh_buf (alloc 17))
+                    (let gd (call peel_get_chain src ast node_count a1 gh_buf))
+                    (if (gt gd 0)
+                      (then
+                        (let r_id (load gh_buf 8))
+                        (if (and (ge r_id 0) (lt r_id node_count))
+                          (then
+                            (let rspan (load ast (add 5 (mul r_id 4))))
+                            (let rlen (band rspan MASK_U32))
+                            (let rh (call hash_slice src (shr_u rspan 32) rlen))
+                            (let root_h (call env_get st rh rlen))
+                            (if (ge root_h 0)
+                              (then
+                                (let old_b (call walk_get_chain_leaf st pool root_h gh_buf gd))
+                                (let old_bl (call blen_get_or_init st pool old_b))
+                                (let new_b (call pool_fresh st pool "loop_buf" 0))
+                                (let new_arr (call pool_fresh st pool "arr" 3))
+                                (let _bl (call blen_set st new_b old_bl))
+                                (let _fa (call fld_set st new_b -3 new_arr))
+                                (let new_root (call cow_update_get_chain st pool root_h gh_buf gd new_b))
+                                (let _es (call env_set st rh rlen new_root))))))))))))
             ; (if cond (then ...) (elif cond2 ...)* [(else ...)])
             (if (and (eq klen 2) (eq kh 92357198) (ge a1 0) (lt a1 node_count))
               (then

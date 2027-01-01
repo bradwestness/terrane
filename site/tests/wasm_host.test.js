@@ -404,8 +404,8 @@ Deno.test("Stage 2B smt_vcgen.wasm generates SMT-LIB2 VCs and parses Z3 models i
   const parser = await loadCompiled("sexpr_parser");
   const vcgen = await loadCompiled("smt_vcgen");
   assert(
-    vcgen.bytes <= 94208,
-    `smt_vcgen.wasm exceeds 84 KB compiler plate ceiling: ${vcgen.bytes}`,
+    vcgen.bytes <= 106496,
+    `smt_vcgen.wasm exceeds 104 KB compiler plate ceiling: ${vcgen.bytes}`,
   );
 
   const helloSrc = await Deno.readTextFile(

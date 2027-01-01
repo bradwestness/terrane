@@ -1185,6 +1185,7 @@
           (store loc_tbl (add LOC_PTR_BASE n) -1)
           (store loc_tbl 0 (add n 1))
           (ret n)))
+      (store loc_tbl 12 1)
       (ret 0)))
 
   ; Always allocates a fresh Wasm local slot for lexical `let`/`let_mut`/pattern bindings.
@@ -1208,6 +1209,7 @@
           (store loc_tbl (add LOC_PTR_BASE n) -1)
           (store loc_tbl 0 (add n 1))
           (ret n)))
+      (store loc_tbl 12 1)
       (ret 0)))
 
   ; Hides locals allocated since `saved_n` when exiting a lexical block scope while preserving
@@ -1772,9 +1774,21 @@
           (set pos (call write_u8 out pos 65))
           (set pos (call write_sleb out pos elem_size))
           (set pos (call write_u8 out pos 108))))
-      ; i32.add; local.tee scratch_end; global.set 0
+      ; i32.add; local.tee scratch_end; i32.const 0; i32.lt_s; if unreachable end
+      ; Invariant: scratch_ptr < 0x80000000 and byte_size <= 64 MiB (0x04000000), so scratch_ptr + byte_size
+      ; cannot wrap u32 and crosses 0x80000000 iff signed i32 < 0 (trapping before heap_ptr or memory.size<<16 overflow).
       (set pos (call write_u8 out pos 106))
       (set pos (call write_u8 out pos 34))
+      (set pos (call write_uleb out pos scratch_end))
+      (set pos (call write_u8 out pos 65))
+      (set pos (call write_sleb out pos 0))
+      (set pos (call write_u8 out pos 72))
+      (set pos (call write_u8 out pos 4))
+      (set pos (call write_u8 out pos 64))
+      (set pos (call write_u8 out pos 0))
+      (set pos (call write_u8 out pos 11))
+      ; local.get scratch_end; global.set 0
+      (set pos (call write_u8 out pos 32))
       (set pos (call write_uleb out pos scratch_end))
       (set pos (call write_u8 out pos 36))
       (set pos (call write_uleb out pos 0))
@@ -1789,18 +1803,15 @@
       (set pos (call write_u8 out pos 75))
       (set pos (call write_u8 out pos 4))
       (set pos (call write_u8 out pos 64))
-      ; delta = (((scratch_end - 1) >> 16) + 1) - memory.size
+      ; delta = ((scratch_end + 65535) >>> 16) - memory.size (scratch_end in [1, 0x7FFFFFFF], no u32 overflow)
       (set pos (call write_u8 out pos 32))
       (set pos (call write_uleb out pos scratch_end))
       (set pos (call write_u8 out pos 65))
-      (set pos (call write_sleb out pos 1))
-      (set pos (call write_u8 out pos 107))
+      (set pos (call write_sleb out pos 65535))
+      (set pos (call write_u8 out pos 106))
       (set pos (call write_u8 out pos 65))
       (set pos (call write_sleb out pos 16))
       (set pos (call write_u8 out pos 118))
-      (set pos (call write_u8 out pos 65))
-      (set pos (call write_sleb out pos 1))
-      (set pos (call write_u8 out pos 106))
       (set pos (call write_u8 out pos 63))
       (set pos (call write_u8 out pos 0))
       (set pos (call write_u8 out pos 107))
@@ -1822,12 +1833,9 @@
       (set pos (call write_u8 out pos 66))
       (set pos (call write_sleb out pos 32))
       (set pos (call write_u8 out pos 134))
-      ; local.get scratch_i64; i64.const 0xFFFFFFFF; i64.and; i64.or
+      ; local.get scratch_i64; i64.or (upper 32 bits of scratch_i64 are guaranteed 0 by the max_count guard above)
       (set pos (call write_u8 out pos 32))
       (set pos (call write_uleb out pos scratch_i64))
-      (set pos (call write_u8 out pos 66))
-      (set pos (call write_sleb out pos MASK_U32))
-      (set pos (call write_u8 out pos 131))
       (set pos (call write_u8 out pos 132))
       (ret pos)))
 

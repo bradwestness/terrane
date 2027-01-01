@@ -189,7 +189,7 @@
 
   ; Kind 9 (`SimulateBlock` with immutable `let <name> = <expr>` bindings): emits `__sim_block_K`.
   (fn sc_emit_simulate_block
-    (params (ref sc bytes) (mut p buf) (mut helpers_sb sb::StrBuf) (mut body_sb sb::StrBuf) (mut meta buf))
+    (params (ref sc bytes) (mut p buf) (ref eff_clause bytes) (mut helpers_sb sb::StrBuf) (mut body_sb sb::StrBuf) (mut meta buf))
     (eff alloc)
     (ens (and (ge result -1) (le result 1)))
     (ret i64)
@@ -235,7 +235,9 @@
       (let runs (select (le sd_raw 0) 1 (select (gt sd_raw 8) 8 sd_raw)))
       (do (call sb::str_buf_push_bytes helpers_sb "  (fn __sim_block_"))
       (do (call sb::str_buf_push_i64 helpers_sb sid))
-      (do (call sb::str_buf_push_bytes helpers_sb " (params) (eff io clock rng alloc async fs http db net proc smt wasm) (ret i64) (body\n"))
+      (do (call sb::str_buf_push_bytes helpers_sb " (params) "))
+      (do (call sb::str_buf_push_bytes helpers_sb eff_clause))
+      (do (call sb::str_buf_push_bytes helpers_sb " (ret i64) (body\n"))
       (do (call sb::str_buf_push_bytes helpers_sb (call sb::str_buf_finish sim_sb)))
       (do (call sb::str_buf_push_bytes helpers_sb "    (ret 0)))\n"))
       (let_mut ri 0)
@@ -356,7 +358,7 @@
       (do (call sb::str_buf_push_bytes src_nm sc_h16))
       (do (call sb::str_buf_push_bytes src_nm ".trn"))
       (let lifted_sc (call compiler/ir_opt::lift_closures full_src ast))
-      (let sc_src (select (ne (len lifted_sc) (len full_src)) lifted_sc full_src))
+      (let sc_src (select (not (call cur::bytes_eq lifted_sc full_src)) lifted_sc full_src))
       (if (lt (call os::emit_native_via_builder sc_src (call sb::str_buf_finish src_nm) tmp) 0)
         (then (ret (call exec_scenario_harness_wasm_fallback sc_src sc_h16 eff_fuel out err_sb))))
       (let _rm0 (host fs.delete wit_path))
@@ -390,7 +392,7 @@
 
   ; Builds the virtualized harness module from `linked_src`, `helpers_s`, and `body_s`.
   (fn assemble_scenario_harness
-    (params (ref linked_src bytes) (val virt_mode i64) (ref helpers_s bytes) (ref body_s bytes))
+    (params (ref linked_src bytes) (val virt_mode i64) (ref eff_clause bytes) (ref helpers_s bytes) (ref body_s bytes))
     (eff alloc)
     (ret bytes)
     (body
@@ -404,11 +406,15 @@
       (do (call sb::str_buf_push_slice h virt_src 0 rpar))
       (do (call sc_emit_virt_helpers h virt_mode))
       (do (call sb::str_buf_push_bytes h helpers_s))
-      (do (call sb::str_buf_push_bytes h "  (fn __sc_run (params) (eff io clock rng alloc async fs http db net proc smt wasm) (ret i64) (body\n"))
+      (do (call sb::str_buf_push_bytes h "  (fn __sc_run (params) "))
+      (do (call sb::str_buf_push_bytes h eff_clause))
+      (do (call sb::str_buf_push_bytes h " (ret i64) (body\n"))
       (do (call sb::str_buf_push_bytes h "    (let __ms (alloc 6))\n    (let_mut __m0 0)\n"))
       (do (call sb::str_buf_push_bytes h body_s))
       (do (call sb::str_buf_push_bytes h "    (ret 0)))\n"))
-      (do (call sb::str_buf_push_bytes h "  (fn main (params (ref args bytes)) (eff io clock rng alloc async fs http db net proc smt wasm) (ret i64) (body (ret (call __sc_run))))\n)\n"))
+      (do (call sb::str_buf_push_bytes h "  (fn main (params (ref args bytes)) "))
+      (do (call sb::str_buf_push_bytes h eff_clause))
+      (do (call sb::str_buf_push_bytes h " (ret i64) (body (ret (call __sc_run))))\n)\n"))
       (ret (call sb::str_buf_finish h))))
 
   ; Compiles and runs ALL declared scenarios & fuzz properties in `spec_src` against `linked_src`,
@@ -461,6 +467,7 @@
       (let virt_mode (call sc_src_virt_mode linked_src))
       (if (eq sc_cnt 0)
         (then (ret (call run_zero_scenario_budget_probe linked_src virt_mode mod_cap_mask eff_arena eff_fuel sc_h16 wit_path out wit_sb err_sb))))
+      (let eff_clause (call sc_harness_eff_clause mod_cap_mask))
       (let helpers_sb (call sb::str_buf_new 512))
       (let main_sb (call sb::str_buf_new 1024))
       (let_mut body_sb (call sb::str_buf_new 4096))
@@ -520,7 +527,7 @@
               (set ki (add ki 1)))
             (if tlv_err (then (set si (add si 1)) (break))))
           (case 7
-            (let r7 (call sc_emit_fuzz sc p helpers_sb body_sb meta wit_path))
+            (let r7 (call sc_emit_fuzz sc p eff_clause helpers_sb body_sb meta wit_path))
             (if (lt r7 0) (then (set tlv_err true) (break)))
             (set declared (add declared 1))
             (if (eq r7 0) (then (set skipped (add skipped 1))) (else (set checked (add checked r7)) (set grp_items (add grp_items 12)))))
@@ -530,20 +537,20 @@
             (set declared (add declared 1))
             (if (eq r8 0) (then (set skipped (add skipped 1))) (else (set checked (add checked r8)) (set grp_items (add grp_items 4)))))
           (case 9
-            (let r9 (call sc_emit_simulate_block sc p helpers_sb body_sb meta))
+            (let r9 (call sc_emit_simulate_block sc p eff_clause helpers_sb body_sb meta))
             (if (lt r9 0) (then (set tlv_err true) (break)))
             (set declared (add declared 1))
             (if (eq r9 0) (then (set skipped (add skipped 1))) (else (set checked (add checked r9)) (set grp_items (add grp_items 4)))))
           (default (set tlv_err true) (break)))
         (if (ge grp_items 12)
           (then
-            (do (call sc_flush_group grp_id (call sb::str_buf_finish body_sb) helpers_sb main_sb))
+            (do (call sc_flush_group grp_id (call sb::str_buf_finish body_sb) eff_clause helpers_sb main_sb))
             (set grp_id (add grp_id 1))
             (set grp_items 0)
             (set body_sb (call sb::str_buf_new 2048))))
         (set si (add si 1)))
       (if (gt (get body_sb count) 0)
-        (then (do (call sc_flush_group grp_id (call sb::str_buf_finish body_sb) helpers_sb main_sb))))
+        (then (do (call sc_flush_group grp_id (call sb::str_buf_finish body_sb) eff_clause helpers_sb main_sb))))
       (if (or tlv_err (gt skipped 0) (and (gt declared 0) (le checked 0)))
         (then
           (do (call sb::str_buf_push_bytes err_sb "unexecuted scenarios (") (call sb::str_buf_push_i64 err_sb checked) (call sb::str_buf_push_bytes err_sb "/") (call sb::str_buf_push_i64 err_sb declared) (call sb::str_buf_push_bytes err_sb " emitted, ") (call sb::str_buf_push_i64 err_sb skipped) (call sb::str_buf_push_bytes err_sb " skipped)"))
@@ -551,7 +558,7 @@
           (ret false)))
       (if (eq declared 0) (then (ret true)))
       (do (call sc_emit_cov_dump main_sb cov_nbranches cov_hits_path))
-      (let full_src (call assemble_scenario_harness linked_src virt_mode (call sb::str_buf_finish helpers_sb) (call sb::str_buf_finish main_sb)))
+      (let full_src (call assemble_scenario_harness linked_src virt_mode eff_clause (call sb::str_buf_finish helpers_sb) (call sb::str_buf_finish main_sb)))
       (if (eq (len full_src) 0)
         (then
           (do (call sb::str_buf_push_bytes err_sb "failed to assemble scenario harness"))

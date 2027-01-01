@@ -55,6 +55,41 @@
           (then (ret i))))
       (ret -1)))
 
+  (fn is_hex_lower
+    (params (ref s bytes) (val start i64) (val end i64))
+    (eff)
+    (req (and (ge start 0) (le start end) (le end (len s))))
+    (ret bool)
+    (body
+      (let_mut i start)
+      (while (inv (and (ge i start) (le i end))) (decreases (sub end i)) (lt i end)
+        (let c (load_u8 s i))
+        (if (not (or (and (ge c 48) (le c 57)) (and (ge c 97) (le c 102))))
+          (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  (fn is_exact_host_or_port
+    (params (ref s bytes) (val start i64) (val end i64) (ref host bytes))
+    (eff)
+    (req (and (ge start 0) (le start end) (le end (len s))))
+    (ret bool)
+    (body
+      (let hlen (len host))
+      (let slen (sub end start))
+      (if (lt slen hlen) (then (ret false)))
+      (if (not (call std/core/cursor::slices_eq s start hlen host 0 hlen)) (then (ret false)))
+      (if (eq slen hlen) (then (ret true)))
+      (if (ne (load_u8 s (add start hlen)) 58) (then (ret false)))
+      (let pstart (add (add start hlen) 1))
+      (if (ge pstart end) (then (ret false)))
+      (let_mut i pstart)
+      (while (inv (and (ge i pstart) (le i end))) (decreases (sub end i)) (lt i end)
+        (let c (load_u8 s i))
+        (if (or (lt c 48) (gt c 57)) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
   (fn parse_oci_ref
     (params (ref raw bytes))
     (eff alloc)
@@ -103,7 +138,12 @@
       (if (or (eq reg_start reg_end)
               (eq rr_start rr_end)
               (call contains_byte raw reg_start reg_end 64)
-              (call contains_byte raw reg_start reg_end 92))
+              (call contains_byte raw reg_start reg_end 92)
+              (call contains_byte raw reg_start reg_end 63)
+              (call contains_byte raw reg_start reg_end 35)
+              (call contains_byte raw rr_start rr_end 63)
+              (call contains_byte raw rr_start rr_end 35)
+              (call contains_byte raw rr_start rr_end 92))
         (then (ret (call err_msg "invalid OCI registry/repository"))))
 
       (let_mut repo_start rr_start)
@@ -119,7 +159,8 @@
           (set ref_start (add at_pos 1))
           (set ref_end rr_end)
           (if (or (ne (sub ref_end ref_start) 71)
-                  (not (call has_prefix raw ref_start ref_end "sha256:")))
+                  (not (call has_prefix raw ref_start ref_end "sha256:"))
+                  (not (call is_hex_lower raw (add ref_start 7) ref_end)))
             (then (ret (call err_msg "invalid OCI digest")))))
         (else
           (let colon_pos (call rfind_byte raw rr_start rr_end 58))
@@ -128,8 +169,10 @@
               (set repo_end colon_pos)
               (set ref_start (add colon_pos 1))
               (set ref_end rr_end)
+              (let tdd (call std/core/cursor::index_of_slice raw ref_start ".."))
               (if (or (eq ref_start ref_end)
-                      (call contains_byte raw ref_start ref_end 47))
+                      (call contains_byte raw ref_start ref_end 47)
+                      (and (ge tdd 0) (le (add tdd 2) ref_end)))
                 (then (ret (call err_msg "invalid OCI tag")))))
             (else
               (set use_latest true)))))
@@ -142,9 +185,9 @@
         (then (ret (call err_msg "invalid OCI repository"))))
 
       (let is_loopback
-        (or (call has_prefix raw reg_start reg_end "127.0.0.1")
-            (or (call has_prefix raw reg_start reg_end "localhost")
-                (call has_prefix raw reg_start reg_end "[::1]"))))
+        (or (call is_exact_host_or_port raw reg_start reg_end "127.0.0.1")
+            (or (call is_exact_host_or_port raw reg_start reg_end "localhost")
+                (call is_exact_host_or_port raw reg_start reg_end "[::1]"))))
       (let_mut is_http false)
       (if (eq explicit_scheme 1)
         (then (set is_http true))

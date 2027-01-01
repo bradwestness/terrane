@@ -51,9 +51,14 @@
     (ret bool)
     (body
       (let n (len p))
+      (if (eq n 0) (then (ret true)))
+      (let c0 (load_u8 p 0))
+      (if (or (eq c0 47) (eq c0 92)) (then (ret true)))
       (let_mut i 0)
-      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt (add i 1) n)
-        (if (and (eq (load_u8 p i) 46) (eq (load_u8 p (add i 1)) 46)) (then (ret true)))
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 p i))
+        (if (or (lt c 32) (eq c 127) (eq c 58) (eq c 92)) (then (ret true)))
+        (if (and (lt (add i 1) n) (eq c 46) (eq (load_u8 p (add i 1)) 46)) (then (ret true)))
         (set i (add i 1)))
       (ret false)))
 
