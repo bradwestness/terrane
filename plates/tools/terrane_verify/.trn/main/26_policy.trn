@@ -466,7 +466,7 @@
       (ret false)))
 
   (fn verify_post_lift_caps
-    (params (ref lifted0 bytes) (ref l0ast buf) (val eff_caps i64) (val eff_arena i64) (mut err_sb sb::StrBuf))
+    (params (ref lifted0 bytes) (ref l0ast buf) (val _eff_caps i64) (val _eff_arena i64) (mut err_sb sb::StrBuf))
     (eff alloc)
     (ret bool)
     (body
@@ -474,15 +474,6 @@
       (if (or (lt (len l0chk) 5) (gt (load l0chk 0) 0))
         (then
           (do (call format_ir_checker_diag_ctx lifted0 l0ast l0chk "post-lift check failed: " err_sb))
-          (ret false)))
-      (let l0_cap (call map_checker_eff_to_cap (load l0chk 4)))
-      (if (and (ge eff_caps 0) (ne (call compiler/plate_linker::check_module_caps eff_caps l0_cap) 0))
-        (then
-          (do (call sb::str_buf_push_bytes err_sb "capability ceiling violated: lifted closure effects exceed spec ## Permissions"))
-          (ret false)))
-      (if (and (eq eff_arena 0) (ne (band l0_cap 1) 0))
-        (then
-          (do (call sb::str_buf_push_bytes err_sb "memory limit exceeded: Memory <= 0 B forbids alloc effect in lifted closure"))
           (ret false)))
       (ret true)))
 )

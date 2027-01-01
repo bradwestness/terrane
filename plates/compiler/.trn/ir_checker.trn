@@ -1220,6 +1220,7 @@
           (let _d (call record_diag out 29 meta need_bit))
           (ret 1)))
       (let missing (band need_bit (bxor (load st 9) -1)))
+      (store out 4 (bor (load out 4) need_bit))
       (if (ne missing 0)
         (then
           (let _d (call record_diag out 8 meta missing))
@@ -1373,6 +1374,7 @@
           (if (ne (load st 13) 0)
             (then (let _de (call record_diag out 29 meta ceff)))
             (else
+              (store out 4 (bor (load out 4) ceff))
               (let missing (band ceff (bxor (load st 9) -1)))
               (if (ne missing 0)
                 (then (let _dm (call record_diag out 8 meta missing))))))))
@@ -1531,6 +1533,7 @@
           (if (ne (load st 13) 0)
             (then (let _de (call record_diag out 29 fm ceff)))
             (else
+              (store out 4 (bor (load out 4) ceff))
               (let missing (band ceff (bxor (load st 9) -1)))
               (if (ne missing 0) (then (let _dm (call record_diag out 8 fm missing))))))))
       (let atid (call check_expr src ast node_count st out arg_id (add depth 1)))
@@ -1675,6 +1678,7 @@
           (if (ne (load st 13) 0)
             (then (let _de (call record_diag out 29 fm fteff)))
             (else
+              (store out 4 (bor (load out 4) fteff))
               (let missing (band fteff (bxor (load st 9) -1)))
               (if (ne missing 0) (then (let _dm (call record_diag out 8 fm missing))))))))
       (let_mut arg (load ast (add 7 (mul a1 4))))
@@ -1873,7 +1877,6 @@
       (let old_arl (load st ST_ARENA_LOOP_FLOOR))
       (store st 7 cc_n)
       (store st 9 fteff)
-      (store out 4 (bor (load out 4) (bor fteff (select (gt cap_cnt 0) 8 0))))
       (store st 10 ftret)
       (store st 12 0)
       (store st ST_ARENA_ENV_FLOOR -1)

@@ -70,7 +70,7 @@
   ; `helpers_sb`, samples deterministic inputs via `compiler/spec_verify::generate_fuzz_batch`,
   ; and emits per-row checks + witness writer into `body_sb`.
   (fn sc_emit_fuzz
-    (params (ref sc bytes) (mut p buf) (mut helpers_sb sb::StrBuf) (mut body_sb sb::StrBuf) (mut meta buf) (ref wit_path bytes))
+    (params (ref sc bytes) (mut p buf) (ref eff_clause bytes) (mut helpers_sb sb::StrBuf) (mut body_sb sb::StrBuf) (mut meta buf) (ref wit_path bytes))
     (eff alloc)
     (ens (and (ge result -1) (le result 64)))
     (ret i64)
@@ -154,7 +154,7 @@
                 (do (call sb::str_buf_push_bytes helpers_sb vnm))
                 (do (call sb::str_buf_push_bytes helpers_sb " buf)"))))))
         (set vi (add vi 1)))
-      (do (call sb::str_buf_push_bytes helpers_sb ") (eff io clock rng alloc async fs http db) (ret bool) (body (ret "))
+      (do (call sb::str_buf_push_bytes helpers_sb ") ") (call sb::str_buf_push_bytes helpers_sb eff_clause) (call sb::str_buf_push_bytes helpers_sb " (ret bool) (body (ret "))
       (if (eq op_raw 7)
         (then (do (call sb::str_buf_push_bytes helpers_sb lhs)))
         (else
