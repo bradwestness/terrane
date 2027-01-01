@@ -10,6 +10,7 @@ for Slipform static sites.
 ## Dependencies
 - `std/core` (allow: `pure`)
 - `std/alloc` (allow: `alloc`)
+- `std/html` (allow: `alloc`)
 - `std/text` (allow: `alloc`)
 - `ext/slipform/blog` (allow: `alloc`)
 

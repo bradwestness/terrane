@@ -15,6 +15,7 @@
 
   (struct ServeCtx
     (field dist_dir bytes)
+    (field bind_host bytes)
     (field live_reload bool))
 
   (fn has_ext_ci
@@ -60,10 +61,40 @@
       (let_mut i 0)
       (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
         (let c (load_u8 p i))
-        (if (or (eq c 0) (eq c 92)) (then (ret false)))
+        (if (or (lt c 32) (eq c 127) (eq c 92)) (then (ret false)))
         (if (and (eq c 46) (lt (add i 1) n) (eq (load_u8 p (add i 1)) 46)) (then (ret false)))
         (set i (add i 1)))
       (ret true)))
+
+  ; Blocks DNS rebinding by requiring Host header to match localhost/loopback or configured bind_host.
+  (fn is_allowed_host
+    (params (ref req_host bytes) (ref bind_host bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len req_host))
+      (if (eq n 0) (then (ret true)))
+      (let_mut he n)
+      (if (eq (load_u8 req_host 0) 91)
+        (then
+          (let rb (call cur::index_of_byte req_host 0 n 93))
+          (if (lt rb 1) (then (ret false)))
+          (set he (add rb 1)))
+        (else
+          (let col (call cur::index_of_byte req_host 0 n 58))
+          (if (ge col 0) (then (set he col)))))
+      (let h (subslice_bytes req_host 0 he))
+      (if (or (call cur::bytes_eq_ci h "localhost")
+              (call cur::bytes_eq h "127.0.0.1")
+              (call cur::bytes_eq h "[::1]")
+              (call cur::bytes_eq h "::1"))
+        (then (ret true)))
+      (if (and (gt (len bind_host) 0)
+               (not (call cur::bytes_eq bind_host "0.0.0.0"))
+               (not (call cur::bytes_eq bind_host "::"))
+               (call cur::bytes_eq_ci h bind_host))
+        (then (ret true)))
+      (ret false)))
 
   (fn join_path
     (params (ref a bytes) (ref b bytes))
@@ -152,11 +183,17 @@
     (eff alloc async clock fs io net rng)
     (ret unit)
     (body
+      (let req_host (call app::req_header_bytes req "host"))
+      (if (not (call is_allowed_host req_host (get ctx bind_host)))
+        (then
+          (do (call app::res_text res 403 "Forbidden Host"))
+          (ret unit)))
       (if (and (not (call app::req_method_is req "GET")) (not (call app::req_method_is req "HEAD")))
         (then
           (do (call app::res_header res "Allow" "GET, HEAD"))
           (do (call app::res_empty res 405))
           (ret unit)))
+      (do (call app::res_header res "X-Content-Type-Options" "nosniff"))
       (let path (call app::req_path_bytes req))
       (if (and (get ctx live_reload) (call cur::bytes_eq path "/__slipform/stamp"))
         (then
@@ -173,6 +210,8 @@
           (ret unit)))
       (let data (call fsf::read_bytes resolved))
       (let mime (call slipform_mime_type resolved))
+      (if (call cur::bytes_eq mime "image/svg+xml")
+        (then (do (call app::res_header res "Content-Security-Policy" "sandbox"))))
       (if (and (get ctx live_reload) (call cur::bytes_eq mime "text/html; charset=utf-8"))
         (then
           (let inj (call inject_live_reload data))
@@ -187,7 +226,7 @@
     (eff alloc async clock fs io net rng)
     (ret i64)
     (body
-      (let ctx (new ServeCtx dist_dir live_reload))
+      (let ctx (new ServeCtx dist_dir host live_reload))
       (let h (closure app::AppHandler serve_handler ctx))
       (ret (call app::serve_app_listener host lfd0 port 1 false h))))
 

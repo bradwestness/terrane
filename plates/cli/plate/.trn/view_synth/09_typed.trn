@@ -716,6 +716,8 @@
       ; 3. `@json(expr)`
       (if (and (le (add pos 6) end) (call cur::slices_eq src pos 6 "@json(" 0 6))
         (then
+          (if (eq (load hstate 0) 5)
+            (then (ret (call mk_err "@json(expr) cannot appear inside a double-quoted HTML attribute (use single quotes data-x='@json(...)' or <script type='application/json'>)"))))
           (let np (call parse_paren_expr src (add pos 5) end sp2))
           (if (lt np 0) (then (ret (call mk_err "malformed '@json(expr)' directive"))))
           (let ia (load sp2 0)) (let ib (load sp2 1))
