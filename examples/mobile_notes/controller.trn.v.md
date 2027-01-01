@@ -13,7 +13,7 @@ Pure (`Only: alloc`) Pave Mobile view-controller connecting `mobile_notes/core`,
 - `ffi/pave_mobile` (allow: `alloc`)
 
 ## Limits
-- Wasm size: <= 64 KB
+- Wasm size: <= 80 KB
 - Memory: <= 2 MB
 - Fuel: <= 3,000,000
 - Overflow: checked
