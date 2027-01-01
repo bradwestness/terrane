@@ -416,4 +416,73 @@
           (do (call sb::str_buf_push_bytes err_sb "'"))))
       (store out 0 6)
       (ret false)))
+
+  ; Rejects any local top-level `(fn foo::bar ...)` / `(ghost_fn foo::bar ...)` in unlinked user source
+  ; so user functions cannot masquerade as pre-verified linked dependencies (`is_dep_fn` in `smt_vcgen`).
+  (fn has_local_qualified_fn
+    (params (ref src bytes))
+    (eff alloc)
+    (ret bool)
+    (body
+      (if (gt (len src) 8388607) (then (ret false)))
+      (let toks (call compiler/sexpr_lexer::tokenize src))
+      (let ast (call compiler/sexpr_parser::parse_tokens toks))
+      (if (or (lt (len ast) 4) (ne (load ast 0) 0)) (then (ret false)))
+      (let nc (load ast 1))
+      (let root (load ast 2))
+      (if (or (lt nc 1) (gt nc 1048576) (lt root 0) (ge root nc)) (then (ret false)))
+      (if (lt (len ast) (add 4 (mul nc 4))) (then (ret false)))
+      (let mfc (load ast (add 6 (mul root 4))))
+      (if (or (lt mfc 0) (ge mfc nc)) (then (ret false)))
+      (let mnm (load ast (add 7 (mul mfc 4))))
+      (if (or (lt mnm 0) (ge mnm nc)) (then (ret false)))
+      (let_mut cur (load ast (add 7 (mul mnm 4))))
+      (let_mut g 0)
+      (while (inv (and (ge g 0) (le g nc))) (decreases (sub nc g)) (and (ge cur 0) (lt cur nc) (lt g nc))
+        (let fc (load ast (add 6 (mul cur 4))))
+        (if (and (ge fc 0) (lt fc nc))
+          (then
+            (let ksp (load ast (add 5 (mul fc 4))))
+            (let ks (shr_u ksp 32))
+            (let kl (band ksp 0xFFFF_FFFF))
+            (if (and (ge ks 0) (le ks (len src)) (le kl (sub (len src) ks))
+                     (or (and (eq kl 2) (eq (load_u8 src ks) 102) (eq (load_u8 src (add ks 1)) 110))
+                         (and (eq kl 8) (call cur::bytes_eq (subslice_bytes src ks 8) "ghost_fn"))))
+              (then
+                (let nnode (load ast (add 7 (mul fc 4))))
+                (if (and (ge nnode 0) (lt nnode nc))
+                  (then
+                    (let nsp (load ast (add 5 (mul nnode 4))))
+                    (let ns (shr_u nsp 32))
+                    (let nl (band nsp 0xFFFF_FFFF))
+                    (if (and (ge ns 0) (le ns (len src)) (le nl (sub (len src) ns)))
+                      (then
+                        (let_mut i 0)
+                        (while (inv (and (ge i 0) (le i nl))) (decreases (sub nl i)) (lt i nl)
+                          (if (eq (load_u8 src (add ns i)) 58) (then (ret true)))
+                          (set i (add i 1)))))))))))
+        (set cur (load ast (add 7 (mul cur 4))))
+        (set g (add g 1)))
+      (ret false)))
+
+  (fn verify_post_lift_caps
+    (params (ref lifted0 bytes) (ref l0ast buf) (val eff_caps i64) (val eff_arena i64) (mut err_sb sb::StrBuf))
+    (eff alloc)
+    (ret bool)
+    (body
+      (let l0chk (call compiler/ir_checker::check_module lifted0 l0ast))
+      (if (or (lt (len l0chk) 5) (gt (load l0chk 0) 0))
+        (then
+          (do (call format_ir_checker_diag_ctx lifted0 l0ast l0chk "post-lift check failed: " err_sb))
+          (ret false)))
+      (let l0_cap (call map_checker_eff_to_cap (load l0chk 4)))
+      (if (and (ge eff_caps 0) (ne (call compiler/plate_linker::check_module_caps eff_caps l0_cap) 0))
+        (then
+          (do (call sb::str_buf_push_bytes err_sb "capability ceiling violated: lifted closure effects exceed spec ## Permissions"))
+          (ret false)))
+      (if (and (eq eff_arena 0) (ne (band l0_cap 1) 0))
+        (then
+          (do (call sb::str_buf_push_bytes err_sb "memory limit exceeded: Memory <= 0 B forbids alloc effect in lifted closure"))
+          (ret false)))
+      (ret true)))
 )

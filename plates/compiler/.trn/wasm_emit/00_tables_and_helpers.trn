@@ -1185,6 +1185,7 @@
           (store loc_tbl (add LOC_PTR_BASE n) -1)
           (store loc_tbl 0 (add n 1))
           (ret n)))
+      (store loc_tbl 12 1)
       (ret 0)))
 
   ; Always allocates a fresh Wasm local slot for lexical `let`/`let_mut`/pattern bindings.
@@ -1208,6 +1209,7 @@
           (store loc_tbl (add LOC_PTR_BASE n) -1)
           (store loc_tbl 0 (add n 1))
           (ret n)))
+      (store loc_tbl 12 1)
       (ret 0)))
 
   ; Hides locals allocated since `saved_n` when exiting a lexical block scope while preserving
@@ -1772,9 +1774,28 @@
           (set pos (call write_u8 out pos 65))
           (set pos (call write_sleb out pos elem_size))
           (set pos (call write_u8 out pos 108))))
-      ; i32.add; local.tee scratch_end; global.set 0
+      ; i32.add; local.set scratch_end
       (set pos (call write_u8 out pos 106))
-      (set pos (call write_u8 out pos 34))
+      (set pos (call write_u8 out pos 33))
+      (set pos (call write_uleb out pos scratch_end))
+      ; Guard: if (u32)scratch_end < (u32)scratch_ptr || (u32)scratch_end >= 0xFFFF0000 { unreachable }
+      (set pos (call write_u8 out pos 32))
+      (set pos (call write_uleb out pos scratch_end))
+      (set pos (call write_u8 out pos 32))
+      (set pos (call write_uleb out pos scratch_ptr))
+      (set pos (call write_u8 out pos 73))
+      (set pos (call write_u8 out pos 32))
+      (set pos (call write_uleb out pos scratch_end))
+      (set pos (call write_u8 out pos 65))
+      (set pos (call write_sleb out pos -65536))
+      (set pos (call write_u8 out pos 79))
+      (set pos (call write_u8 out pos 114))
+      (set pos (call write_u8 out pos 4))
+      (set pos (call write_u8 out pos 64))
+      (set pos (call write_u8 out pos 0))
+      (set pos (call write_u8 out pos 11))
+      ; local.get scratch_end; global.set 0
+      (set pos (call write_u8 out pos 32))
       (set pos (call write_uleb out pos scratch_end))
       (set pos (call write_u8 out pos 36))
       (set pos (call write_uleb out pos 0))

@@ -741,6 +741,13 @@
       (if (ge ft 0) (then (ret (add FTYPE_TID_BASE ft))))
       (ret 0)))
 
+  (fn is_closure_type
+    (params (val tid i64))
+    (eff)
+    (ret bool)
+    (body
+      (ret (and (ge tid FTYPE_TID_BASE) (lt tid FTYPE_TID_END)))))
+
   ; Returns true iff `tid` is a linear heap/arena resource (`buf`, `bytes`, heap struct, or payload enum).
   ; Pure scalar value structs (`st[STRUCT_VAL_BASE + sidx] == 1`) are copyable value types requiring zero `alloc`.
   (fn is_resource_type
@@ -1212,9 +1219,10 @@
         (then
           (let _d (call record_diag out 29 meta need_bit))
           (ret 1)))
-      (if (eq (band need_bit (load st 9)) 0)
+      (let missing (band need_bit (bxor (load st 9) -1)))
+      (if (ne missing 0)
         (then
-          (let _d (call record_diag out 8 meta need_bit))
+          (let _d (call record_diag out 8 meta missing))
           (ret 1)))
       (ret 0)))
 
@@ -1622,6 +1630,8 @@
                     (then (let _cm (call check_mutable_target src ast node_count st out env_n fm))))
                   (if (eq pm0 1)
                     (then (let _dm (call record_diag out 26 fm 0))))
+                  (if (and (ge (load st ST_ARENA_ENV_FLOOR) 0) (call is_resource_type st etid))
+                    (then (let _dae (call record_diag out 31 fm 0))))
                   (if (and (gt etid 0) (gt pt0 0) (ne etid pt0))
                     (then (let _dt0 (call record_diag out 12 fm 0))))))))))
       (let_mut pi 0)
@@ -1863,6 +1873,7 @@
       (let old_arl (load st ST_ARENA_LOOP_FLOOR))
       (store st 7 cc_n)
       (store st 9 fteff)
+      (store out 4 (bor (load out 4) (bor fteff (select (gt cap_cnt 0) 8 0))))
       (store st 10 ftret)
       (store st 12 0)
       (store st ST_ARENA_ENV_FLOOR -1)
@@ -1875,7 +1886,7 @@
         (lt ci cap_cnt)
         (let cm (load cap_m ci))
         (let ct (load cap_t ci))
-        (if (and (ge old_ar 0) (call is_resource_type st ct) (or (eq cm 1) (eq cm 2) (eq cm 4)))
+        (if (and (ge old_ar 0) (call is_resource_type st ct) (or (eq cm 1) (eq cm 2) (eq cm 3) (eq cm 4) (eq cm 8)))
           (then (let _dca (call record_diag out 31 fm 0))))
         (let _ec (call env_push st (load cap_h ci) (load cap_l ci) ct cm))
         (set ci (add ci 1)))
@@ -3112,6 +3123,41 @@
                                         (else
                                           (set mode 2)
                                           (let _inv (call env_invalidate_borrows st gslot br_fh br_fl 0 gslot))))))))))))))))
+              (if (and (call is_closure_type vt) (ge val_id 0) (lt val_id node_count))
+                (then
+                  (let cvb (add 4 (mul val_id 4)))
+                  (let cvk (shr_u (load ast cvb) 56))
+                  (if (eq cvk 3)
+                    (then
+                      (let cvsp (load ast (add cvb 1)))
+                      (let cvl (band cvsp MASK_U32))
+                      (let cysl (call env_find st (call hash_slice src (shr_u cvsp 32) cvl) cvl))
+                      (if (and (ge cysl 0) (lt cysl MAX_ENV))
+                        (then (set orig_s (load st (add ENV_ORIG_BASE cysl)))))))
+                  (if (eq cvk 1)
+                    (then
+                      (let cvfc (load ast (add cvb 2)))
+                      (if (and (ge cvfc 0) (lt cvfc node_count))
+                        (then
+                          (let cvsp2 (load ast (add 5 (mul cvfc 4))))
+                          (let cvl2 (band cvsp2 MASK_U32))
+                          (if (and (eq cvl2 7) (eq (call hash_slice src (shr_u cvsp2 32) cvl2) 5219799761782846))
+                            (then
+                              (let cft_n (load ast (add 7 (mul cvfc 4))))
+                              (if (and (ge cft_n 0) (lt cft_n node_count))
+                                (then
+                                  (let cfn_n (load ast (add 7 (mul cft_n 4))))
+                                  (if (and (ge cfn_n 0) (lt cfn_n node_count))
+                                    (then
+                                      (let cenv_n (load ast (add 7 (mul cfn_n 4))))
+                                      (let crv (call root_var_node src ast node_count cenv_n))
+                                      (if (and (ge crv 0) (lt crv node_count))
+                                        (then
+                                          (let crsp (load ast (add 5 (mul crv 4))))
+                                          (let crl (band crsp MASK_U32))
+                                          (let crsl (call env_find st (call hash_slice src (shr_u crsp 32) crl) crl))
+                                          (if (and (ge crsl 0) (lt crsl MAX_ENV))
+                                            (then (set orig_s (call env_root_slot st crsl))))))))))))))))))
               (let new_slot (call env_push st nh nlen vt mode))
               (if (lt new_slot 0)
                 (then (let _dcap (call record_diag out 32 fm 6)))
@@ -3148,7 +3194,7 @@
                     (then (let _di (call record_diag out 27 fm 0))))
                   (let rs (call env_root_slot st slot))
                   (let afloor (load st ST_ARENA_ENV_FLOOR))
-                  (if (and (ge afloor 0) (lt rs afloor) (call is_resource_type st etid))
+                  (if (and (ge afloor 0) (lt rs afloor) (or (call is_resource_type st etid) (call is_closure_type etid)))
                     (then (let _da (call record_diag out 31 fm 0))))
                   (if (and (gt vt 0) (gt etid 0) (ne vt etid))
                     (then (let _dt (call record_diag out 12 fm 0))))
@@ -3560,11 +3606,13 @@
       ; (arena_scope s1 s2 ...) -> saves & restores `__terrane_heap_ptr`; forbids resource/control-flow escape
       (if (and (eq klen 11) (eq kh 1763877732144027))
         (then
+          (let prev_etop (load st 7))
           (let prev_ef (load st ST_ARENA_ENV_FLOOR))
           (let prev_lf (load st ST_ARENA_LOOP_FLOOR))
-          (store st ST_ARENA_ENV_FLOOR (load st 7))
+          (store st ST_ARENA_ENV_FLOOR prev_etop)
           (store st ST_ARENA_LOOP_FLOOR (load st 12))
           (let _ar (call check_stmt_list src ast node_count st out a1 (add depth 1)))
+          (store st 7 prev_etop)
           (store st ST_ARENA_ENV_FLOOR prev_ef)
           (store st ST_ARENA_LOOP_FLOOR prev_lf)
           (ret 0)))

@@ -321,6 +321,15 @@
       (if (lt saved_fld_n 0) (then (set saved_fld_n 0)))
       (if (gt saved_fld_n MAX_FLDS) (then (set saved_fld_n MAX_FLDS)))
       (let base_fld (alloc (add saved_fld_n 1)))
+      (let_mut saved_fld_n (load st 12))
+      (if (lt saved_fld_n 0) (then (set saved_fld_n 0)))
+      (if (gt saved_fld_n MAX_FLDS) (then (set saved_fld_n MAX_FLDS)))
+      (let base_fld (alloc (add saved_fld_n 1)))
+      (let_mut fi0 0)
+      (while (inv (and (ge fi0 0) (le fi0 saved_fld_n))) (decreases (sub saved_fld_n fi0)) (lt fi0 saved_fld_n)
+        (store base_fld fi0 (load st (add ST_FLD_VAL_BASE (mul fi0 3))))
+        (set fi0 (add fi0 1)))
+
       (let base_env (alloc (add saved_env_n 1)))
       (do (call save_env st base_env saved_env_n))
       (let_mut i 0)
@@ -598,6 +607,15 @@
       (if (lt saved_asm_n 0) (then (set saved_asm_n 0)))
       (if (gt saved_asm_n 1024) (then (set saved_asm_n 1024)))
 
+      (let_mut saved_fld_n (load st 12))
+      (if (lt saved_fld_n 0) (then (set saved_fld_n 0)))
+      (if (gt saved_fld_n MAX_FLDS) (then (set saved_fld_n MAX_FLDS)))
+      (let base_fld (alloc (add saved_fld_n 1)))
+      (let_mut fi0 0)
+      (while (inv (and (ge fi0 0) (le fi0 saved_fld_n))) (decreases (sub saved_fld_n fi0)) (lt fi0 saved_fld_n)
+        (store base_fld fi0 (load st (add ST_FLD_VAL_BASE (mul fi0 3))))
+        (set fi0 (add fi0 1)))
+
       (let base_env (alloc (add saved_env_n 1)))
       (do (call save_env st base_env saved_env_n))
 
@@ -624,10 +642,14 @@
             (if (and (ge pat_id 0) (lt pat_id node_count))
               (then
                 (let body_first (load ast (add 7 (mul pat_id 4))))
-                ; Restore base env & assumptions for this arm
+                ; Restore base env, fld_tbl & assumptions for this arm
                 (store st 8 saved_env_n)
                 (store st 10 saved_asm_n)
                 (do (call restore_env st base_env saved_env_n))
+                (let_mut rfi 0)
+                (while (inv (and (ge rfi 0) (le rfi saved_fld_n))) (decreases (sub saved_fld_n rfi)) (lt rfi saved_fld_n)
+                  (store st (add ST_FLD_VAL_BASE (mul rfi 3)) (load base_fld rfi))
+                  (set rfi (add rfi 1)))
 
                 (let pm (load ast (add 4 (mul pat_id 4))))
                 (let_mut arm_cond (call pool_intern_str st pool "true"))
@@ -1056,6 +1078,15 @@
       (let arm_cap (add arm_cnt 1))
       (let stride (add saved_env_n 1))
 
+      (let_mut saved_fld_n (load st 12))
+      (if (lt saved_fld_n 0) (then (set saved_fld_n 0)))
+      (if (gt saved_fld_n MAX_FLDS) (then (set saved_fld_n MAX_FLDS)))
+      (let base_fld (alloc (add saved_fld_n 1)))
+      (let_mut fi0 0)
+      (while (inv (and (ge fi0 0) (le fi0 saved_fld_n))) (decreases (sub saved_fld_n fi0)) (lt fi0 saved_fld_n)
+        (store base_fld fi0 (load st (add ST_FLD_VAL_BASE (mul fi0 3))))
+        (set fi0 (add fi0 1)))
+
       (let base_env (alloc stride))
       (do (call save_env st base_env saved_env_n))
 
@@ -1087,10 +1118,14 @@
             (let_mut body_first -1)
             (let_mut arm_cond (call pool_intern_str st pool "true"))
 
-            ; Restore base env & assumptions for this arm
+            ; Restore base env, fld_tbl & assumptions for this arm
             (store st 8 saved_env_n)
             (store st 10 saved_asm_n)
             (do (call restore_env st base_env saved_env_n))
+            (let_mut rfi 0)
+            (while (inv (and (ge rfi 0) (le rfi saved_fld_n))) (decreases (sub saved_fld_n rfi)) (lt rfi saved_fld_n)
+              (store st (add ST_FLD_VAL_BASE (mul rfi 3)) (load base_fld rfi))
+              (set rfi (add rfi 1)))
 
             (if (and (eq alen 4) (eq ah 1584928315693) (ge arg1 0) (lt arg1 node_count))
               (then
@@ -1214,6 +1249,7 @@
           (store st (add 2320 depth) inv_head)
           (store st (add ST_DEC_V0_STACK depth) dec_v0)
           (store st (add ST_DEC_EXPR_STACK depth) dec_expr)
+          (store st (add ST_FOR_ILEN_STACK depth) 0)
           (store st 7 (add depth 1))))
       (let exited (call walk_block src ast node_count fn_tbl fn_count st pool out body_first (add rdepth 1)))
       (store st 7 depth)
@@ -1330,6 +1366,9 @@
           (store st (add 2320 depth) inv_head)
           (store st (add ST_DEC_V0_STACK depth) -1)
           (store st (add ST_DEC_EXPR_STACK depth) -1)
+          (store st (add ST_FOR_IH_STACK depth) ih)
+          (store st (add ST_FOR_ILEN_STACK depth) ilen)
+          (store st (add ST_FOR_ISYM_STACK depth) i_sym)
           (store st 7 (add depth 1))))
       (let exited (call walk_block src ast node_count fn_tbl fn_count st pool out body_first (add rdepth 1)))
       (store st 7 depth)
@@ -1463,20 +1502,27 @@
                     (then
                       (let old_arr (call barr_get_or_init st pool b_h))
                       (let new_arr (call pool_fresh st pool "arr" 3))
-                      (let upd (call pool_sexpr3 st pool "store" old_arr i_h v_h))
+                      (let_mut v_eff v_h)
+                      (if (eq klen 8)
+                        (then
+                          (if (eq (load st ST_SMT_MODE) MODE_BV64)
+                            (then (set v_eff (call pool_sexpr2 st pool "bvand" v_h (call pool_u64_handle st pool 255))))
+                            (else (set v_eff (call pool_sexpr2 st pool "mod" v_h (call pool_u64_handle st pool 256)))))))
+                      (let upd (call pool_sexpr3 st pool "store" old_arr i_h v_eff))
                       (let _ua (call asm_push st (call pool_sexpr2 st pool "=" new_arr upd)))
+                      (let old_bl (call blen_get_or_init st pool b_h))
+                      (let new_b (call pool_fresh st pool "buf" 0))
+                      (let _ub (call blen_set st new_b old_bl))
+                      (let _uf (call fld_set st new_b -3 new_arr))
                       (if (eq (shr_u (load ast (add 4 (mul a1 4))) 56) 3)
                         (then
                           (let bspan (load ast (add 5 (mul a1 4))))
                           (let blen (band bspan MASK_U32))
                           (let bh (call hash_slice src (shr_u bspan 32) blen))
-                          (let old_bl (call blen_get_or_init st pool b_h))
-                          (let new_b (call pool_fresh st pool "buf" 0))
-                          (let _ub (call blen_set st new_b old_bl))
-                          (let _uf (call fld_set st new_b -3 new_arr))
                           (let _ue (call env_set st bh blen new_b)))
                         (else
-                          (let _uf (call fld_set st b_h -3 new_arr))))))))))
+                          (if (eq (call cow_update_get_target src ast node_count st pool a1 new_b) 0)
+                            (then (let _uf2 (call fld_set st b_h -3 new_arr))))))))))))
           (ret 0)))
 
       ; (copy_bytes dst dst_off src src_off count)
@@ -1501,18 +1547,19 @@
                       (if (ge (call fld_get st d_h -3) 0)
                         (then
                           (let carr (call pool_fresh st pool "arr" 3))
+                          (let old_dl (call blen_get_or_init st pool d_h))
+                          (let new_d (call pool_fresh st pool "buf" 0))
+                          (let _db (call blen_set st new_d old_dl))
+                          (let _cf (call fld_set st new_d -3 carr))
                           (if (eq (shr_u (load ast (add 4 (mul a1 4))) 56) 3)
                             (then
                               (let dspan (load ast (add 5 (mul a1 4))))
                               (let dlen (band dspan MASK_U32))
                               (let dh (call hash_slice src (shr_u dspan 32) dlen))
-                              (let old_dl (call blen_get_or_init st pool d_h))
-                              (let new_d (call pool_fresh st pool "buf" 0))
-                              (let _db (call blen_set st new_d old_dl))
-                              (let _cf (call fld_set st new_d -3 carr))
                               (let _de (call env_set st dh dlen new_d)))
                             (else
-                              (let _cf (call fld_set st d_h -3 carr))))))))))))
+                              (if (eq (call cow_update_get_target src ast node_count st pool a1 new_d) 0)
+                                (then (let _cf2 (call fld_set st d_h -3 carr))))))))))))))
           (ret 0)))
 
       ; Mutating 128-bit SIMD statements: (simd_xor_bytes|simd_add_i64|simd_sub_i64|simd_add_f64|simd_mul_f64 dst a b n)
@@ -1540,18 +1587,19 @@
                       (if (ge (call fld_get st d_h -3) 0)
                         (then
                           (let sarr (call pool_fresh st pool "arr" 3))
+                          (let old_dl (call blen_get_or_init st pool d_h))
+                          (let new_d (call pool_fresh st pool "buf" 0))
+                          (let _db (call blen_set st new_d old_dl))
+                          (let _cf (call fld_set st new_d -3 sarr))
                           (if (eq (shr_u (load ast (add 4 (mul a1 4))) 56) 3)
                             (then
                               (let dspan (load ast (add 5 (mul a1 4))))
                               (let dlen (band dspan MASK_U32))
                               (let dh (call hash_slice src (shr_u dspan 32) dlen))
-                              (let old_dl (call blen_get_or_init st pool d_h))
-                              (let new_d (call pool_fresh st pool "buf" 0))
-                              (let _db (call blen_set st new_d old_dl))
-                              (let _cf (call fld_set st new_d -3 sarr))
                               (let _de (call env_set st dh dlen new_d)))
                             (else
-                              (let _cf (call fld_set st d_h -3 sarr))))))))))))
+                              (if (eq (call cow_update_get_target src ast node_count st pool a1 new_d) 0)
+                                (then (let _cf2 (call fld_set st d_h -3 sarr))))))))))))))
           (ret 0)))
 
       ; (set_field target field value) -> copy-on-write struct handle so `old_env` stays immutable
@@ -1566,17 +1614,18 @@
               (let fspan (load ast (add 5 (mul fld_id 4))))
               (let flen2 (band fspan MASK_U32))
               (let fh2 (call hash_slice src (shr_u fspan 32) flen2))
+              (let new_h (call pool_fresh st pool "st" 0))
+              (let _cp (call copy_struct_fields st tgt_h new_h))
+              (let _fs (call fld_set st new_h fh2 val_h))
               (if (eq (shr_u (load ast (add 4 (mul a1 4))) 56) 3)
                 (then
                   (let tspan (load ast (add 5 (mul a1 4))))
                   (let tlen (band tspan MASK_U32))
                   (let th (call hash_slice src (shr_u tspan 32) tlen))
-                  (let new_h (call pool_fresh st pool "st" 0))
-                  (let _cp (call copy_struct_fields st tgt_h new_h))
-                  (let _fs (call fld_set st new_h fh2 val_h))
                   (let _es (call env_set st th tlen new_h)))
                 (else
-                  (let _fs (call fld_set st tgt_h fh2 val_h))))))
+                  (if (eq (call cow_update_get_target src ast node_count st pool a1 new_h) 0)
+                    (then (let _fs2 (call fld_set st tgt_h fh2 val_h))))))))
           (ret 0)))
 
       ; (break) / (continue)
@@ -1588,6 +1637,15 @@
               (let d_idx (sub depth 1))
               (let inv_head (load st (add 2320 d_idx)))
               (let jmode (select (eq klen 5) 3 4))
+              (if (eq klen 8)
+                (then
+                  (let f_ilen (load st (add ST_FOR_ILEN_STACK d_idx)))
+                  (if (gt f_ilen 0)
+                    (then
+                      (let f_ih (load st (add ST_FOR_IH_STACK d_idx)))
+                      (let f_isym (load st (add ST_FOR_ISYM_STACK d_idx)))
+                      (let f_next (call encode_binop_tag st pool 1 f_isym (call pool_u64_handle st pool 1)))
+                      (let _fe (call env_set st f_ih f_ilen f_next))))))
               (let _o (call process_loop_invs src ast node_count fn_tbl fn_count st pool out inv_head jmode sm))
               (if (eq klen 8)
                 (then

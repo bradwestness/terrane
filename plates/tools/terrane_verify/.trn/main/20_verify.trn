@@ -216,6 +216,10 @@
             (else (do (call sb::str_buf_push_bytes err_sb "failed reading companion module"))))
           (ret false)))
       (let raw_src (subslice_bytes mod_res 1 (sub (len mod_res) 1)))
+      (if (call has_local_qualified_fn raw_src)
+        (then
+          (do (call sb::str_buf_push_bytes err_sb "static check failed: qualified '::' function definitions are forbidden in unlinked source modules"))
+          (ret false)))
       (let_mut src raw_src)
       (let_mut lres (alloc_bytes 0))
       (if (or (call pl::spec_has_deps parsed) (call u::has_substring raw_src "::") (call u::has_substring raw_src "(use "))
@@ -277,12 +281,14 @@
         (then (ret false)))
       (let lifted0 (call compiler/ir_opt::lift_closures src ast0))
       (let_mut wasm_ok false)
-      (if (and (ne (len lifted0) (len src)) (le (len lifted0) 8388607))
+      (if (and (not (call cur::bytes_eq lifted0 src)) (le (len lifted0) 8388607))
         (then
           (let l0toks (call compiler/sexpr_lexer::tokenize lifted0))
           (let l0ast (call compiler/sexpr_parser::parse_tokens l0toks))
           (if (and (ge (len l0ast) 4) (eq (load l0ast 0) 0))
-            (then (set wasm_ok (call emit_and_check_wasm_budget lifted0 l0ast spec_src parsed eff_wasm use_cache out err_sb)))
+            (then
+              (if (not (call verify_post_lift_caps lifted0 l0ast eff_caps eff_arena err_sb)) (then (ret false)))
+              (set wasm_ok (call emit_and_check_wasm_budget lifted0 l0ast spec_src parsed eff_wasm use_cache out err_sb)))
             (else (set wasm_ok (call emit_and_check_wasm_budget src ast0 spec_src parsed eff_wasm use_cache out err_sb)))))
         (else (set wasm_ok (call emit_and_check_wasm_budget src ast0 spec_src parsed eff_wasm use_cache out err_sb))))
       (if (not wasm_ok) (then (ret false)))
@@ -330,7 +336,7 @@
                 (let lifted_c (call compiler/ir_opt::lift_closures contracted ast))
                 (let_mut vc_src contracted)
                 (let_mut vc_ast ast)
-                (if (and (ne (len lifted_c) (len vc_src)) (le (len lifted_c) 8388607))
+                (if (and (not (call cur::bytes_eq lifted_c vc_src)) (le (len lifted_c) 8388607))
                   (then
                     (let lctoks (call compiler/sexpr_lexer::tokenize lifted_c))
                     (let lcast (call compiler/sexpr_parser::parse_tokens lctoks))

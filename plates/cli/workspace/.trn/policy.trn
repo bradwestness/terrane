@@ -126,9 +126,9 @@
 
       (let_mut bi 0)
       (while
-        (inv (and (ge bi 0) (le bi 13)))
-        (decreases (sub 13 bi))
-        (lt bi 13)
+        (inv (and (ge bi 0) (le bi 14)))
+        (decreases (sub 14 bi))
+        (lt bi 14)
         (let bit (shl 1 bi))
         (if (ne (band off_cap bit) 0)
           (then
@@ -528,9 +528,9 @@
       (if (eq bad 0) (then (ret unit)))
       (let_mut bi 0)
       (while
-        (inv (and (ge bi 0) (le bi 13)))
-        (decreases (sub 13 bi))
-        (lt bi 13)
+        (inv (and (ge bi 0) (le bi 14)))
+        (decreases (sub 14 bi))
+        (lt bi 14)
         (let bit (shl 1 bi))
         (if (ne (band bad bit) 0)
           (then
@@ -580,9 +580,9 @@
             (then
               (let_mut bi 0)
               (while
-                (inv (and (ge bi 0) (le bi 11)))
-                (decreases (sub 11 bi))
-                (lt bi 11)
+                (inv (and (ge bi 0) (le bi 14)))
+                (decreases (sub 14 bi))
+                (lt bi 14)
                 (let bit (shl 1 bi))
                 (if (ne (band conflict bit) 0)
                   (then

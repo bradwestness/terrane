@@ -3101,9 +3101,9 @@
               (then
                 (let_mut bit 0)
                 (while
-                  (inv (and (ge bit 0) (le bit 9)))
-                  (decreases (sub 9 bit))
-                  (lt bit 9)
+                  (inv (and (ge bit 0) (le bit 14)))
+                  (decreases (sub 14 bit))
+                  (lt bit 14)
                   (if (ne (band bad (shl 1 bit)) 0)
                     (then
                       (let mk (call pl_rw_err_start out st))
