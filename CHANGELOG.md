@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **Wave 1 Algorithmic Performance Optimizations — Network, QUIC, HTTP/2, HPACK, Weir, Pave, L1 Cache & Browser DOM (`plates/std/http/`, `plates/ext/{quic,http,weir,pave,cache,browser}/`):**
+  - **`ext/quic/server`:** Added O(1) 1-RTT & Handshake DCID demux via a per-server secret-masked slot index byte in `scid[0]` (falling back to linear scan only for Initial `orig_dcid` packets) and per-connection `CM_TX_QUEUED` tracking so `flush_conn_tx` and `release_conn` skip empty TX slabs in O(1).
+  - **`std/http/hpack`:** Routed `huffman_decode` through the O(1) 8-bit LUT `huffman_decode_slice_into` fast path; added a 122-byte `STATIC_OFFS` direct index for O(1) `lookup_static`, first-byte `STATIC_ALPHA` bucketing in `find_in_tables`, and a 128-bucket intrusive hash index packed inside `HpackTable.meta` (zero struct layout change, 1.0 API-compatible) for O(1) dynamic table encoding lookups.
+  - **`ext/http/{h2_server,h2_client}`:** Replaced shared-spool full-copy filtering on every stream completion and `RST_STREAM` with per-slot singly-linked record chains (`st_meta[b+6..7]`), making `spool_drop_slot` (`RST_STREAM`) O(1), `spool_extract_req`/`spool_extract` O(target stream bytes), and buffer reuse O(1) when idle (with amortized compaction only on capacity pressure).
+  - **`ext/weir/{dedup,host}`:** Upgraded `WeirDedup::dedup_check_and_mark` and `WeirHost::host_dedup_check_locked` from O(cap) linear scans (up to 4,096 slots / 512 atomic loads under global spinlock) to O(1) 4-way set-associative TTL hash tables (at most 4 probes, evicting expired entries first then oldest in-set).
+  - **`ext/pave/{router,pubsub}`:** Added an O(1) `StrMapI64` static-route index + same-path chain (`RouteTable.static_map` / `first_dyn_idx`) preserving exact registration-order priority with zero-allocation static dispatch, and upgraded `PubSubHub` to an O(1) free-slot stack, O(1) `pubsub_total_count`, 64-bucket topic hash chains (`O(K_topic)` publish/count), and an active-subscriber chain (`O(active)` heartbeats).
+  - **`ext/cache/l1`:** Upgraded `L1Cache` from O(cap) linear key/LRU scans to a 256-bucket intrusive hash index, O(1) free-slot stack, and O(1) intrusive doubly-linked LRU eviction list.
+  - **`ext/browser/dom` & `ext/pave/hyper`:** Replaced O(N²) `find_keyed_sibling` Wasm↔JS FFI scans in `morph_children` with a lazy O(N) open-addressed 1024-slot hash index (`build_keyed_index` / `take_keyed_match`) allocating zero bytes when children align, and refreshed embedded `PAVE_CLIENT_WASM_B64` (29,298 B).
+
 ### Security
 - **Wave 1A Crypto & TLS 1.3 Hardening (`plates/std/crypto/`, `plates/ext/tls/`):**
   - **`std/crypto/x509`:** Enforced RFC 5280 §4.2 rejection of unrecognized critical extensions, malformed extensions, duplicate `[3]` extensions, and trailing bytes in `Certificate`, `Validity`, `SubjectPublicKeyInfo`, and `RSAPublicKey`; enforced RFC 5280 §4.1.1.2 byte-for-byte equality between outer `Certificate.signatureAlgorithm` and `TBSCertificate.signature`; rejected CR/LF/NUL/control bytes in SAN `dNSName` and eliminated RFC 6125 §6.4.4 SAN-to-CN fallback when a SAN extension contains only non-DNS/IP GeneralNames.

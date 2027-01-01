@@ -1,27 +1,34 @@
 ; Deterministic L1 LRU + TTL + Fail-Safe Cache (`ext/cache/l1`, part 1: mutations, tags, leases & telemetry).
 (module ext/cache/l1
-  ; Picks a free slot or the LRU slot to evict; sets `evicted_out[0] = 1` when evicting an occupied slot.
+  ; O(1) slot allocation: pops free stack or evicts intrusive LRU tail; sets `evicted_out[0] = 1` on eviction.
   (fn l1_pick_slot
-    (params (ref c L1Cache) (mut evicted_out buf))
+    (params (mut c L1Cache) (mut evicted_out buf))
     (eff)
     (req (ge (len evicted_out) 1))
-    (ens (and (ge result 0) (lt result (get c max_entries))))
+    (ens (and (ge result 0) (lt result (get c max_entries))
+              (eq (get c max_entries) (old (get c max_entries)))))
     (ret i64)
     (body
       (store evicted_out 0 0)
       (let cap (get c max_entries))
-      (let sm (get c slot_meta))
-      (let_mut best 0)
-      (let_mut best_seq 1000000000001)
-      (let_mut i 0)
-      (while (inv (and (ge i 0) (le i cap) (ge best 0) (lt best cap))) (decreases (sub cap i)) (lt i cap)
-        (let b (mul i 12))
-        (if (eq (load sm b) 0) (then (ret i)))
-        (let sq (load sm (add b 10)))
-        (if (lt sq best_seq) (then (set best_seq sq) (set best i)))
-        (set i (add i 1)))
+      (let ftop (get c free_top))
+      (let fstack (get c free_stack))
+      (if (and (gt ftop 0) (le ftop L1_MAX_CAPACITY) (ge (len fstack) L1_MAX_CAPACITY))
+        (then
+          (let s (load fstack (sub ftop 1)))
+          (set_field c free_top (sub ftop 1))
+          (if (and (ge s 0) (lt s cap)) (then (ret s)))))
+      (let tail (get c lru_tail))
+      (if (and (ge tail 0) (lt tail cap))
+        (then
+          (do (call l1_ht_unlink c tail))
+          (do (call l1_lru_remove c tail))
+          (store evicted_out 0 1)
+          (ret tail)))
+      (do (call l1_ht_unlink c 0))
+      (do (call l1_lru_remove c 0))
       (store evicted_out 0 1)
-      (ret best)))
+      (ret 0)))
 
   (fn l1_put
     (params (mut c L1Cache) (ref key bytes) (ref value bytes) (ref tag bytes) (val ttl_ms i64) (val failsafe_ms i64) (val now_ms i64))
@@ -37,13 +44,15 @@
       (let_mut slot (call l1_find_slot c key))
       (let_mut is_new false)
       (let_mut was_evicted false)
+      (let_mut need_link false)
       (if (lt slot 0)
         (then
           (let evb (alloc 1))
           (store evb 0 0)
           (set slot (call l1_pick_slot c evb))
           (set was_evicted (ne (load evb 0) 0))
-          (set is_new (not was_evicted))))
+          (set is_new (not was_evicted))
+          (set need_link true)))
       (let k_off (call l1_intern c key))
       (let v_off (call l1_intern c value))
       (let t_off (select (gt (len tag) 0) (call l1_intern c tag) 0))
@@ -62,6 +71,11 @@
       (store (get c slot_meta) (add b 9) now_ms)
       (store (get c slot_meta) (add b 10) (get c access_seq))
       (store (get c slot_meta) (add b 11) 0)
+      (if need_link
+        (then
+          (do (call l1_ht_link c slot (call hsh::fnv1a64 key)))
+          (do (call l1_lru_push_front c slot)))
+        (else (do (call l1_lru_touch c slot))))
       (if (and is_new (lt (get c count) (get c max_entries)))
         (then (set_field c count (add (get c count) 1))))
       (if was_evicted (then (do (call l1_inc_stat c 3))))
@@ -80,13 +94,15 @@
       (let_mut slot (call l1_find_slot c key))
       (let_mut is_new false)
       (let_mut was_evicted false)
+      (let_mut need_link false)
       (if (lt slot 0)
         (then
           (let evb (alloc 1))
           (store evb 0 0)
           (set slot (call l1_pick_slot c evb))
           (set was_evicted (ne (load evb 0) 0))
-          (set is_new (not was_evicted))))
+          (set is_new (not was_evicted))
+          (set need_link true)))
       (let k_off (call l1_intern c key))
       (let t_off (select (gt (len tag) 0) (call l1_intern c tag) 0))
       (if (lt (get c access_seq) 1000000000000)
@@ -104,6 +120,11 @@
       (store (get c slot_meta) (add b 9) now_ms)
       (store (get c slot_meta) (add b 10) (get c access_seq))
       (store (get c slot_meta) (add b 11) 0)
+      (if need_link
+        (then
+          (do (call l1_ht_link c slot (call hsh::fnv1a64 key)))
+          (do (call l1_lru_push_front c slot)))
+        (else (do (call l1_lru_touch c slot))))
       (if (and is_new (lt (get c count) (get c max_entries)))
         (then (set_field c count (add (get c count) 1))))
       (if was_evicted (then (do (call l1_inc_stat c 3))))
@@ -120,8 +141,7 @@
       (if (eq (len key) 0) (then (ret false)))
       (let slot (call l1_find_slot c key))
       (if (lt slot 0) (then (ret false)))
-      (store (get c slot_meta) (mul slot 12) 0)
-      (if (gt (get c count) 0) (then (set_field c count (sub (get c count) 1))))
+      (do (call l1_clear_slot c slot))
       (ret true)))
 
   (fn l1_expire_soft
@@ -165,9 +185,7 @@
                 (if (call cur::slices_eq etag 0 tl tag 0 tl)
                   (then
                     (if hard_remove
-                      (then
-                        (store (get c slot_meta) b 0)
-                        (if (gt (get c count) 0) (then (set_field c count (sub (get c count) 1)))))
+                      (then (do (call l1_clear_slot c i)))
                       (else
                         (if (gt (load (get c slot_meta) (add b 7)) now_ms)
                           (then (store (get c slot_meta) (add b 7) now_ms)))))
@@ -221,6 +239,8 @@
       (store (get c slot_meta) (add b2 9) now_ms)
       (store (get c slot_meta) (add b2 10) (get c access_seq))
       (store (get c slot_meta) (add b2 11) (add now_ms lease_ms))
+      (do (call l1_ht_link c slot (call hsh::fnv1a64 key)))
+      (do (call l1_lru_push_front c slot))
       (if (and (not was_ev) (lt (get c count) (get c max_entries)))
         (then (set_field c count (add (get c count) 1))))
       (if was_ev (then (do (call l1_inc_stat c 3))))
@@ -238,9 +258,7 @@
           (let b (mul slot 12))
           (store (get c slot_meta) (add b 11) 0)
           (if (eq (load (get c slot_meta) b) SLOT_LEASE_ONLY)
-            (then
-              (store (get c slot_meta) b SLOT_EMPTY)
-              (if (gt (get c count) 0) (then (set_field c count (sub (get c count) 1))))))))
+            (then (do (call l1_clear_slot c slot))))))
       (ret unit)))
 
   (fn l1_record_failsafe_use

@@ -1,6 +1,7 @@
 ; Pure-Terrane in-place DOM morpher, OOB swaps, View Transitions, and full-doc body extraction (`ext/browser/dom`).
 (module ext/browser/dom
   (use std/core/cursor as cur)
+  (use std/core/hash as hsh)
   (use ext/browser/js as js)
 
   (fn el_id_of
@@ -79,24 +80,88 @@
           (if (ne osel nsel) (then (do (call js::set_bool old_el "selected" nsel))))))
       (ret unit)))
 
-  (fn find_keyed_sibling
-    (params (val old_nodes i64) (val start_i i64) (val old_n i64) (ref nid bytes) (ref ntag bytes))
+  ; Builds an O(1) open-addressed id -> JS element handle index once over `old_nodes[start_i..min(old_n, 512))`
+  ; on the first keyed mismatch, recording retained handles in `handles[0..result)` for cleanup.
+  (fn build_keyed_index
+    (params (val old_nodes i64) (val start_i i64) (val old_n i64) (mut kht buf) (mut handles buf) (mut hashes buf))
     (eff dom)
+    (req (and (ge (len kht) 1024) (ge (len handles) 512) (ge (len hashes) 512)))
+    (ens (and (ge result 0) (le result 512)))
     (ret i64)
     (body
       (let lim (select (lt old_n 0) 0 (select (le old_n 512) old_n 512)))
       (let_mut j (select (lt start_i 0) 0 (select (gt start_i lim) lim start_i)))
-      (while (inv (and (ge j 0) (le j lim))) (decreases (sub lim j)) (lt j lim)
+      (let_mut cnt 0)
+      (while (inv (and (ge j 0) (le j lim) (ge cnt 0) (le cnt 512))) (decreases (sub lim j)) (lt j lim)
         (let cand (call js::get_idx old_nodes j))
         (if (gt cand 0)
           (then
-            (if (and (eq (call js::get_i64 cand "nodeType") 1)
-                     (call cur::bytes_eq (call js::get_str cand "tagName") ntag)
-                     (call cur::bytes_eq (call el_id_of cand) nid))
-              (then (ret cand)))
-            (do (call js::drop cand))))
+            (let_mut kept false)
+            (if (and (eq (call js::get_i64 cand "nodeType") 1) (lt cnt 512))
+              (then
+                (let cid (call el_id_of cand))
+                (if (gt (len cid) 0)
+                  (then
+                    (let h (call hsh::fnv1a64 cid))
+                    (let_mut p (band h 1023))
+                    (let_mut st 0)
+                    (while (inv (and (ge st 0) (le st 1024) (ge p 0) (lt p 1024) (ge cnt 0) (le cnt 512))) (decreases (sub 1024 st)) (and (lt st 1024) (lt cnt 512))
+                      (let e (load kht p))
+                      (if (eq e 0)
+                        (then
+                          (store handles cnt cand)
+                          (store hashes cnt h)
+                          (store kht p (add cnt 1))
+                          (set cnt (add cnt 1))
+                          (set kept true)
+                          (break)))
+                      (if (and (gt e 0) (le e 512) (eq (load hashes (sub e 1)) h))
+                        (then
+                          (if (call cur::bytes_eq (call el_id_of (load handles (sub e 1))) cid) (then (break)))))
+                      (set p (band (add p 1) 1023))
+                      (set st (add st 1)))))))
+            (if (not kept) (then (do (call js::drop cand))))))
         (set j (add j 1)))
+      (ret cnt)))
+
+  (fn take_keyed_match
+    (params (mut kht buf) (ref handles buf) (ref hashes buf) (ref nid bytes) (ref ntag bytes) (val mark_only bool))
+    (eff dom)
+    (req (and (ge (len kht) 1024) (ge (len handles) 512) (ge (len hashes) 512)))
+    (ret i64)
+    (body
+      (let h (call hsh::fnv1a64 nid))
+      (let_mut p (band h 1023))
+      (let_mut st 0)
+      (while (inv (and (ge st 0) (le st 1024) (ge p 0) (lt p 1024))) (decreases (sub 1024 st)) (lt st 1024)
+        (let e (load kht p))
+        (if (eq e 0) (then (ret 0)))
+        (if (and (gt e 0) (le e 512) (eq (load hashes (sub e 1)) h))
+          (then
+            (let cand (load handles (sub e 1)))
+            (if (and (gt cand 0) (call cur::bytes_eq (call el_id_of cand) nid))
+              (then
+                (if mark_only
+                  (then (store kht p -1) (ret 0)))
+                (if (call cur::bytes_eq (call js::get_str cand "tagName") ntag)
+                  (then (store kht p -1) (ret cand)))
+                (ret 0)))))
+        (set p (band (add p 1) 1023))
+        (set st (add st 1)))
       (ret 0)))
+
+  (fn drop_keyed_handles
+    (params (ref handles buf) (val cnt i64))
+    (eff dom)
+    (req (and (ge cnt 0) (le cnt (len handles))))
+    (ret unit)
+    (body
+      (let_mut k 0)
+      (while (inv (and (ge k 0) (le k cnt))) (decreases (sub cnt k)) (lt k cnt)
+        (let h (load handles k))
+        (if (gt h 0) (then (do (call js::drop h))))
+        (set k (add k 1)))
+      (ret unit)))
 
   (fn should_preserve_mode
     (params (val el i64))
@@ -112,7 +177,7 @@
 
   (fn morph_children
     (params (val old_p i64) (val new_p i64) (val depth i64))
-    (eff dom)
+    (eff alloc dom)
     (req (and (ge depth 0) (le depth 32)))
     (decreases (sub 32 depth))
     (ret unit)
@@ -124,8 +189,13 @@
         (then (do (call js::drop new_nodes)) (do (call js::drop old_nodes)) (ret unit)))
       (let nn0 (call js::get_i64 new_nodes "length"))
       (let nn (select (and (gt nn0 0) (le nn0 512)) nn0 0))
+      (let_mut key_built false)
+      (let_mut key_cnt 0)
+      (let_mut key_ht (alloc 0))
+      (let_mut key_handles (alloc 0))
+      (let_mut key_hashes (alloc 0))
       (let_mut i 0)
-      (while (inv (and (ge i 0) (le i nn))) (decreases (sub nn i)) (lt i nn)
+      (while (inv (and (ge i 0) (le i nn) (ge key_cnt 0) (le key_cnt (len key_handles)))) (decreases (sub nn i)) (lt i nn)
         (let nc (call js::get_idx new_nodes i))
         (let oc (call js::get_idx old_nodes i))
         (if (le nc 0)
@@ -150,6 +220,8 @@
                                   (call cur::bytes_eq (call el_id_of oc) nid)))
                 (if same_el
                   (then
+                    (if (and key_built (gt (len nid) 0) (ge (len key_ht) 1024) (ge (len key_handles) 512) (ge (len key_hashes) 512))
+                      (then (let _mk (call take_keyed_match key_ht key_handles key_hashes nid ntag true))))
                     (let pm (call should_preserve_mode oc))
                     (if (ne pm 1)
                       (then
@@ -159,8 +231,16 @@
                     (let_mut matched 0)
                     (if (gt (len nid) 0)
                       (then
-                        (let on_now (call js::get_i64 old_nodes "length"))
-                        (set matched (call find_keyed_sibling old_nodes (add i 1) on_now nid ntag))))
+                        (if (not key_built)
+                          (then
+                            (let on_now (call js::get_i64 old_nodes "length"))
+                            (set key_ht (alloc 1024))
+                            (set key_handles (alloc 512))
+                            (set key_hashes (alloc 512))
+                            (set key_cnt (call build_keyed_index old_nodes (add i 1) on_now key_ht key_handles key_hashes))
+                            (set key_built true)))
+                        (if (and (ge (len key_ht) 1024) (ge (len key_handles) 512) (ge (len key_hashes) 512))
+                          (then (set matched (call take_keyed_match key_ht key_handles key_hashes nid ntag false))))))
                     (if (gt matched 0)
                       (then
                         (do (call js::drop (call js::call2 old_p "insertBefore" matched oc)))
@@ -168,8 +248,7 @@
                         (if (ne pm2 1)
                           (then
                             (do (call morph_attrs matched nc))
-                            (if (ne pm2 2) (then (do (call morph_children matched nc (add depth 1)))))))
-                        (do (call js::drop matched)))
+                            (if (ne pm2 2) (then (do (call morph_children matched nc (add depth 1))))))))
                       (else
                         (let cl (call js::call1 nc "cloneNode" js::JS_TRUE))
                         (if (gt cl 0)
@@ -181,6 +260,7 @@
             (do (call js::drop oc))
             (do (call js::drop nc))))
         (set i (add i 1)))
+      (if (gt key_cnt 0) (then (do (call drop_keyed_handles key_handles key_cnt))))
       (let_mut g 0)
       (while (inv (and (ge g 0) (le g 512))) (decreases (sub 512 g)) (lt g 512)
         (let rem (call js::get_i64 old_nodes "length"))
@@ -196,7 +276,7 @@
 
   (fn morph_into
     (params (val el i64) (ref html bytes) (val outer bool))
-    (eff dom)
+    (eff alloc dom)
     (ret unit)
     (body
       (if (not (call js::has_prop js::JS_DOC "createElement"))
@@ -230,7 +310,7 @@
 
   (fn apply_single_oob
     (params (val node i64))
-    (eff dom)
+    (eff alloc dom)
     (ret unit)
     (body
       (let spec (call el_attr node "pave-swap-oob"))
@@ -269,7 +349,7 @@
 
   (fn apply_oob
     (params (ref html bytes))
-    (eff dom)
+    (eff alloc dom)
     (ret bytes)
     (body
       (if (lt (call cur::index_of_slice html 0 "pave-swap-oob") 0) (then (ret html)))

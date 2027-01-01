@@ -66,7 +66,7 @@
       (if (and already_hdr (not end_s)) (then (ret false)))
       (if (not (call validate_h2_req_hdrs (get dec headers) already_hdr)) (then (ret false)))
       (let kind (select already_hdr KIND_TRAILERS KIND_HEADERS))
-      (if (not (call spool_push sc sid kind (get dec headers))) (then (ret false)))
+      (if (not (call spool_push sc slot kind (get dec headers))) (then (ret false)))
       (let_mut nfl (bor fl 1))
       (if end_s (then (set nfl (bor nfl 2))))
       (let meta2 (get sc st_meta))
@@ -118,7 +118,7 @@
                   (let meta3 (get sc st_meta))
                   (if (ge (len meta3) (mul MAX_STREAMS STRIDE)) (then (store meta3 (add b 5) LOCAL_INIT_WIN)))))))))
       (if (gt (len payload) 0)
-        (then (if (not (call spool_push sc sid KIND_DATA payload)) (then (ret false)))))
+        (then (if (not (call spool_push sc slot KIND_DATA payload)) (then (ret false)))))
       (if end_s
         (then
           (let meta4 (get sc st_meta))
@@ -211,10 +211,11 @@
           (let rc0 (get sc rst_count))
           (if (ge rc0 MAX_RST_PER_CONN) (then (ret false)))
           (set_field sc rst_count (add rc0 1))
-          (let meta (get sc st_meta))
-          (let slot (call slot_find meta sid))
-          (if (ge slot 0) (then (do (call slot_free meta slot))))
-          (do (call spool_drop_sid sc sid))
+          (let slot (call slot_find (get sc st_meta) sid))
+          (if (ge slot 0)
+            (then
+              (do (call spool_drop_slot sc slot))
+              (do (call slot_free (get sc st_meta) slot))))
           (ret true)))
       (if (eq ft 7)
         (then
@@ -367,9 +368,9 @@
       (do (call sb::str_buf_push_u8 hsb 10))
       (let norm (call normalize_hdr_lines phdrs))
       (if (gt (len norm) 0) (then (do (call sb::str_buf_push_bytes hsb norm))))
-      (if (not (call spool_push sc 1 KIND_HEADERS (call sb::str_buf_finish hsb))) (then (ret false)))
+      (if (not (call spool_push sc slot KIND_HEADERS (call sb::str_buf_finish hsb))) (then (ret false)))
       (if (gt (len body) 0)
-        (then (if (not (call spool_push sc 1 KIND_DATA body)) (then (ret false)))))
+        (then (if (not (call spool_push sc slot KIND_DATA body)) (then (ret false)))))
       (let meta2 (get sc st_meta))
       (if (ge (len meta2) (mul MAX_STREAMS STRIDE))
         (then (store meta2 (add (mul slot STRIDE) 1) 3)))
@@ -462,7 +463,7 @@
                 (let b (mul rslot STRIDE))
                 (let sid (load meta b))
                 (store meta (add b 1) (bor (load meta (add b 1)) 4))
-                (ret (call spool_extract_req sc sid))))))
+                (ret (call spool_extract_req sc rslot sid))))))
         (if (get sc goaway_seen) (then (ret (call empty_req true))))
         (if (not (call pump_one_frame sc)) (then (ret (call empty_req true))))
         (set it (add it 1)))
@@ -551,9 +552,11 @@
     (ret bool)
     (body
       (if (or (not (get sc ok)) (not (get sc is_h2)) (le stream_id 0)) (then (ret false)))
-      (let meta (get sc st_meta))
-      (let slot (call slot_find meta stream_id))
-      (if (ge slot 0) (then (do (call slot_free meta slot))))
+      (let slot (call slot_find (get sc st_meta) stream_id))
+      (if (ge slot 0)
+        (then
+          (do (call spool_drop_slot sc slot))
+          (do (call slot_free (get sc st_meta) slot))))
       (ret (call raw_write sc (call h2::h2_encode_rst_stream stream_id err_code)))))
 
   (fn h2_server_close
