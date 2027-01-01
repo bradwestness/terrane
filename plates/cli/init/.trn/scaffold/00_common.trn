@@ -16,7 +16,7 @@
 
   (const GITATTRIBUTES_BODY bytes "# Collapse generated agent-authored implementations and Wasm seeds in PR diffs\n**/.trn/**/*.trn linguist-generated=true\n**/.trn/**/*.wasm linguist-generated=true\n")
 
-  (const GITIGNORE_BODY bytes "/target/\n**/.trn/build/\n*.cwasm\n.terrane-cache/\n")
+  (const GITIGNORE_BODY bytes "/target/\n**/.trn/build/\n*.cwasm\n.terrane/\n")
 
   (const EDITORCONFIG_BODY bytes "root = true\n\n[*]\ncharset = utf-8\nend_of_line = lf\ninsert_final_newline = true\ntrim_trailing_whitespace = true\n\n[*.{trn,md,yml,yaml,json}]\nindent_style = space\nindent_size = 2\n")
 

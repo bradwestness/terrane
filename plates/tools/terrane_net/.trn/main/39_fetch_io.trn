@@ -50,7 +50,7 @@
     (ens (ge (len result) 1))
     (ret bytes)
     (body
-      (let resp (call oci_http_follow "GET" url "" "" "" false ""))
+      (let resp (call oci_http_follow_ex "GET" url "" "" "" false "" false))
       (if (or (lt (len resp) 7) (ne (load_u8 resp 0) 0))
         (then (ret "\x01HTTP download failed")))
       (let st (call oci_resp_status resp))

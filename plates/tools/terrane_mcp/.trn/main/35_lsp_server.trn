@@ -8,14 +8,14 @@
   (use cli/lsp/index as li)
   (use tools/common/util as u)
 
-  ; Reads exact `n` bytes from stdin (`fd = 0`) via `proc.pipe_read`, returning `< n` bytes only on EOF.
+  ; Reads exact `n` bytes from stdin (`fd = 0`) via `proc.pipe_read`, failing closed on `n > 4 MiB` or EOF.
   (fn lsp_read_exact_stdin
     (params (val n i64))
     (eff alloc proc)
     (ret bytes)
     (body
-      (if (le n 0) (then (ret (alloc_bytes 0))))
-      (let lim (select (gt n 4194304) 4194304 n))
+      (if (or (le n 0) (gt n 4194304)) (then (ret (alloc_bytes 0))))
+      (let lim n)
       (let b (call sb::str_buf_new (select (gt lim 4096) 4096 lim)))
       (let_mut got 0)
       (let_mut iters 0)
@@ -30,6 +30,7 @@
           (then (set got lim) (break)))
         (set got (add got clen))
         (set iters (add iters 1)))
+      (if (lt got lim) (then (ret (alloc_bytes 0))))
       (ret (call sb::str_buf_finish b))))
 
   ; Reads one `Content-Length: N\r\n\r\n<body>` LSP message from stdin; returns empty bytes on EOF.
@@ -73,13 +74,46 @@
       (let framed (call lp::lsp_frame body))
       (do (host io.write_bytes framed))))
 
-  ; Stores or updates open document `(uri -> text)` inside `(doc_map, doc_offs, doc_lens, doc_arena)`.
+  ; Compacts live open-document slices into a fresh bounded arena (`<= 32 MiB`) to avoid unbounded growth on `didChange`.
+  (fn lsp_compact_arena
+    (params (mut doc_offs buf) (mut doc_lens buf) (val cnt i64) (val skip_slot i64) (mut doc_arena sb::StrBuf))
+    (eff alloc)
+    (req (and (ge (len doc_offs) 128) (ge (len doc_lens) 128)))
+    (ret unit)
+    (body
+      (let old_data (get doc_arena data))
+      (let old_cnt (get doc_arena count))
+      (let lim (select (gt cnt 128) 128 (select (lt cnt 0) 0 cnt)))
+      (let fresh (call sb::str_buf_new 16384))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i lim))) (decreases (sub lim i)) (lt i lim)
+        (if (ne i skip_slot)
+          (then
+            (let o (load doc_offs i))
+            (let l (load doc_lens i))
+            (if (and (ge o 0) (ge l 0) (le o old_cnt) (le l (sub old_cnt o)) (le old_cnt (len old_data))
+                     (le l (sub 33554432 (get fresh count))))
+              (then
+                (let noff (get fresh count))
+                (do (call sb::str_buf_push_slice fresh old_data o l))
+                (store doc_offs i noff)
+                (store doc_lens i l))
+              (else
+                (store doc_offs i 0)
+                (store doc_lens i 0)))))
+        (set i (add i 1)))
+      (set_field doc_arena data (get fresh data))
+      (set_field doc_arena count (get fresh count))
+      (ret unit)))
+
+  ; Stores or updates open document `(uri -> text)` inside `(doc_map, doc_offs, doc_lens, doc_arena)` (capped at 32 MiB).
   (fn lsp_store_doc
     (params (mut doc_map sm::StrMapI64) (mut doc_offs buf) (mut doc_lens buf) (mut doc_cnt buf) (mut doc_arena sb::StrBuf) (ref uri bytes) (ref text bytes))
     (eff alloc)
     (req (and (ge (len doc_offs) 128) (ge (len doc_lens) 128) (ge (len doc_cnt) 1)))
     (ret unit)
     (body
+      (if (gt (len text) 4194304) (then (ret unit)))
       (let_mut slot (call sm::str_map_get_or doc_map uri -1))
       (if (lt slot 0)
         (then
@@ -89,6 +123,9 @@
           (store doc_cnt 0 (add cnt 1))
           (let _ins (call sm::str_map_insert doc_map uri slot))))
       (if (or (lt slot 0) (ge slot 128)) (then (ret unit)))
+      (if (gt (len text) (sub 33554432 (get doc_arena count)))
+        (then (do (call lsp_compact_arena doc_offs doc_lens (load doc_cnt 0) slot doc_arena))))
+      (if (gt (len text) (sub 33554432 (get doc_arena count))) (then (ret unit)))
       (let off (get doc_arena count))
       (do (call sb::str_buf_push_bytes doc_arena text))
       (store doc_offs slot off)

@@ -385,6 +385,37 @@
         (set i (add i 1)))
       (ret "")))
 
+  (fn is_sha256_digest
+    (params (ref d bytes))
+    (eff)
+    (ret bool)
+    (body
+      (if (ne (len d) 71) (then (ret false)))
+      (if (not (call cur::slices_eq d 0 7 "sha256:" 0 7)) (then (ret false)))
+      (let_mut i 7)
+      (while (inv (and (ge i 7) (le i 71))) (decreases (sub 71 i)) (lt i 71)
+        (let c (load_u8 d i))
+        (let ok (or (and (ge c 48) (le c 57)) (and (ge c 97) (le c 102))))
+        (if (not ok) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  (fn is_valid_bearer_token
+    (params (ref tok bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len tok))
+      (if (or (eq n 0) (gt n 16384)) (then (ret false)))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 tok i))
+        (let ok (or (call asc::is_alnum c)
+                    (or (eq c 45) (eq c 46) (eq c 95) (eq c 126) (eq c 43) (eq c 47) (eq c 61))))
+        (if (not ok) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
   (fn oci_parse_manifest
     (params (ref raw_json bytes) (ref fallback_repo bytes) (ref expected_ref_digest bytes))
     (eff alloc)
@@ -419,7 +450,11 @@
       (let tar_dig (call find_layer_digest raw_json ls le MT_TAR))
       (if (eq (len tar_dig) 0)
         (then (ret (call mk_err "OCI manifest missing required 'application/vnd.terrane.plate.v1+tar' plate layer"))))
+      (if (not (call is_sha256_digest tar_dig))
+        (then (ret (call mk_err "OCI manifest tar layer digest must be sha256:<64 hex>"))))
       (let comp_dig (call find_layer_digest raw_json ls le MT_COMP))
+      (if (and (gt (len comp_dig) 0) (not (call is_sha256_digest comp_dig)))
+        (then (ret (call mk_err "OCI manifest component layer digest must be sha256:<64 hex>"))))
 
       (let asp (alloc 2))
       (let_mut pname "")
@@ -472,6 +507,8 @@
         (then (set tok (call jp::get_string_or raw_json "access_token" ""))))
       (if (eq (len tok) 0)
         (then (ret (call mk_err "OCI token response missing 'token' / 'access_token'"))))
+      (if (not (call is_valid_bearer_token tok))
+        (then (ret (call mk_err "OCI token contains invalid characters"))))
       (let out (call sb::str_buf_new 128))
       (do (call sb::str_buf_push_u8 out 0))
       (do (call sb::str_buf_push_bytes out tok))

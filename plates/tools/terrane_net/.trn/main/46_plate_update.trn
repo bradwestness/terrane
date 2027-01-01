@@ -18,6 +18,9 @@
     (ret bytes)
     (body
       (if (or (eq (len pname) 0) (gt (len pname) 256)) (then (ret "\x01invalid plate name")))
+      (if (and (gt (len exp_b3) 0) (lt (len exp_b3) 16)) (then (ret "\x01BLAKE3 pin too short (minimum 16 hex chars)")))
+      (let dst_chk (call lf::vendor_plate_dir pname))
+      (if (eq (len dst_chk) 0) (then (ret "\x01unsafe plate name")))
       (if (eq (len src_url) 0) (then (ret "\x01no remote source URL available for plate")))
       (let_mut raw_env (alloc_bytes 1))
       (if (call fetch_starts_with src_url "oci://")

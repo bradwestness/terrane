@@ -114,13 +114,35 @@
       (do (call sb::str_buf_push_bytes b ".trn.v.md"))
       (ret (call sb::str_buf_finish b))))
 
+  (fn lsp_is_safe_rel_path
+    (params (ref p bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len p))
+      (if (or (eq n 0) (gt n 256)) (then (ret false)))
+      (let c0 (load_u8 p 0))
+      (if (or (eq c0 47) (eq c0 92)) (then (ret false)))
+      (let_mut ss 0)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n) (ge ss 0) (le ss i))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 p i))
+        (if (or (lt c 32) (eq c 127) (eq c 58) (eq c 92)) (then (ret false)))
+        (if (eq c 47)
+          (then
+            (if (and (eq (sub i ss) 2) (eq (load_u8 p ss) 46) (eq (load_u8 p (add ss 1)) 46)) (then (ret false)))
+            (set ss (add i 1))))
+        (set i (add i 1)))
+      (if (and (eq (sub n ss) 2) (eq (load_u8 p ss) 46) (eq (load_u8 p (add ss 1)) 46)) (then (ret false)))
+      (ret true)))
+
   ; Resolves a module path (`std/math/float`) to `<base>/plates/<mod>.trn.v.md` or `<base>/plates/<dir>/.trn/<leaf>.trn`.
   (fn lsp_resolve_mod_file
     (params (ref ws_root bytes) (ref mod_path bytes) (val want_trn bool))
     (eff alloc fs)
     (ret bytes)
     (body
-      (if (eq (len mod_path) 0) (then (ret "")))
+      (if (not (call lsp_is_safe_rel_path mod_path)) (then (ret "")))
       (let n (len mod_path))
       (let_mut last_sl -1)
       (let_mut i 0)
@@ -293,6 +315,7 @@
           (if (and (ge (len vref) 5) (call cur::slices_eq vref 0 5 "view:" 0 5))
             (then
               (let rel_v (subslice_bytes vref 5 (sub (len vref) 5)))
+              (if (not (call lsp_is_safe_rel_path rel_v)) (then (ret "")))
               (let full_v (call u::join_path (call u::join_path pdir "views") rel_v))
               (let b (call sb::str_buf_new 160))
               (do (call sb::str_buf_push_bytes b "**Tarmac Template** `views/"))
@@ -311,6 +334,7 @@
           (let aoff (select is_svg 4 6))
           (if (le (len vref) aoff) (then (ret "")))
           (let rel_a (subslice_bytes vref aoff (sub (len vref) aoff)))
+          (if (not (call lsp_is_safe_rel_path rel_a)) (then (ret "")))
           (let full_a (call u::join_path (call u::join_path pdir "assets") rel_a))
           (let b (call sb::str_buf_new 160))
           (do (call sb::str_buf_push_bytes b (select is_svg "**Tarmac Inline SVG** `assets/" "**Tarmac Static Asset** `assets/")))
@@ -324,8 +348,10 @@
           (let h1 (call li::lsp_extract_spec_hover text word))
           (if (gt (len h1) 0) (then (ret h1)))
           ; Try dependency plate `_plate.trn.v.md`
-          (let dp (call u::join_path (select (gt (len ws_root) 0) (call u::join_path ws_root "plates") "plates") (call u::join_path word "_plate.trn.v.md")))
-          (if (host fs.exists dp) (then (ret (host fs.read_bytes dp))))
+          (if (call lsp_is_safe_rel_path word)
+            (then
+              (let dp (call u::join_path (select (gt (len ws_root) 0) (call u::join_path ws_root "plates") "plates") (call u::join_path word "_plate.trn.v.md")))
+              (if (host fs.exists dp) (then (ret (host fs.read_bytes dp))))))
           (ret "")))
       (if (eq kind 2)
         (then
@@ -362,18 +388,22 @@
           (if (and (ge (len vref) 5) (call cur::slices_eq vref 0 5 "view:" 0 5))
             (then
               (let rel_v (subslice_bytes vref 5 (sub (len vref) 5)))
-              (let full_v (call u::join_path (call u::join_path pdir "views") rel_v))
-              (if (host fs.exists full_v)
-                (then (ret (call lp::lsp_location_result id_raw (call lp::lsp_path_to_uri full_v) 0 0 0))))))
+              (if (call lsp_is_safe_rel_path rel_v)
+                (then
+                  (let full_v (call u::join_path (call u::join_path pdir "views") rel_v))
+                  (if (host fs.exists full_v)
+                    (then (ret (call lp::lsp_location_result id_raw (call lp::lsp_path_to_uri full_v) 0 0 0))))))))
           (let is_svg (and (ge (len vref) 4) (call cur::slices_eq vref 0 4 "svg:" 0 4)))
           (let is_ast (and (ge (len vref) 6) (call cur::slices_eq vref 0 6 "asset:" 0 6)))
           (if (or is_svg is_ast)
             (then
               (let aoff (select is_svg 4 6))
               (let rel_a (subslice_bytes vref aoff (sub (len vref) aoff)))
-              (let full_a (call u::join_path (call u::join_path pdir "assets") rel_a))
-              (if (host fs.exists full_a)
-                (then (ret (call lp::lsp_location_result id_raw (call lp::lsp_path_to_uri full_a) 0 0 0))))))
+              (if (call lsp_is_safe_rel_path rel_a)
+                (then
+                  (let full_a (call u::join_path (call u::join_path pdir "assets") rel_a))
+                  (if (host fs.exists full_a)
+                    (then (ret (call lp::lsp_location_result id_raw (call lp::lsp_path_to_uri full_a) 0 0 0))))))))
           (ret (call lp::lsp_null_result id_raw))))
       (let word (call li::lsp_word_at text line0 col0))
       (if (eq (len word) 0) (then (ret (call lp::lsp_null_result id_raw))))
@@ -387,9 +417,11 @@
               (let dl (call li::lsp_find_def_line csrc word))
               (if (ge dl 0)
                 (then (ret (call lp::lsp_location_result id_raw (call lp::lsp_path_to_uri comp) dl 0 (len word)))))))
-          (let dp (call u::join_path (select (gt (len ws_root) 0) (call u::join_path ws_root "plates") "plates") (call u::join_path word "_plate.trn.v.md")))
-          (if (host fs.exists dp)
-            (then (ret (call lp::lsp_location_result id_raw (call lp::lsp_path_to_uri dp) 0 0 (len word)))))
+          (if (call lsp_is_safe_rel_path word)
+            (then
+              (let dp (call u::join_path (select (gt (len ws_root) 0) (call u::join_path ws_root "plates") "plates") (call u::join_path word "_plate.trn.v.md")))
+              (if (host fs.exists dp)
+                (then (ret (call lp::lsp_location_result id_raw (call lp::lsp_path_to_uri dp) 0 0 (len word)))))))
           (ret (call lp::lsp_null_result id_raw))))
       (if (eq kind 2)
         (then

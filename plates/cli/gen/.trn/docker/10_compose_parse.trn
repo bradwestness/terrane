@@ -80,6 +80,52 @@
             (then (set a (add a 1)) (set b (sub b 1))))))
       (ret (subslice_bytes s a (sub b a)))))
 
+  (fn is_safe_service_name
+    (params (ref s bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len s))
+      (if (or (eq n 0) (gt n 128)) (then (ret false)))
+      (let c0 (load_u8 s 0))
+      (let ok0 (or (and (ge c0 48) (le c0 57)) (and (ge c0 65) (le c0 90)) (and (ge c0 97) (le c0 122))))
+      (if (not ok0) (then (ret false)))
+      (let_mut i 1)
+      (while (inv (and (ge i 1) (le i n))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 s i))
+        (let ok (or (and (ge c 48) (le c 57)) (and (ge c 65) (le c 90)) (and (ge c 97) (le c 122))
+                    (eq c 95) (eq c 45) (eq c 46)))
+        (if (not ok) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  (fn is_safe_env_key
+    (params (ref k bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len k))
+      (if (or (eq n 0) (gt n 128)) (then (ret false)))
+      (let c0 (load_u8 k 0))
+      (if (not (or (and (ge c0 65) (le c0 90)) (and (ge c0 97) (le c0 122)) (eq c0 95)))
+        (then (ret false)))
+      (let_mut i 1)
+      (while (inv (and (ge i 1) (le i n))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 k i))
+        (let ok (or (and (ge c 48) (le c 57)) (and (ge c 65) (le c 90)) (and (ge c 97) (le c 122)) (eq c 95)))
+        (if (not ok) (then (ret false)))
+        (set i (add i 1)))
+      ; Block dynamic linker / shell injection env vars from untrusted compose.yaml
+      (if (and (ge n 3) (call cur::slices_eq k 0 3 "LD_" 0 3)) (then (ret false)))
+      (if (and (ge n 5) (call cur::slices_eq k 0 5 "DYLD_" 0 5)) (then (ret false)))
+      (if (or (call cur::bytes_eq k "PATH") (call cur::bytes_eq k "IFS")
+              (call cur::bytes_eq k "ENV") (call cur::bytes_eq k "BASH_ENV")
+              (call cur::bytes_eq k "GCONV_PATH") (call cur::bytes_eq k "HOSTALIASES")
+              (call cur::bytes_eq k "PYTHONPATH") (call cur::bytes_eq k "NODE_OPTIONS")
+              (call cur::bytes_eq k "PERL5OPT"))
+        (then (ret false)))
+      (ret true)))
+
   ; Parses one `environment:` line (`KEY: VALUE` or `- KEY=VALUE`) into `"KEY=VALUE"`, or `""`.
   (fn parse_env_line
     (params (ref line bytes))
@@ -103,7 +149,8 @@
       (if (or (le k_end k_start) (lt v_start 0) (gt v_start n)) (then (ret "")))
       (let k (call trim_quotes (subslice_bytes line k_start (sub k_end k_start))))
       (let v (call trim_quotes (subslice_bytes line v_start (sub n v_start))))
-      (if (eq (len k) 0) (then (ret "")))
+      (if (not (call is_safe_env_key k)) (then (ret "")))
+      (if (ge (call cur::index_of_byte v 0 (len v) 0) 0) (then (ret "")))
       (let out (call sb::str_buf_new 128))
       (do (call sb::str_buf_push_bytes out k))
       (do (call sb::str_buf_push_u8 out 61))
@@ -173,8 +220,12 @@
                 (let col (call cur::index_of_byte tline 0 (len tline) 58))
                 (if (gt col 0)
                   (then
-                    (set cur_svc (subslice_bytes tline 0 col))
-                    (set cur_is_app (call is_app_service_name cur_svc)))
+                    (let cand_svc (subslice_bytes tline 0 col))
+                    (if (call is_safe_service_name cand_svc)
+                      (then
+                        (set cur_svc cand_svc)
+                        (set cur_is_app (call is_app_service_name cur_svc)))
+                      (else (set cur_svc "") (set cur_is_app false))))
                   (else (set cur_svc "") (set cur_is_app false))))
               (elif (and in_services (eq ind 4) (gt (len cur_svc) 0))
                 (set in_env false)

@@ -118,20 +118,49 @@
         (then (ret "aarch64-unknown-linux-gnu")))
       (ret "x86_64-unknown-linux-gnu")))
 
+  (fn has_nul_byte
+    (params (ref s bytes))
+    (eff)
+    (ret bool)
+    (body (ret (ge (call cur::index_of_byte s 0 (len s) 0) 0))))
+
+  (fn is_safe_tmp_name
+    (params (ref s bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len s))
+      (if (or (eq n 0) (gt n 128)) (then (ret false)))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 s i))
+        (let ok (or (and (ge c 48) (le c 57)) (and (ge c 65) (le c 90))
+                    (and (ge c 97) (le c 122)) (eq c 95) (eq c 45) (eq c 46)))
+        (if (not ok) (then (ret false)))
+        (set i (add i 1)))
+      (if (ge (call cur::index_of_slice s 0 "..") 0) (then (ret false)))
+      (ret true)))
+
   (fn host_tmp_path
     (params (ref name bytes) (val is_exe bool))
     (eff alloc fs)
     (ret bytes)
     (body
-      (let b (call sb::str_buf_new 64))
+      (let safe_nm (select (call is_safe_tmp_name name) name "terrane_tmp"))
+      (let b (call sb::str_buf_new 96))
       (if (call host_is_windows)
         (then
           (do (call sb::str_buf_push_bytes b ".terrane_tmp_"))
-          (do (call sb::str_buf_push_bytes b name))
+          (do (call sb::str_buf_push_bytes b safe_nm))
           (if is_exe (then (do (call sb::str_buf_push_bytes b ".exe")))))
         (else
-          (do (call sb::str_buf_push_bytes b "/tmp/"))
-          (do (call sb::str_buf_push_bytes b name))))
+          (if (host fs.exists ".terrane/cache")
+            (then
+              (let _mk (host fs.mkdir ".terrane/tmp"))
+              (do (call sb::str_buf_push_bytes b ".terrane/tmp/")))
+            (else
+              (do (call sb::str_buf_push_bytes b "/tmp/"))))
+          (do (call sb::str_buf_push_bytes b safe_nm))))
       (ret (call sb::str_buf_finish b))))
 
   (fn default_plates_root
@@ -355,6 +384,7 @@
     (eff alloc io fs)
     (ret i64)
     (body
+      (if (or (call has_nul_byte tmp_tag) (call has_nul_byte out_bin)) (then (ret -1)))
       (let tmp_src (call host_tmp_path tmp_tag false))
       (if (not (host fs.write_bytes tmp_src src))
         (then (ret -1)))
@@ -374,6 +404,7 @@
     (eff alloc io fs)
     (ret i64)
     (body
+      (if (or (call has_nul_byte plate_arg) (call has_nul_byte out_wasm)) (then (ret 1)))
       (let a (call sb::str_buf_new 192))
       (do (call sb::str_buf_push_bytes a "__emit_component"))
       (do (call sb::str_buf_push_u8 a 0))
@@ -389,7 +420,7 @@
     (ret unit)
     (body
       (let pdir (call argv_plates_dir_opt))
-      (if (gt (len pdir) 0)
+      (if (and (gt (len pdir) 0) (not (call has_nul_byte pdir)))
         (then
           (do (call sb::str_buf_push_u8 a 0))
           (do (call sb::str_buf_push_bytes a "--plates-dir"))
@@ -403,6 +434,7 @@
     (eff alloc io fs)
     (ret i64)
     (body
+      (if (call has_nul_byte target) (then (ret 1)))
       (let a (call sb::str_buf_new 128))
       (do (call sb::str_buf_push_bytes a "verify"))
       (do (call sb::str_buf_push_u8 a 0))
@@ -416,6 +448,7 @@
     (eff alloc io fs)
     (ret i64)
     (body
+      (if (or (call has_nul_byte spec_path) (call has_nul_byte out_path)) (then (ret 1)))
       (let a (call sb::str_buf_new 192))
       (do (call sb::str_buf_push_bytes a "__verify_file_json"))
       (do (call sb::str_buf_push_u8 a 0))
@@ -431,6 +464,7 @@
     (eff alloc io fs)
     (ret i64)
     (body
+      (if (call has_nul_byte target) (then (ret 1)))
       (let a (call sb::str_buf_new 160))
       (do (call sb::str_buf_push_bytes a "__verify_quiet"))
       (do (call sb::str_buf_push_u8 a 0))
@@ -446,6 +480,7 @@
     (eff alloc io fs)
     (ret i64)
     (body
+      (if (call has_nul_byte trn_path) (then (ret 1)))
       (let a (call sb::str_buf_new 160))
       (do (call sb::str_buf_push_bytes a "__prove_quiet"))
       (do (call sb::str_buf_push_u8 a 0))

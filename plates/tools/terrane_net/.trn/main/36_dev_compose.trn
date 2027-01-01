@@ -20,7 +20,7 @@
       (if (host fs.exists "/usr/bin/podman") (then (ret "/usr/bin/podman")))
       (if (host fs.exists "/usr/local/bin/podman") (then (ret "/usr/local/bin/podman")))
       (if (host fs.exists "/opt/homebrew/bin/podman") (then (ret "/opt/homebrew/bin/podman")))
-      (ret "docker")))
+      (ret "")))
 
   (fn dev_find_compose_file
     (params (ref target bytes) (ref explicit bytes))
@@ -56,11 +56,15 @@
           (do (call sb::str_buf_push_u8 a 0))
           (do (call sb::str_buf_push_bytes a "-d"))))
       (let sn (len svcs_nul))
+      (if (gt sn 0)
+        (then
+          (do (call sb::str_buf_push_u8 a 0))
+          (do (call sb::str_buf_push_bytes a "--"))))
       (let_mut pos 0)
       (while (inv (and (ge pos 0) (le pos sn))) (decreases (sub sn pos)) (lt pos sn)
         (let nz (call cur::index_of_byte svcs_nul pos sn 0))
         (let end (select (ge nz 0) nz sn))
-        (if (gt end pos)
+        (if (and (gt end pos) (ne (load_u8 svcs_nul pos) 45))
           (then
             (do (call sb::str_buf_push_u8 a 0))
             (do (call sb::str_buf_push_slice a svcs_nul pos (sub end pos)))))
@@ -121,6 +125,10 @@
               (else (set pos pn)))
             (set ei (add ei 1)))))
       (let cli_exe (call dev_detect_container_cli))
+      (if (eq (len cli_exe) 0)
+        (then
+          (do (host io.write_err "dev --compose error: docker/podman binary not found in standard system paths (set TERRANE_CONTAINER_CLI to override)\n"))
+          (ret false)))
       (do (call sb::str_buf_push_bytes out_cli cli_exe))
       (do (call sb::str_buf_push_bytes out_file cfile))
       (if (gt (get env_file_sb count) 0)
@@ -152,13 +160,16 @@
       (while (inv (and (ge pos 0) (le pos en))) (decreases (sub en pos)) (lt pos en)
         (let nz (call cur::index_of_byte envs_nul pos en 0))
         (let end (select (ge nz 0) nz en))
-        (if (gt end pos)
+        (if (and (gt end pos) (ne (load_u8 envs_nul pos) 45)
+                 (gt (call cur::index_of_byte envs_nul pos end 61) pos))
           (then
             (if (not first) (then (do (call sb::str_buf_push_u8 a 0))))
             (do (call sb::str_buf_push_slice a envs_nul pos (sub end pos)))
             (set first false)))
         (set pos (select (ge nz 0) (add nz 1) en)))
       (if (not first) (then (do (call sb::str_buf_push_u8 a 0))))
+      (do (call sb::str_buf_push_bytes a "--"))
+      (do (call sb::str_buf_push_u8 a 0))
       (do (call sb::str_buf_push_bytes a live_bin))
       (if (gt (len plate_args_nul) 0)
         (then

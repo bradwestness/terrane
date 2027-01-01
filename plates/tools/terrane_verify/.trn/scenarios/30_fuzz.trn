@@ -154,7 +154,7 @@
                 (do (call sb::str_buf_push_bytes helpers_sb vnm))
                 (do (call sb::str_buf_push_bytes helpers_sb " buf)"))))))
         (set vi (add vi 1)))
-      (do (call sb::str_buf_push_bytes helpers_sb ") (eff io clock rng alloc async fs http db net proc smt wasm) (ret bool) (body (ret "))
+      (do (call sb::str_buf_push_bytes helpers_sb ") (eff io clock rng alloc async fs http db) (ret bool) (body (ret "))
       (if (eq op_raw 7)
         (then (do (call sb::str_buf_push_bytes helpers_sb lhs)))
         (else

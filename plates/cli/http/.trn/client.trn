@@ -188,7 +188,7 @@
       (if (eq (len out) 0) (then (ret (alloc_bytes 1))))
       (ret out)))
 
-  ; Writes `[origin_off, origin_len]` into `out2`.
+  ; Writes `[origin_off, origin_len]` into `out2` (authority delimited at `/`, `?`, or `#`).
   (fn origin_span
     (params (ref url bytes) (mut out2 buf))
     (eff)
@@ -203,11 +203,26 @@
       (while
         (inv (and (ge e s) (le e n)))
         (decreases (sub n e))
-        (and (lt e n) (ne (load_u8 url e) 47))
+        (lt e n)
+        (let ch (load_u8 url e))
+        (if (or (eq ch 47) (eq ch 63) (eq ch 35)) (then (break)))
         (set e (add e 1)))
       (store out2 0 s)
       (store out2 1 (sub e s))
       (ret unit)))
+
+  (fn has_ctl_or_ws_url
+    (params (ref s bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len s))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 s i))
+        (if (or (le c 32) (eq c 127)) (then (ret true)))
+        (set i (add i 1)))
+      (ret false)))
 
   (fn http_resolve_redirect
     (params (ref base bytes) (ref loc bytes))
@@ -218,14 +233,27 @@
     (body
       (let bn (len base))
       (let ln (len loc))
+      (if (or (eq ln 0) (call has_ctl_or_ws_url loc))
+        (then (ret (alloc_bytes 5))))
+      (let base_https (call starts_with_lit base 0 bn "https://"))
+      (let loc_http (call starts_with_lit loc 0 ln "http://"))
+      (let loc_https (call starts_with_lit loc 0 ln "https://"))
+      ; Reject HTTPS -> HTTP scheme downgrades and non-HTTP(S) absolute schemes.
+      (if (and base_https loc_http)
+        (then (ret (alloc_bytes 5))))
+      (if (and (not loc_http) (not loc_https))
+        (then
+          (if (call contains_ci loc 0 ln "://") (then (ret (alloc_bytes 5))))
+          (if (and (ge ln 2) (eq (load_u8 loc 0) 47) (eq (load_u8 loc 1) 47))
+            (then (ret (alloc_bytes 5))))))
       (let bo2 (alloc 2))
       (do (call origin_span base bo2))
       (let boo (load bo2 0)) (let bol (load bo2 1))
       (let nsb (call std/alloc/str_buf::str_buf_new 128))
-      (if (or (call starts_with_lit loc 0 ln "http://") (call starts_with_lit loc 0 ln "https://"))
+      (if (or loc_http loc_https)
         (then (let _w (call std/alloc/str_buf::str_buf_push_bytes nsb loc)))
         (else
-          (if (call starts_with_lit base 0 bn "https://")
+          (if base_https
             (then (let _s1 (call std/alloc/str_buf::str_buf_push_bytes nsb "https://")))
             (else (let _s2 (call std/alloc/str_buf::str_buf_push_bytes nsb "http://"))))
           (if (and (ge boo 0) (ge bol 0) (le boo bn) (le bol (sub bn boo)))
@@ -234,11 +262,13 @@
             (then (let _sl (call std/alloc/str_buf::str_buf_push_u8 nsb 47))))
           (let _l (call std/alloc/str_buf::str_buf_push_bytes nsb loc))))
       (let next_url (call std/alloc/str_buf::str_buf_finish nsb))
+      (let next_https (call starts_with_lit next_url 0 (len next_url) "https://"))
       (let no2 (alloc 2))
       (do (call origin_span next_url no2))
       (let noo (load no2 0)) (let nol (load no2 1))
       (let_mut same 0)
-      (if (and (ge boo 0) (ge bol 0) (le boo bn) (le bol (sub bn boo))
+      (if (and (eq base_https next_https)
+               (ge boo 0) (ge bol 0) (le boo bn) (le bol (sub bn boo))
                (ge noo 0) (ge nol 0) (le noo (len next_url)) (le nol (sub (len next_url) noo)))
         (then (if (call slice_eq base boo bol next_url noo nol) (then (set same 1)))))
       (let out_sb (call std/alloc/str_buf::str_buf_new 128))
