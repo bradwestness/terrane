@@ -83,3 +83,8 @@ RSASSA-PSS-SHA256 signing cross-verified against `std/crypto/rsa::rsa_pss_sha256
 Verifies zero-allocation `chacha_aead_seal_inplace` / `chacha_aead_open_inplace` roundtrip,
 bit-exact equivalence with `chacha20_poly1305_seal`, tamper rejection, and RFC 9001
 `chacha_hp_mask_buf` equivalence with `chacha20_block`.
+
+### `test_wave1a_crypto_hardening() -> bool`
+
+Verifies Ed25519 small-order torsion & non-canonical pubkey rejection, SigV4 CRLF injection
+rejection, and X.509 strict trailing-byte rejection.

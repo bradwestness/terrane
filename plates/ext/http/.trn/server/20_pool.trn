@@ -364,6 +364,9 @@
     (eff net)
     (ret i64)
     (body
+      ; io_uring uses kernel fixed-file indices + armed multishot RECV; raw OS FD hijack is unsupported (fail closed).
+      (if (gt (get pool uring) 0)
+        (then (do (call uring_close_slot pool slot)) (ret -1)))
       (let cap (call pool_eff_cap pool))
       (if (or (lt slot 0) (ge slot cap)) (then (ret -1)))
       (let fds (get pool fds))

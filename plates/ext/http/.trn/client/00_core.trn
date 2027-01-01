@@ -178,6 +178,64 @@
       (do (call sb::str_buf_push_bytes out path_or_url))
       (ret (call sb::str_buf_finish out))))
 
+  (fn is_clean_hdr_val
+    (params (ref s bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len s))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 s i))
+        (if (or (eq c 0) (eq c 10) (eq c 13) (eq c 127)) (then (ret false)))
+        (if (and (lt c 32) (ne c 9)) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  (fn slice_eq_ci_c
+    (params (ref a bytes) (val as_ i64) (val al i64) (ref b bytes))
+    (eff)
+    (req (and (ge as_ 0) (ge al 0) (le as_ (len a)) (le al (sub (len a) as_))))
+    (ret bool)
+    (body
+      (if (ne al (len b)) (then (ret false)))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i al))) (decreases (sub al i)) (lt i al)
+        (let ca (load_u8 a (add as_ i)))
+        (let cb (load_u8 b i))
+        (let la (select (and (ge ca 65) (le ca 90)) (add ca 32) ca))
+        (let lb (select (and (ge cb 65) (le cb 90)) (add cb 32) cb))
+        (if (ne la lb) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  ; Returns true if `host` is a loopback, link-local, or private IP/hostname literal (SSRF redirect guard).
+  (fn is_private_or_local_host
+    (params (ref host bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len host))
+      (if (eq n 0) (then (ret true)))
+      (if (or (call slice_eq_ci_c host 0 n "localhost")
+              (call slice_eq_ci_c host 0 n "[::1]")
+              (call slice_eq_ci_c host 0 n "::1")
+              (call slice_eq_ci_c host 0 n "0.0.0.0"))
+        (then (ret true)))
+      (if (and (ge n 4) (call cur::slices_eq host 0 4 "127." 0 4)) (then (ret true)))
+      (if (and (ge n 3) (call cur::slices_eq host 0 3 "10." 0 3)) (then (ret true)))
+      (if (and (ge n 8) (call cur::slices_eq host 0 8 "169.254." 0 8)) (then (ret true)))
+      (if (and (ge n 8) (call cur::slices_eq host 0 8 "192.168." 0 8)) (then (ret true)))
+      (if (and (ge n 7) (call cur::slices_eq host 0 4 "172." 0 4))
+        (then
+          (let d1 (load_u8 host 4))
+          (let d2 (load_u8 host 5))
+          (if (and (ge d1 49) (le d1 51) (ge d2 48) (le d2 57) (eq (load_u8 host 6) 46))
+            (then
+              (let oct (add (mul (sub d1 48) 10) (sub d2 48)))
+              (if (and (ge oct 16) (le oct 31)) (then (ret true)))))))
+      (ret false)))
+
   (fn push_hdr_line
     (params (mut b sb::StrBuf) (ref name bytes) (ref val_s bytes))
     (eff alloc)
@@ -185,6 +243,7 @@
     (ens (and (ge (get b count) 0) (le (get b count) (len (get b data)))))
     (ret unit)
     (body
+      (if (not (call is_clean_hdr_val val_s)) (then (ret unit)))
       (if (gt (get b count) 0) (then (do (call sb::str_buf_push_bytes b "\r\n"))))
       (do (call sb::str_buf_push_bytes b name))
       (do (call sb::str_buf_push_bytes b ": "))
@@ -236,10 +295,9 @@
             (if (gt col pos)
               (then
                 (let nlen (sub col pos))
-                (if (or (and (eq nlen 13) (call cur::slices_eq hdrs pos 13 "Authorization" 0 13))
-                        (and (eq nlen 13) (call cur::slices_eq hdrs pos 13 "authorization" 0 13))
-                        (and (eq nlen 6) (call cur::slices_eq hdrs pos 6 "Cookie" 0 6))
-                        (and (eq nlen 6) (call cur::slices_eq hdrs pos 6 "cookie" 0 6)))
+                (if (or (call slice_eq_ci_c hdrs pos nlen "authorization")
+                        (call slice_eq_ci_c hdrs pos nlen "proxy-authorization")
+                        (call slice_eq_ci_c hdrs pos nlen "cookie"))
                   (then (set drop true)))))
             (if (not drop)
               (then
@@ -259,11 +317,12 @@
       (let_mut cur_method method)
       (let_mut cur_hdrs extra_headers)
       (let_mut cur_body body)
+      (let_mut cur_cfg cfg)
       (let_mut hop 0)
       (while (inv (and (ge hop 0) (le hop 6))) (decreases (sub 6 hop)) (lt hop 6)
         (let pu (call cw::parse_url cur_url))
         (if (or (not (get pu ok)) (not (get pu is_https))) (then (ret (new https::HttpsResponse false 0 e e false "invalid https URL"))))
-        (let h2conn (call h2c::h2_connect_tls (get pu host) (get pu port) cfg))
+        (let h2conn (call h2c::h2_connect_tls (get pu host) (get pu port) cur_cfg))
         (if (not (get h2conn ok)) (then (ret (new https::HttpsResponse false 0 e e false (get (get h2conn tc) err_msg)))))
         (let_mut resp (new https::HttpsResponse false 0 e e false ""))
         (if (get h2conn is_h2)
@@ -284,9 +343,18 @@
         (if (eq (len next_url) 0) (then (ret (new https::HttpsResponse false 0 e e false "invalid redirect URL"))))
         (let next_pu (call cw::parse_url next_url))
         (if (or (not (get next_pu ok)) (not (get next_pu is_https))) (then (ret (new https::HttpsResponse false 0 e e false "invalid https redirect URL"))))
-        (if (or (not (call cur::bytes_eq (get pu host) (get next_pu host))) (ne (get pu port) (get next_pu port)))
-          (then (set cur_hdrs (call strip_sensitive_hdrs cur_hdrs))))
-        (if (eq (get resp status) 303)
+        ; SSRF guard: block external -> loopback/link-local/private redirect targets
+        (if (and (not (call is_private_or_local_host (get pu host))) (call is_private_or_local_host (get next_pu host)))
+          (then (ret (new https::HttpsResponse false 0 e e false "blocked redirect to private/local host"))))
+        (let cross_origin (or (not (call slice_eq_ci_c (get pu host) 0 (len (get pu host)) (get next_pu host)))
+                              (ne (get pu port) (get next_pu port))))
+        (let st (get resp status))
+        (if cross_origin
+          (then
+            (set cur_hdrs (call strip_sensitive_hdrs cur_hdrs))
+            (set cur_cfg (call tls::tls_config_with_identity cur_cfg "" ""))
+            (if (and (or (eq st 307) (eq st 308)) (gt (len cur_body) 0)) (then (ret resp)))))
+        (if (or (eq st 303) (and (or (eq st 301) (eq st 302)) (call cur::bytes_eq cur_method "POST")))
           (then (set cur_method "GET") (set cur_body (alloc_bytes 0))))
         (set cur_url next_url)
         (set hop (add hop 1)))
@@ -322,10 +390,15 @@
         (if (eq (len next_u) 0) (then (ret resp)))
         (let p_new (call cw::parse_url next_u))
         (if (not (get p_new ok)) (then (ret resp)))
-        (if (or (ne (get pu is_https) (get p_new is_https)) (ne (get pu port) (get p_new port))
-                (not (call cur::bytes_eq (get pu host) (get p_new host))))
-          (then (set cur_h "")))
+        (if (and (not (call is_private_or_local_host (get pu host))) (call is_private_or_local_host (get p_new host)))
+          (then (ret (new hf::HttpResponse false 0 "" ""))))
+        (let cross_o (or (ne (get pu is_https) (get p_new is_https)) (ne (get pu port) (get p_new port))
+                         (not (call slice_eq_ci_c (get pu host) 0 (len (get pu host)) (get p_new host)))))
         (let st (get resp status))
+        (if cross_o
+          (then
+            (set cur_h "")
+            (if (and (or (eq st 307) (eq st 308)) (gt (len cur_b) 0)) (then (ret resp)))))
         (if (and (or (eq st 301) (eq st 302) (eq st 303)) (not (call cur::bytes_eq cur_m "HEAD")))
           (then (set cur_m "GET") (set cur_b "")))
         (set cur_u next_u)

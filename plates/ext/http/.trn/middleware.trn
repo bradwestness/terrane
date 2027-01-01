@@ -45,12 +45,27 @@
     (body
       (ret (new ServerMiddleware flags "*" enc::DEFAULT_MIN_COMPRESS enc::ALLOW_STANDARD))))
 
+  (fn is_clean_origin
+    (params (ref s bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len s))
+      (if (gt n 512) (then (ret false)))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 s i))
+        (if (or (le c 32) (ge c 127)) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
   (fn server_mw_with_cors
     (params (ref mw ServerMiddleware) (ref origin bytes))
     (eff alloc)
     (ret ServerMiddleware)
     (body
-      (ret (new ServerMiddleware (bor (get mw flags) MW_CORS) origin (get mw min_compress_bytes) (get mw allow_enc_mask)))))
+      (let safe_o (select (and (gt (len origin) 0) (call is_clean_origin origin)) origin "*"))
+      (ret (new ServerMiddleware (bor (get mw flags) MW_CORS) safe_o (get mw min_compress_bytes) (get mw allow_enc_mask)))))
 
   (fn server_mw_with_min_compress
     (params (ref mw ServerMiddleware) (val min_bytes i64))
@@ -105,7 +120,8 @@
     (ens (ge (len result) 8))
     (ret bytes)
     (body
-      (let origin (select (gt (len (get mw cors_origin)) 0) (get mw cors_origin) "*"))
+      (let raw_o (get mw cors_origin))
+      (let origin (select (and (gt (len raw_o) 0) (call is_clean_origin raw_o)) raw_o "*"))
       (let hb (call sb::str_buf_new 256))
       (do (call sb::str_buf_push_bytes hb "Access-Control-Allow-Origin: "))
       (do (call sb::str_buf_push_bytes hb origin))
@@ -207,7 +223,8 @@
           (do (call sb::str_buf_push_bytes hb "X-Content-Type-Options: nosniff\nReferrer-Policy: no-referrer\nX-Frame-Options: DENY\n"))))
       (if (ne (band flags MW_CORS) 0)
         (then
-          (let origin (select (gt (len (get mw cors_origin)) 0) (get mw cors_origin) "*"))
+          (let raw_o2 (get mw cors_origin))
+          (let origin (select (and (gt (len raw_o2) 0) (call is_clean_origin raw_o2)) raw_o2 "*"))
           (do (call sb::str_buf_push_bytes hb "Access-Control-Allow-Origin: "))
           (do (call sb::str_buf_push_bytes hb origin))
           (do (call sb::str_buf_push_u8 hb 10))))
@@ -285,12 +302,18 @@
       (if trust_proxy
         (then
           (let xff (call srv::header_value req_headers "X-Forwarded-For"))
-          (if (gt (len xff) 0)
+          (let xn (len xff))
+          (if (gt xn 0)
             (then
-              (let c (call cur::index_of_byte xff 0 (len xff) 44))
-              (let e (select (ge c 0) c (len xff)))
-              (let ts (call cur::trim_start xff 0 e))
-              (let te (call cur::trim_end xff ts e))
+              ; Use rightmost hop appended by the trusted edge proxy (not client-forged leftmost value)
+              (let_mut last_c -1)
+              (let_mut xi 0)
+              (while (inv (and (ge xi 0) (le xi xn) (ge last_c -1) (lt last_c xn))) (decreases (sub xn xi)) (lt xi xn)
+                (if (eq (load_u8 xff xi) 44) (then (set last_c xi)))
+                (set xi (add xi 1)))
+              (let s0 (select (ge last_c 0) (add last_c 1) 0))
+              (let ts (call cur::trim_start xff s0 xn))
+              (let te (call cur::trim_end xff ts xn))
               (if (gt te ts) (then (ret (subslice_bytes xff ts (sub te ts)))))))
           (let xri (call srv::header_value req_headers "X-Real-IP"))
           (if (gt (len xri) 0)

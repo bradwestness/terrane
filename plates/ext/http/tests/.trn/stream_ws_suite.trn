@@ -81,4 +81,23 @@
       (if (not (call ws::ws_is_upgrade_request "GET" good_h)) (then (ret false)))
       (if (call ws::ws_is_upgrade_request "POST" good_h) (then (ret false)))
       (ret true)))
+
+  (fn test_wave1c_ws_hardening
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      ; 1. Reserved opcode 3 and 11 must fail decode
+      (if (get (call ws::ws_decode_frame "\x83\x00" 0 65536) ok) (then (ret false)))
+      (if (get (call ws::ws_decode_frame "\x8b\x00" 0 65536) ok) (then (ret false)))
+      ; 2. Fragmented PING control frame (fin=0, op=9 -> 0x09) must fail decode
+      (if (get (call ws::ws_decode_frame "\x09\x02hi" 0 65536) ok) (then (ret false)))
+      ; 3. Oversized PING control frame (len=126 -> 0x7e 0x00 0x7e) must fail decode
+      (if (get (call ws::ws_decode_frame "\x89\x7e\x00\x7e" 0 65536) ok) (then (ret false)))
+      ; 4. 1-byte CLOSE frame (op=8, len=1) must fail decode
+      (if (get (call ws::ws_decode_frame "\x88\x01x" 0 65536) ok) (then (ret false)))
+      ; 5. Substring-spoofed Upgrade token ("notwebsocket") must be rejected
+      (let spoof_h "host: example.com\nupgrade: notwebsocket\nconnection: upgrade\nsec-websocket-version: 13\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\n")
+      (if (call ws::ws_is_upgrade_request "GET" spoof_h) (then (ret false)))
+      (ret true)))
 )

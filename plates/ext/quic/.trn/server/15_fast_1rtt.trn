@@ -68,7 +68,9 @@
       (if (or (eq plen 0) (gt plen (len (get srv tx_pkt_buf)))) (then (ret unit)))
       (let cs (call cm_get srv slot CM_CS))
       (let pn (call cm_get srv slot CM_APP_TX_PN))
-      (if (or (lt pn 0) (ge pn 1073741824)) (then (ret unit)))
+      ; RFC 9001 §6.6: cap AES-GCM at 2^23 packets before key update; ChaCha20 at 2^30.
+      (let pn_lim (select (eq cs CS_CHACHA20) 1073741824 8388608))
+      (if (or (lt pn 0) (ge pn pn_lim)) (then (ret unit)))
       (if (or (ne cs CS_CHACHA20) (gt plen 1360))
         (then
           (do (call send_short_pkt_tx_buf srv slot plen now_ms))
@@ -125,11 +127,12 @@
       (ret unit)))
 
   ; Records a received 1-RTT packet number into `CM_APP_RX_PN` and the 62-bit `CM_APP_RX_MASK` window.
+  ; Returns `false` if `spn` is a duplicate or falls below the 62-packet anti-replay window.
   (fn record_app_rx_pn
     (params (mut srv QuicServer) (val slot i64) (val spn i64))
     (eff)
     (req (and (ge slot 0) (le slot 256) (ge spn 0)))
-    (ret unit)
+    (ret bool)
     (body
       (let lpn (call cm_get srv slot CM_APP_RX_PN))
       (let mask0 (call cm_get srv slot CM_APP_RX_MASK))
@@ -137,17 +140,104 @@
         (then
           (do (call cm_set srv slot CM_APP_RX_PN spn))
           (do (call cm_set srv slot CM_APP_RX_MASK 1))
-          (ret unit)))
+          (ret true)))
       (if (gt spn lpn)
         (then
           (let delta (sub spn lpn))
           (let nmask (select (ge delta 62) 1 (bor (band (shl mask0 delta) 4611686018427387903) 1)))
           (do (call cm_set srv slot CM_APP_RX_PN spn))
           (do (call cm_set srv slot CM_APP_RX_MASK nmask))
-          (ret unit)))
+          (ret true)))
       (let diff (sub lpn spn))
-      (if (and (ge diff 0) (lt diff 62))
-        (then (do (call cm_set srv slot CM_APP_RX_MASK (bor mask0 (shl 1 diff))))))
+      (if (or (lt diff 0) (ge diff 62)) (then (ret false)))
+      (let bit (shl 1 diff))
+      (if (ne (band mask0 bit) 0) (then (ret false)))
+      (do (call cm_set srv slot CM_APP_RX_MASK (bor mask0 bit)))
+      (ret true)))
+
+  ; Enforces CM_MAX_BIDI and tracks completed client-bidi stream IDs in a 62-stream anti-replay window.
+  ; Returns `false` if `sid` exceeds peer stream credit or was already dispatched.
+  (fn mark_bidi_stream_done
+    (params (mut srv QuicServer) (val slot i64) (val sid i64))
+    (eff)
+    (req (and (ge slot 0) (le slot 256) (ge sid 0)))
+    (ret bool)
+    (body
+      (let sidx (shr_u sid 2))
+      (let max_b (call cm_get srv slot CM_MAX_BIDI))
+      (if (ge sidx max_b) (then (ret false)))
+      (let smax (call cm_get srv slot CM_DONE_SID_MAX))
+      (let mask0 (call cm_get srv slot CM_DONE_SID_MASK))
+      (if (lt smax 0)
+        (then
+          (do (call cm_set srv slot CM_DONE_SID_MAX sidx))
+          (do (call cm_set srv slot CM_DONE_SID_MASK 1))
+          (ret true)))
+      (if (gt sidx smax)
+        (then
+          (let delta (sub sidx smax))
+          (let nmask (select (ge delta 62) 1 (bor (band (shl mask0 delta) 4611686018427387903) 1)))
+          (do (call cm_set srv slot CM_DONE_SID_MAX sidx))
+          (do (call cm_set srv slot CM_DONE_SID_MASK nmask))
+          (ret true)))
+      (let diff (sub smax sidx))
+      (if (or (lt diff 0) (ge diff 62)) (then (ret false)))
+      (let bit (shl 1 diff))
+      (if (ne (band mask0 bit) 0) (then (ret false)))
+      (do (call cm_set srv slot CM_DONE_SID_MASK (bor mask0 bit)))
+      (ret true)))
+
+  ; Constant-time slice equality for ClientFinished verify_data comparison (no early exit).
+  (fn ct_slice_eq_bytes
+    (params (ref a bytes) (val aoff i64) (ref b bytes) (val boff i64) (val n i64))
+    (eff)
+    (req (and (ge aoff 0) (ge boff 0) (ge n 0) (le aoff (len a)) (le n (sub (len a) aoff))
+              (le boff (len b)) (le n (sub (len b) boff))))
+    (ret bool)
+    (body
+      (let_mut diff 0)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (set diff (bor diff (bxor (load_u8 a (add aoff i)) (load_u8 b (add boff i)))))
+        (set i (add i 1)))
+      (ret (eq diff 0))))
+
+  ; Zeroizes all key material for `slot` in `srv.c_keys`.
+  (fn zeroize_conn_keys
+    (params (mut srv QuicServer) (val slot i64))
+    (eff)
+    (req (and (ge slot 0) (le slot 256)))
+    (ret unit)
+    (body
+      (let kbase (mul slot KEY_STRIDE))
+      (let ks_buf (get srv c_keys))
+      (if (gt (add kbase KEY_STRIDE) (len ks_buf)) (then (ret unit)))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i KEY_STRIDE))) (decreases (sub KEY_STRIDE i)) (lt i KEY_STRIDE)
+        (store_u8 ks_buf (add kbase i) 0)
+        (set i (add i 1)))
+      (ret unit)))
+
+  ; Discards Initial keys (RFC 9001 §4.9.1) and marks peer address validated upon first authenticated Handshake packet.
+  (fn discard_init_keys
+    (params (mut srv QuicServer) (val slot i64))
+    (eff)
+    (req (and (ge slot 0) (le slot 256)))
+    (ret unit)
+    (body
+      (do (call cm_set srv slot CM_ADDR_VALID 1))
+      (let km (call cm_get srv slot CM_KEYS_MASK))
+      (if (eq (band km 1) 0) (then (ret unit)))
+      (do (call cm_set srv slot CM_KEYS_MASK (band km 6)))
+      ; Zeroize KSLOT_INIT_C (0..76) and KSLOT_INIT_S (76..152)
+      (let kbase (mul slot KEY_STRIDE))
+      (let ks_buf (get srv c_keys))
+      (if (le (add kbase 152) (len ks_buf))
+        (then
+          (let_mut i 0)
+          (while (inv (and (ge i 0) (le i 152))) (decreases (sub 152 i)) (lt i 152)
+            (store_u8 ks_buf (add kbase i) 0)
+            (set i (add i 1)))))
       (ret unit)))
 
   ; Seals and sends any coalesced 1-RTT frames queued in `srv.tx_pkt_buf`, appending at most one

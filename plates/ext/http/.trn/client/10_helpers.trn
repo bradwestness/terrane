@@ -67,17 +67,67 @@
       (if (gt (len clean) 0) (then (ret (new MultipartForm clean ""))))
       (ret (new MultipartForm "----TerraneBoundary7MA4YWxk" ""))))
 
+  ; Replaces all occurrences of `old_pat` with `new_pat` in `src` (used to rotate multipart boundary on collision).
+  (fn replace_boundary_in_body
+    (params (ref src bytes) (ref old_b bytes) (ref new_b bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let sn (len src))
+      (let obn (len old_b))
+      (if (or (eq sn 0) (eq obn 0)) (then (ret src)))
+      (let pat (call sb::str_buf_new 64))
+      (do (call sb::str_buf_push_bytes pat "--"))
+      (do (call sb::str_buf_push_bytes pat old_b))
+      (let pb (call sb::str_buf_finish pat))
+      (let pn (len pb))
+      (if (eq pn 0) (then (ret src)))
+      (let out (call sb::str_buf_new 256))
+      (let_mut pos 0)
+      (while (inv (and (ge pos 0) (le pos sn))) (decreases (sub sn pos)) (lt pos sn)
+        (if (and (le pn (sub sn pos)) (call cur::slices_eq src pos pn pb 0 pn))
+          (then
+            (do (call sb::str_buf_push_bytes out "--"))
+            (do (call sb::str_buf_push_bytes out new_b))
+            (set pos (add pos pn)))
+          (else
+            (do (call sb::str_buf_push_u8 out (load_u8 src pos)))
+            (set pos (add pos 1)))))
+      (ret (call sb::str_buf_finish out))))
+
+  ; Ensures boundary `b0` never appears inside `payload` (prevents multipart field injection).
+  (fn ensure_safe_boundary
+    (params (ref b0 bytes) (ref prev_body bytes) (ref payload bytes))
+    (eff alloc)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let_mut b (select (gt (len b0) 0) b0 "----TerraneBoundary7MA4YWxk"))
+      (let_mut k 0)
+      (while (inv (and (ge k 0) (le k 8))) (decreases (sub 8 k)) (lt k 8)
+        (if (and (gt (len b) 0) (not (call tstr::contains payload b))) (then (ret b)))
+        (let nb (call sb::str_buf_new 64))
+        (do (call sb::str_buf_push_bytes nb b))
+        (do (call sb::str_buf_push_u8 nb (add 65 (rem k 26))))
+        (do (call sb::str_buf_push_u8 nb (add 48 (rem (add (len payload) k) 10))))
+        (let cand (call sb::str_buf_finish nb))
+        (if (gt (len cand) 0) (then (set b cand)))
+        (set k (add k 1)))
+      (if (eq (len b) 0) (then (ret "----TerraneBoundaryX")))
+      (ret b)))
+
   (fn multipart_add_field
     (params (ref mf MultipartForm) (ref name bytes) (ref value bytes))
     (eff alloc)
     (ens (ge (len (get result boundary)) 1))
     (ret MultipartForm)
     (body
-      (let_mut b "----TerraneBoundary7MA4YWxk")
-      (if (gt (len (get mf boundary)) 0) (then (set b (get mf boundary))))
+      (let old_b (select (gt (len (get mf boundary)) 0) (get mf boundary) "----TerraneBoundary7MA4YWxk"))
+      (let b (call ensure_safe_boundary old_b (get mf body) value))
+      (let prev (select (call cur::bytes_eq old_b b) (get mf body) (call replace_boundary_in_body (get mf body) old_b b)))
       (let nm (call sanitize_hdr_tok name))
       (let o (call sb::str_buf_new 256))
-      (do (call sb::str_buf_push_bytes o (get mf body)))
+      (do (call sb::str_buf_push_bytes o prev))
       (do (call sb::str_buf_push_bytes o "--"))
       (do (call sb::str_buf_push_bytes o b))
       (do (call sb::str_buf_push_bytes o "\r\nContent-Disposition: form-data; name=\""))
@@ -85,9 +135,7 @@
       (do (call sb::str_buf_push_bytes o "\"\r\n\r\n"))
       (do (call sb::str_buf_push_bytes o value))
       (do (call sb::str_buf_push_bytes o "\r\n"))
-      (if (gt (len (get mf boundary)) 0)
-        (then (ret (new MultipartForm (get mf boundary) (call sb::str_buf_finish o)))))
-      (ret (new MultipartForm "----TerraneBoundary7MA4YWxk" (call sb::str_buf_finish o)))))
+      (ret (new MultipartForm b (call sb::str_buf_finish o)))))
 
   (fn multipart_add_file
     (params (ref mf MultipartForm) (ref name bytes) (ref filename bytes) (ref content_type bytes) (ref data bytes))
@@ -95,14 +143,15 @@
     (ens (ge (len (get result boundary)) 1))
     (ret MultipartForm)
     (body
-      (let_mut b "----TerraneBoundary7MA4YWxk")
-      (if (gt (len (get mf boundary)) 0) (then (set b (get mf boundary))))
+      (let old_b (select (gt (len (get mf boundary)) 0) (get mf boundary) "----TerraneBoundary7MA4YWxk"))
+      (let b (call ensure_safe_boundary old_b (get mf body) data))
+      (let prev (select (call cur::bytes_eq old_b b) (get mf body) (call replace_boundary_in_body (get mf body) old_b b)))
       (let nm (call sanitize_hdr_tok name))
       (let fnm (call sanitize_hdr_tok filename))
       (let ct0 (call sanitize_hdr_tok content_type))
       (let ct (select (gt (len ct0) 0) ct0 "application/octet-stream"))
       (let o (call sb::str_buf_new 256))
-      (do (call sb::str_buf_push_bytes o (get mf body)))
+      (do (call sb::str_buf_push_bytes o prev))
       (do (call sb::str_buf_push_bytes o "--"))
       (do (call sb::str_buf_push_bytes o b))
       (do (call sb::str_buf_push_bytes o "\r\nContent-Disposition: form-data; name=\""))
@@ -114,9 +163,7 @@
       (do (call sb::str_buf_push_bytes o "\r\n\r\n"))
       (do (call sb::str_buf_push_bytes o data))
       (do (call sb::str_buf_push_bytes o "\r\n"))
-      (if (gt (len (get mf boundary)) 0)
-        (then (ret (new MultipartForm (get mf boundary) (call sb::str_buf_finish o)))))
-      (ret (new MultipartForm "----TerraneBoundary7MA4YWxk" (call sb::str_buf_finish o)))))
+      (ret (new MultipartForm b (call sb::str_buf_finish o)))))
 
   (fn multipart_content_type
     (params (ref mf MultipartForm))

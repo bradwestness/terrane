@@ -158,7 +158,11 @@
         (then
           (if (not (call pool_queue_out_slice pool slot data off length))
             (then (do (call pool_close_slot pool slot)) (ret false)))
-          (if close_after (then (do (call mark_slot_close_after pool slot))))
+          (if close_after
+            (then
+              (if (gt (get pool uring) 0)
+                (then (do (call pool_close_after_send pool slot)))
+                (else (do (call mark_slot_close_after pool slot))))))
           (ret true)))
       (let w (call http::write_slice cfd data off length))
       (if (eq w WRITE_EAGAIN)

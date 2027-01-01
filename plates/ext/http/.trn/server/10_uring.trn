@@ -295,6 +295,7 @@
       (store (get pool out_len) slot 0)
       (store (get pool pbuf_slot_bid) slot -1)
       (store (get pool pbuf_slot_len) slot 0)
+      (do (call bump_slot_gen (get pool slot_gen) slot))
       (let ftop (get pool free_top))
       (if (and (ge ftop 0) (lt ftop cap))
         (then
@@ -337,6 +338,7 @@
       (let fds2 (get pool fds))
       (let us2 (get pool uring_slots))
       (store us2 (add ub 3) 0)
+      (do (call bump_slot_gen (get pool slot_gen) slot))
       (if (or in_r in_s)
         (then
           (store fds2 slot -2)
@@ -364,7 +366,9 @@
       (let ol (load (get pool out_len) slot))
       (if (le (get pool uring) 0)
         (then
-          (if (ge oo ol) (then (do (call pool_close_slot pool slot))))
+          (if (ge oo ol)
+            (then (do (call pool_close_slot pool slot)))
+            (else (do (call mark_slot_close_after pool slot))))
           (ret unit)))
       (let ucap (call pool_uring_cap pool))
       (if (ge slot ucap) (then (ret unit)))
@@ -412,6 +416,7 @@
       (store us (add ub 1) 0)
       (store us (add ub 2) 0)
       (store us (add ub 3) 0)
+      (do (call bump_slot_gen (get pool slot_gen) slot))
       (let cur_a (get pool active_count))
       (if (and (ge cur_a 0) (lt cur_a cap)) (then (set_field pool active_count (add cur_a 1))))
       (if (not (call pool_rearm_recv pool slot))

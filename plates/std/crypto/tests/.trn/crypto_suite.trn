@@ -411,4 +411,27 @@
       (let hp_blk (call chacha::chacha20_block key ctr (subslice_bytes sample 4 12)))
       (if (not (call enc::ct_eq (subslice_bytes (get sc ks) 0 5) (subslice_bytes hp_blk 0 5))) (then (ret false)))
       (ret true)))
+
+  (fn test_wave1a_crypto_hardening
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      ; 1. Ed25519 small-order identity pubkey must be rejected even with trivial (R=id, S=0) signature
+      (let id_pt "\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00")
+      (let forged_sig (alloc_bytes 64))
+      (store_u8 forged_sig 0 1)
+      (if (call ed::ed25519_verify id_pt "any-msg" forged_sig) (then (ret false)))
+      ; Non-canonical y = 2^255 - 19 (0xed || 0xff*30 || 0x7f) must be rejected
+      (let noncanon_y "\xed\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\x7f")
+      (if (call ed::ed25519_verify noncanon_y "any-msg" forged_sig) (then (ret false)))
+      ; 2. SigV4 must reject CR/LF/NUL in header-interpolated fields
+      (let bad_c (call sv4::sigv4_creds "AKID\r\nX-Bad: 1" "SECRET" "us-east-1" "s3"))
+      (if (gt (len (call sv4::sigv4_sign_headers bad_c "20150830T123600Z" "GET" "h" "/" "" "" "")) 0) (then (ret false)))
+      (let good_c (call sv4::sigv4_creds "AKID" "SECRET" "us-east-1" "s3"))
+      (if (gt (len (call sv4::sigv4_sign_headers good_c "20150830T123600Z" "GET" "h" "/" "" "T\r\nX-Evil: 1" "")) 0) (then (ret false)))
+      ; 3. HMAC verify rejects non-matching length MACs cleanly
+      (if (call mac::hmac_sha256_verify "k" "m" "\x00") (then (ret false)))
+      (if (call mac::hmac_sha384_verify "k" "m" "\x00") (then (ret false)))
+      (ret true)))
 )

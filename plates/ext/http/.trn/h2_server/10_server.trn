@@ -41,7 +41,8 @@
     (eff alloc)
     (ret bool)
     (body
-      (if (le sid 0) (then (ret false)))
+      ; RFC 9113 §5.1.1: client-initiated stream IDs must be positive odd integers
+      (if (or (le sid 0) (eq (band sid 1) 0)) (then (ret false)))
       (let dtbl (get sc dec_tbl))
       (let dec (call hp::hpack_decode dtbl hblk))
       (if (not (get dec ok)) (then (ret false)))
@@ -50,13 +51,20 @@
       (let_mut slot (call slot_find meta sid))
       (if (lt slot 0)
         (then
+          ; RFC 9113 §5.1.1: new stream IDs must be strictly monotonically increasing
+          (if (le sid (get sc last_stream_id)) (then (ret false)))
           (let piw (get sc peer_init_win))
           (set slot (call slot_alloc meta sid piw))
           (if (lt slot 0) (then (ret false)))
-          (if (gt sid (get sc last_stream_id)) (then (set_field sc last_stream_id sid)))))
+          (set_field sc last_stream_id sid)))
       (let b (mul slot STRIDE))
       (let fl (load meta (add b 1)))
+      ; Reject HEADERS on half-closed (remote) stream
+      (if (ne (band fl 2) 0) (then (ret false)))
       (let already_hdr (ne (band fl 1) 0))
+      ; RFC 9113 §8.1: trailing HEADERS must carry END_STREAM
+      (if (and already_hdr (not end_s)) (then (ret false)))
+      (if (not (call validate_h2_req_hdrs (get dec headers) already_hdr)) (then (ret false)))
       (let kind (select already_hdr KIND_TRAILERS KIND_HEADERS))
       (if (not (call spool_push sc sid kind (get dec headers))) (then (ret false)))
       (let_mut nfl (bor fl 1))
@@ -74,8 +82,9 @@
       (if (gt wire_len 0)
         (then
           (let nw (call h2::h2_window_consume (get sc conn_recv_win) wire_len))
+          (if (lt nw 0) (then (ret false)))
           (set_field sc conn_recv_win nw)
-          (if (and (ge nw -2147483647) (le nw WIN_LOW_WATER))
+          (if (le nw WIN_LOW_WATER)
             (then
               (let inc (sub LOCAL_INIT_WIN nw))
               (if (and (gt inc 0) (le inc 2147483647))
@@ -85,26 +94,31 @@
       (let meta (get sc st_meta))
       (if (lt (len meta) (mul MAX_STREAMS STRIDE)) (then (ret false)))
       (let slot (call slot_find meta sid))
-      (if (lt slot 0) (then (ret true)))
+      (if (lt slot 0)
+        (then
+          ; RFC 9113 §6.1: DATA on idle stream (sid > last_stream_id) is PROTOCOL_ERROR
+          (if (gt sid (get sc last_stream_id)) (then (ret false)))
+          (ret true)))
       (let b (mul slot STRIDE))
+      (let fl0 (load meta (add b 1)))
+      ; Reject DATA before HEADERS or after END_STREAM (half-closed remote)
+      (if (or (eq (band fl0 1) 0) (ne (band fl0 2) 0)) (then (ret false)))
       (let end_s (ne (band flags 1) 0))
+      (if (gt wire_len 0)
+        (then
+          (let sw (call h2::h2_window_consume (load meta (add b 5)) wire_len))
+          (if (lt sw 0) (then (ret false)))
+          (store meta (add b 5) sw)
+          (if (and (not end_s) (le sw WIN_LOW_WATER))
+            (then
+              (let sinc (sub LOCAL_INIT_WIN sw))
+              (if (and (gt sinc 0) (le sinc 2147483647))
+                (then
+                  (if (not (call raw_write sc (call h2::h2_encode_window_update sid sinc))) (then (ret false)))
+                  (let meta3 (get sc st_meta))
+                  (if (ge (len meta3) (mul MAX_STREAMS STRIDE)) (then (store meta3 (add b 5) LOCAL_INIT_WIN)))))))))
       (if (gt (len payload) 0)
         (then (if (not (call spool_push sc sid KIND_DATA payload)) (then (ret false)))))
-      (if (and (gt wire_len 0) (not end_s))
-        (then
-          (let meta2 (get sc st_meta))
-          (if (ge (len meta2) (mul MAX_STREAMS STRIDE))
-            (then
-              (let sw (call h2::h2_window_consume (load meta2 (add b 5)) wire_len))
-              (store meta2 (add b 5) sw)
-              (if (and (ge sw -2147483647) (le sw WIN_LOW_WATER))
-                (then
-                  (let sinc (sub LOCAL_INIT_WIN sw))
-                  (if (and (gt sinc 0) (le sinc 2147483647))
-                    (then
-                      (if (not (call raw_write sc (call h2::h2_encode_window_update sid sinc))) (then (ret false)))
-                      (let meta3 (get sc st_meta))
-                      (if (ge (len meta3) (mul MAX_STREAMS STRIDE)) (then (store meta3 (add b 5) LOCAL_INIT_WIN)))))))))))
       (if end_s
         (then
           (let meta4 (get sc st_meta))
@@ -150,6 +164,9 @@
           (if (or (ne ft 9) (ne sid (get sc cont_sid))) (then (ret false)))
           (let cb (get sc cont_buf))
           (if (or (lt (get cb count) 0) (gt (get cb count) (len (get cb data)))) (then (ret false)))
+          ; Bound CONTINUATION header block accumulation to prevent header-bomb OOM DoS
+          (if (or (gt (get cb count) MAX_CONT_BYTES) (gt (len pl) (sub MAX_CONT_BYTES (get cb count))))
+            (then (ret false)))
           (if (gt (len pl) 0) (then (do (call sb::str_buf_push_bytes cb pl))))
           (if (ne (band fl 4) 0)
             (then
@@ -161,6 +178,8 @@
               (set_field sc cont_buf (call sb::str_buf_new 64))
               (ret (call deliver_header_block sc csid cend full))))
           (ret true)))
+      ; RFC 9113 §6.10: unexpected CONTINUATION outside header block is PROTOCOL_ERROR
+      (if (eq ft 9) (then (ret false)))
       (if (eq ft 0) (then (ret (call handle_data_frame sc sid fl pl wire_len))))
       (if (eq ft 1)
         (then
@@ -168,6 +187,7 @@
           (if (ne (band fl 4) 0)
             (then (ret (call deliver_header_block sc sid end_s pl)))
             (else
+              (if (gt (len pl) MAX_CONT_BYTES) (then (ret false)))
               (let cb (call sb::str_buf_new 256))
               (do (call sb::str_buf_push_bytes cb pl))
               (set_field sc cont_sid sid)
@@ -186,9 +206,15 @@
       (if (eq ft 8) (then (ret (call handle_window_update sc sid pl))))
       (if (eq ft 3)
         (then
+          ; RFC 9113 §6.4: RST_STREAM on idle stream is PROTOCOL_ERROR; cap resets (CVE-2023-44487)
+          (if (gt sid (get sc last_stream_id)) (then (ret false)))
+          (let rc0 (get sc rst_count))
+          (if (ge rc0 MAX_RST_PER_CONN) (then (ret false)))
+          (set_field sc rst_count (add rc0 1))
           (let meta (get sc st_meta))
           (let slot (call slot_find meta sid))
           (if (ge slot 0) (then (do (call slot_free meta slot))))
+          (do (call spool_drop_sid sc sid))
           (ret true)))
       (if (eq ft 7)
         (then
@@ -299,7 +325,7 @@
     (ret bool)
     (body
       (let pr (call hw::parse_request_head head_raw))
-      (if (not (call hw::req_ok pr)) (then (ret false)))
+      (if (or (not (call hw::req_ok pr)) (call hw::req_is_chunked pr)) (then (ret false)))
       (let phdrs (call hw::req_headers pr))
       (if (not (call h2::h2_is_upgrade_request phdrs)) (then (ret false)))
       (let raw_cl (call hw::req_content_length pr))

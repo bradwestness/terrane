@@ -30,3 +30,8 @@ iteration.
 
 Verifies SHA-1 NIST vector (`"abc"`), exact RFC 6455 §1.3 `Sec-WebSocket-Accept` handshake key,
 7-bit and 16-bit masked/unmasked RFC 6455 frame roundtrips, and `ws_is_upgrade_request`.
+
+### `test_wave1c_ws_hardening() -> bool`
+
+Verifies Wave 1C RFC 6455 WebSocket security hardening: rejects reserved opcodes, fragmented or
+oversized (> 125 B) control frames, 1-byte CLOSE frames, and substring-spoofed Upgrade tokens.

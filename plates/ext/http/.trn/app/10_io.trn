@@ -168,7 +168,7 @@
       (if (eq out_st 2) (then (ret -3)))
       (if (eq out_st 3) (then (ret -4)))
       (if (lt out_st 0) (then (ret out_st)))
-      (if (or (lt out_pos dst_pos) (gt out_pos dst_lim)) (then (ret -2)))
+      (if (or (lt out_pos dst_start) (gt out_pos dst_lim)) (then (ret -2)))
       (ret out_pos)))
 
   (fn handle_large_request_on_fd
@@ -185,6 +185,7 @@
       (let sp (get wb sp))
       (let st (get wb tx_st))
       (if (or (lt (len big) MAX_LARGE_REQ) (lt (len chunk) 65536) (lt (len pf) 1) (lt (len sp) 8) (lt (len st) 9)) (then (ret -1)))
+      (let start_ms (host clock.now))
       (let_mut out_left -1)
       (let_mut total init_len)
       (let_mut used 0)
@@ -193,6 +194,8 @@
       (let_mut iters 0)
       (while (inv (and (ge total 0) (le total MAX_LARGE_REQ) (le total (len big)) (ge iters 0) (le iters 2048)))
              (decreases (sub 2048 iters)) (and (lt iters 2048) (eq used 0))
+        (let cur_ms (host clock.now))
+        (if (and (ge start_ms 0) (ge cur_ms start_ms) (gt (sub cur_ms start_ms) 10000)) (then (set used -408) (break)))
         (if (or (eq need_total 0) (ge total need_total))
           (then
             (set used (call hw::parse_request_span_at big 0 total sp))
@@ -221,7 +224,7 @@
             (set total (add total nread)))
           (elif (eq nread -1)
             (store pf 0 (call http::pack_poll_fd fd POLL_IN))
-            (let pr (call http::poll_fds pf 1 5000))
+            (let pr (call http::poll_fds pf 1 1000))
             (if (le pr 0) (then (set used -408) (break))))
           (else (set used -1) (break)))
         (set iters (add iters 1)))

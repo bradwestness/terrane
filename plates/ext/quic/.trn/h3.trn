@@ -251,9 +251,146 @@
       (if (call cur::bytes_eq nm ":authority") (then (ret 3)))
       (if (call cur::bytes_eq nm "content-type") (then (ret 4)))
       (if (call cur::bytes_eq nm "accept-encoding") (then (ret 5)))
+      (if (call cur::bytes_eq nm ":scheme") (then (ret 6)))
+      (if (call cur::bytes_eq nm "content-length") (then (ret 7)))
       (ret 0)))
 
+  ; RFC 9114 §4.2: validates HTTP/3 field name (lowercase tchar, or allowed pseudo-header) and rejects
+  ; connection-specific headers (connection, transfer-encoding, upgrade, keep-alive, proxy-connection).
+  (fn is_valid_h3_name
+    (params (ref nm bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len nm))
+      (if (eq n 0) (then (ret false)))
+      (if (eq (load_u8 nm 0) 58)
+        (then
+          (ret (or (call cur::bytes_eq nm ":method")
+                   (call cur::bytes_eq nm ":path")
+                   (call cur::bytes_eq nm ":authority")
+                   (call cur::bytes_eq nm ":scheme")))))
+      (if (or (call cur::bytes_eq nm "connection")
+              (call cur::bytes_eq nm "transfer-encoding")
+              (call cur::bytes_eq nm "upgrade")
+              (call cur::bytes_eq nm "keep-alive")
+              (call cur::bytes_eq nm "proxy-connection"))
+        (then (ret false)))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 nm i))
+        ; Reject uppercase A-Z, CTLs, SP, ':', and non-ASCII
+        (if (or (lt c 33) (gt c 126) (and (ge c 65) (le c 90)) (eq c 58)) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  ; Validates HTTP/3 field value: rejects NUL, CR, LF, CTLs (other than HTAB), and SP/HTAB in pseudo-headers.
+  (fn is_valid_h3_val
+    (params (ref v bytes) (val is_pseudo bool))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len v))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 v i))
+        (if is_pseudo
+          (then (if (or (lt c 33) (gt c 126)) (then (ret false))))
+          (else (if (or (and (lt c 32) (ne c 9)) (eq c 127)) (then (ret false)))))
+        (set i (add i 1)))
+      (ret true)))
+
+  (fn pseudo_bit_for_kind
+    (params (val kind i64))
+    (eff)
+    (ret i64)
+    (body
+      (if (eq kind 1) (then (ret 1)))
+      (if (eq kind 2) (then (ret 2)))
+      (if (eq kind 3) (then (ret 4)))
+      (if (eq kind 6) (then (ret 8)))
+      (ret 0)))
+
+  (fn parse_h3_cl_val
+    (params (ref v bytes))
+    (eff)
+    (ret i64)
+    (body
+      (let n (len v))
+      (if (or (eq n 0) (gt n 12)) (then (ret -1)))
+      (let_mut acc 0)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n) (ge acc 0) (le acc 1000000000000))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 v i))
+        (if (or (lt c 48) (gt c 57)) (then (ret -1)))
+        (if (ge acc 100000000000) (then (ret -1)))
+        (set acc (add (mul acc 10) (sub c 48)))
+        (set i (add i 1)))
+      (ret acc)))
+
+  (fn is_forbidden_req_static_idx
+    (params (val idx i64))
+    (eff)
+    (ret bool)
+    (body
+      (ret (or (and (ge idx 24) (le idx 28)) (and (ge idx 63) (le idx 71))))))
+
+  (fn qpack_record_pseudo_or_reg
+    (params (val pb i64) (mut st buf))
+    (eff)
+    (req (ge (len st) 3))
+    (ret bool)
+    (body
+      (let mask (load st 0))
+      (let seen_reg (load st 1))
+      (if (gt pb 0)
+        (then
+          (if (or (ne seen_reg 0) (ne (band mask pb) 0)) (then (ret false)))
+          (store st 0 (bor mask pb))
+          (ret true))
+        (else
+          (store st 1 1)
+          (ret true)))))
+
+  (fn qpack_merge_cl
+    (params (val clv i64) (mut st buf))
+    (eff)
+    (req (ge (len st) 3))
+    (ret bool)
+    (body
+      (if (lt clv 0) (then (ret false)))
+      (let prev (load st 2))
+      (if (and (ge prev 0) (ne prev clv)) (then (ret false)))
+      (store st 2 clv)
+      (ret true)))
+
+  (fn qpack_decode_lit_name_field
+    (params (ref data bytes) (val p i64) (val fend i64) (mut out2 buf) (mut hbuf bytes) (mut hpos buf) (mut req H3Request) (mut st buf))
+    (eff alloc)
+    (req (and (ge p 0) (le p fend) (le fend (len data)) (ge (len out2) 2) (ge (len hpos) 1) (ge (len st) 3)))
+    (ens (or (eq result -1) (and (ge result p) (le result fend))))
+    (ret i64)
+    (body
+      (let nm (call qpack_read_str_fast data p fend 3 out2 hbuf hpos))
+      (let vp2 (load out2 1))
+      (if (or (lt vp2 p) (gt vp2 fend)) (then (ret -1)))
+      (if (not (call is_valid_h3_name nm)) (then (ret -1)))
+      (let nk (call classify_lit_name nm))
+      (let pb3 (call pseudo_bit_for_kind nk))
+      (if (not (call qpack_record_pseudo_or_reg pb3 st)) (then (ret -1)))
+      (let vstr (call qpack_read_str_fast data vp2 fend 7 out2 hbuf hpos))
+      (let np (load out2 1))
+      (if (or (lt np vp2) (gt np fend)) (then (ret -1)))
+      (if (not (call is_valid_h3_val vstr (gt pb3 0))) (then (ret -1)))
+      (if (eq nk 7)
+        (then
+          (if (not (call qpack_merge_cl (call parse_h3_cl_val vstr) st)) (then (ret -1))))
+        (elif (gt nk 0)
+          (do (call apply_req_field req nk vstr))))
+      (ret np)))
+
   ; Zero-allocation-oriented QPACK request decoder over `data[foff..fend)`.
+  ; Stores parsed Content-Length in `out2[0]` (-1 if absent) when `out2` is provided.
   (fn qpack_decode_request_slice
     (params (ref data bytes) (val foff i64) (val fend i64) (mut out2 buf))
     (eff alloc)
@@ -272,6 +409,9 @@
       (let hcap0 (add (mul (sub fend foff) 2) 16))
       (let hbuf (alloc_bytes (select (gt hcap0 512) 512 hcap0)))
       (let hpos (alloc 1))
+      ; st[0] = pseudo_mask, st[1] = seen_reg (0/1), st[2] = parsed_cl (-1 if absent)
+      (let st (alloc 3))
+      (store st 2 -1)
       (let_mut it 0)
       (while (inv (and (ge p foff) (le p fend) (ge it 0) (le it 128)))
         (decreases (sub 128 it))
@@ -284,8 +424,12 @@
             (let np0 (call qpack_read_int_into data p fend 6 out2))
             (if (lt np0 0) (then (ret (call bad_req))))
             (let idx (load out2 0))
+            (if (or (gt idx 98) (call is_forbidden_req_static_idx idx)) (then (ret (call bad_req))))
             (set p np0)
             (let sk (call static_field_kind idx))
+            (if (not (call qpack_record_pseudo_or_reg (call pseudo_bit_for_kind sk) st)) (then (ret (call bad_req))))
+            (if (eq idx 4)
+              (then (if (not (call qpack_merge_cl 0 st)) (then (ret (call bad_req))))))
             (if (gt sk 0) (then (do (call apply_req_field req sk (call static_indexed_val idx))))))
           (elif (ge b0 64)
             ; Literal Field Line With Name Reference: 0 1 N T idx (4-bit). Require static T=1.
@@ -293,8 +437,11 @@
             (let vp (call qpack_read_int_into data p fend 4 out2))
             (if (lt vp 0) (then (ret (call bad_req))))
             (let idx (load out2 0))
+            (if (or (gt idx 98) (call is_forbidden_req_static_idx idx)) (then (ret (call bad_req))))
             (let sk2 (call static_field_kind idx))
-            (if (eq sk2 0)
+            (let pb2 (call pseudo_bit_for_kind sk2))
+            (if (not (call qpack_record_pseudo_or_reg pb2 st)) (then (ret (call bad_req))))
+            (if (and (eq sk2 0) (ne idx 4))
               (then
                 (let np (call qpack_skip_str data vp fend 7 out2))
                 (if (lt np 0) (then (ret (call bad_req))))
@@ -303,28 +450,22 @@
                 (let vstr (call qpack_read_str_fast data vp fend 7 out2 hbuf hpos))
                 (let np2 (load out2 1))
                 (if (or (lt np2 vp) (gt np2 fend)) (then (ret (call bad_req))))
+                (if (not (call is_valid_h3_val vstr (gt pb2 0))) (then (ret (call bad_req))))
                 (set p np2)
-                (do (call apply_req_field req sk2 vstr)))))
+                (if (eq idx 4)
+                  (then (if (not (call qpack_merge_cl (call parse_h3_cl_val vstr) st)) (then (ret (call bad_req)))))
+                  (else (do (call apply_req_field req sk2 vstr)))))))
           (elif (ge b0 32)
-            ; Literal Field Line With Literal Name: 0 0 1 N H name_len (3-bit)
-            (let nm (call qpack_read_str_fast data p fend 3 out2 hbuf hpos))
-            (let vp2 (load out2 1))
-            (if (or (lt vp2 p) (gt vp2 fend)) (then (ret (call bad_req))))
-            (let nk (call classify_lit_name nm))
-            (if (gt nk 0)
-              (then
-                (let vstr2 (call qpack_read_str_fast data vp2 fend 7 out2 hbuf hpos))
-                (let np3 (load out2 1))
-                (if (or (lt np3 vp2) (gt np3 fend)) (then (ret (call bad_req))))
-                (set p np3)
-                (do (call apply_req_field req nk vstr2)))
-              (else
-                (let np4 (call qpack_skip_str data vp2 fend 7 out2))
-                (if (lt np4 0) (then (ret (call bad_req))))
-                (set p np4))))
+            (let np3 (call qpack_decode_lit_name_field data p fend out2 hbuf hpos req st))
+            (if (lt np3 0) (then (ret (call bad_req))))
+            (set p np3))
           (else (ret (call bad_req))))
         (set it (add it 1)))
-      (if (or (eq (len (get req method)) 0) (eq (len (get req path)) 0)) (then (ret (call bad_req))))
+      ; Reject truncated header blocks (> 128 headers) and require :method, :path, :scheme.
+      (if (ne p fend) (then (ret (call bad_req))))
+      (if (or (eq (len (get req method)) 0) (eq (len (get req path)) 0) (eq (len (get req scheme)) 0))
+        (then (ret (call bad_req))))
+      (store out2 0 (load st 2))
       (set_field req ok true)
       (ret req)))
 
@@ -566,6 +707,9 @@
       (let out2 (alloc 2))
       (let_mut p off)
       (let_mut got_hdr false)
+      (let_mut got_trailer false)
+      (let_mut expected_cl -1)
+      (let_mut total_data 0)
       (let_mut method "")
       (let_mut path "")
       (let_mut auth "")
@@ -575,7 +719,7 @@
       (let_mut body_off 0)
       (let_mut body_len 0)
       (let_mut it 0)
-      (while (inv (and (ge p off) (le p end) (ge it 0) (le it 256)
+      (while (inv (and (ge p off) (le p end) (ge it 0) (le it 256) (ge total_data 0) (le total_data end)
                        (ge body_off 0) (ge body_len 0) (le body_off end) (le body_len (sub end body_off))))
         (decreases (sub 256 it))
         (and (lt p end) (lt it 256))
@@ -586,27 +730,42 @@
         (if (lt foff 0) (then (ret (call bad_sreq))))
         (let flen (load out2 0))
         (if (or (lt flen 0) (gt flen (sub end foff))) (then (ret (call bad_sreq))))
-        (if (and (eq ftype 1) (not got_hdr))
+        ; RFC 9114 §7.2: control-stream frames (CANCEL_PUSH=3, SETTINGS=4, PUSH_PROMISE=5, GOAWAY=7, MAX_PUSH_ID=13) forbidden on request streams.
+        (if (or (eq ftype 3) (eq ftype 4) (eq ftype 5) (eq ftype 7) (eq ftype 13)) (then (ret (call bad_sreq))))
+        (if (eq ftype 1)
           (then
-            (let hreq (call qpack_decode_request_slice stream_data foff (add foff flen) out2))
-            (if (not (get hreq ok)) (then (ret (call bad_sreq))))
-            (set method (get hreq method))
-            (set path (get hreq path))
-            (set auth (get hreq authority))
-            (set ctype (get hreq content_type))
-            (set aenc (get hreq accept_encoding))
-            (set got_hdr true)))
-        (if (and (eq ftype 0) (gt flen 0))
-          (then
-            (if (eq body_cnt 0)
+            (if (not got_hdr)
               (then
-                (set body_off foff)
-                (set body_len flen)
-                (set body_cnt 1))
-              (else (set body_cnt 2)))))
+                (let hreq (call qpack_decode_request_slice stream_data foff (add foff flen) out2))
+                (if (not (get hreq ok)) (then (ret (call bad_sreq))))
+                (set expected_cl (load out2 0))
+                (set method (get hreq method))
+                (set path (get hreq path))
+                (set auth (get hreq authority))
+                (set ctype (get hreq content_type))
+                (set aenc (get hreq accept_encoding))
+                (set got_hdr true))
+              (else
+                (if got_trailer (then (ret (call bad_sreq))))
+                (set got_trailer true)))))
+        (if (eq ftype 0)
+          (then
+            ; DATA before HEADERS or after trailing HEADERS is invalid per RFC 9114 §4.1.
+            (if (or (not got_hdr) got_trailer) (then (ret (call bad_sreq))))
+            (if (gt flen 0)
+              (then
+                (if (gt flen (sub end total_data)) (then (ret (call bad_sreq))))
+                (set total_data (add total_data flen))
+                (if (eq body_cnt 0)
+                  (then
+                    (set body_off foff)
+                    (set body_len flen)
+                    (set body_cnt 1))
+                  (else (set body_cnt 2)))))))
         (set p (add foff flen))
         (set it (add it 1)))
-      (if (not got_hdr) (then (ret (call bad_sreq))))
+      (if (or (ne p end) (not got_hdr)) (then (ret (call bad_sreq))))
+      (if (and (ge expected_cl 0) (ne expected_cl total_data)) (then (ret (call bad_sreq))))
       (let_mut body_res "")
       (if (eq body_cnt 1)
         (then (set body_res (subslice_bytes stream_data body_off body_len)))

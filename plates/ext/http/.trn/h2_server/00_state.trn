@@ -15,6 +15,8 @@
   (const WIN_LOW_WATER i64 32768)
   (const MAX_RX_BUF i64 8388608)
   (const MAX_HEAD_BYTES i64 16384)
+  (const MAX_CONT_BYTES i64 65536)
+  (const MAX_RST_PER_CONN i64 64)
   (const MAX_BODY_BYTES i64 4194304)
 
   (const KIND_HEADERS i64 1)
@@ -43,7 +45,8 @@
     (field cont_end bool)
     (field cont_buf sb::StrBuf)
     (field st_meta buf)
-    (field spool sb::StrBuf))
+    (field spool sb::StrBuf)
+    (field rst_count i64))
 
   (struct H2Request
     (field ok bool)
@@ -88,7 +91,7 @@
         (set i (add i 1)))
       (ret (new H2ServerConn ok is_tls is_h2 fd tc 0 16384 LOCAL_INIT_WIN LOCAL_INIT_WIN LOCAL_INIT_WIN
                 false (call hp::hpack_table_new 4096) (call hp::hpack_table_new 4096)
-                e 0 0 false (call sb::str_buf_new 64) meta (call sb::str_buf_new 256)))))
+                e 0 0 false (call sb::str_buf_new 64) meta (call sb::str_buf_new 256) 0))))
 
   (fn raw_write
     (params (mut sc H2ServerConn) (ref data bytes))
@@ -317,6 +320,80 @@
             (do (call sb::str_buf_push_u8 out 10))))
         (set pos (select (ge nl 0) (add nl 1) n)))
       (ret (call sb::str_buf_finish out))))
+
+  ; Drops all spooled frames for a reset stream to prevent Rapid Reset spool exhaustion.
+  (fn spool_drop_sid
+    (params (mut sc H2ServerConn) (val drop_sid i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (let sp (get sc spool))
+      (let raw (get sp data))
+      (let raw_len (get sp count))
+      (if (or (le raw_len 0) (gt raw_len (len raw))) (then (ret unit)))
+      (let keep_sb (call sb::str_buf_new 128))
+      (let_mut pos 0)
+      (while (inv (and (ge pos 0) (le pos raw_len))) (decreases (sub raw_len pos))
+        (and (ge raw_len 9) (le pos (sub raw_len 9)))
+        (let sid (call read_u32_be raw pos))
+        (let plen (call read_u32_be raw (add pos 5)))
+        (let pstart (add pos 9))
+        (if (gt plen (sub raw_len pstart)) (then (break)))
+        (if (ne sid drop_sid)
+          (then (do (call sb::str_buf_push_slice keep_sb raw pos (add 9 plen)))))
+        (set pos (add pstart plen)))
+      (set_field sc spool keep_sb)
+      (ret unit)))
+
+  ; Validates RFC 9113 §8.2/§8.3 decoded request header lines: pseudo-header ordering/uniqueness,
+  ; no :status in requests, no forbidden connection-specific headers, required :method/:path/:scheme.
+  (fn validate_h2_req_hdrs
+    (params (ref hdrs bytes) (val is_trailers bool))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len hdrs))
+      (let_mut pmask 0)
+      (let_mut seen_reg false)
+      (let_mut pos 0)
+      (while (inv (and (ge pos 0) (le pos n))) (decreases (sub n pos)) (lt pos n)
+        (let nl (call cur::index_of_byte hdrs pos n 10))
+        (let en (select (ge nl 0) nl n))
+        (if (gt en pos)
+          (then
+            (if (eq (load_u8 hdrs pos) 58)
+              (then
+                (if (or is_trailers seen_reg) (then (ret false)))
+                (let col (call cur::index_of_byte hdrs (add pos 1) en 58))
+                (if (le col (add pos 1)) (then (ret false)))
+                (let kl (sub col pos))
+                (let_mut bit 0)
+                (if (and (eq kl 7) (call cur::slices_eq hdrs pos 7 ":method" 0 7)) (then (set bit 1))
+                  (elif (and (eq kl 5) (call cur::slices_eq hdrs pos 5 ":path" 0 5)) (set bit 2))
+                  (elif (and (eq kl 7) (call cur::slices_eq hdrs pos 7 ":scheme" 0 7)) (set bit 4))
+                  (elif (and (eq kl 10) (call cur::slices_eq hdrs pos 10 ":authority" 0 10)) (set bit 8))
+                  (else (ret false)))
+                (if (ne (band pmask bit) 0) (then (ret false)))
+                (set pmask (bor pmask bit)))
+              (else
+                (set seen_reg true)
+                (let col2 (call cur::index_of_byte hdrs pos en 58))
+                (if (le col2 pos) (then (ret false)))
+                (let kl2 (sub col2 pos))
+                (if (or (and (eq kl2 10) (call cur::slices_eq hdrs pos 10 "connection" 0 10))
+                        (and (eq kl2 10) (call cur::slices_eq hdrs pos 10 "keep-alive" 0 10))
+                        (and (eq kl2 16) (call cur::slices_eq hdrs pos 16 "proxy-connection" 0 16))
+                        (and (eq kl2 17) (call cur::slices_eq hdrs pos 17 "transfer-encoding" 0 17))
+                        (and (eq kl2 7) (call cur::slices_eq hdrs pos 7 "upgrade" 0 7)))
+                  (then (ret false)))
+                (if (and (eq kl2 2) (call cur::slices_eq hdrs pos 2 "te" 0 2))
+                  (then
+                    (let vs (add col2 2))
+                    (if (or (gt vs en) (not (call cur::slices_eq hdrs vs (sub en vs) "trailers" 0 8)))
+                      (then (ret false)))))))))
+        (set pos (select (ge nl 0) (add nl 1) n)))
+      (if is_trailers (then (ret true)))
+      (ret (eq (band pmask 7) 7))))
 
   (fn spool_extract_req
     (params (mut sc H2ServerConn) (val target_sid i64))

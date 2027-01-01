@@ -122,14 +122,15 @@ with a `401 Unauthorized` JSON response without invoking `next`.
 
 ### `extract_rate_limit_key(req_headers: bytes, fallback_ip: bytes, trust_proxy: bool) -> bytes`
 
-Extracts a rate-limiting client key from `X-Forwarded-For` (first hop) or `X-Real-IP` when
+Extracts a rate-limiting client key from `X-Forwarded-For` (rightmost proxy-appended hop,
+preventing client-forged leftmost IP spoofing) or `X-Real-IP` when
 `trust_proxy == true`, otherwise returning `fallback_ip` (or `"anonymous"` if empty).
 
 - Returns `len(result) >= 1`
 
 | req_headers | fallback_ip | trust_proxy | returns |
 | --- | --- | --- | --- |
-| "x-forwarded-for: 203.0.113.7, 10.0.0.1\n" | "127.0.0.1" | true | "203.0.113.7" |
+| "x-forwarded-for: 203.0.113.7, 10.0.0.1\n" | "127.0.0.1" | true | "10.0.0.1" |
 | "x-forwarded-for: 203.0.113.7\n" | "127.0.0.1" | false | "127.0.0.1" |
 | "" | "" | false | "anonymous" |
 

@@ -152,6 +152,37 @@
         (case 503 (ret "Service Unavailable"))
         (default (ret "OK")))))
 
+  (fn hdr_eq_ci
+    (params (ref a bytes) (ref b bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len a))
+      (if (ne n (len b)) (then (ret false)))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let ca (load_u8 a i))
+        (let cb (load_u8 b i))
+        (let la (select (and (ge ca 65) (le ca 90)) (add ca 32) ca))
+        (let lb (select (and (ge cb 65) (le cb 90)) (add cb 32) cb))
+        (if (ne la lb) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  (fn is_safe_hdr_val
+    (params (ref v bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len v))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 v i))
+        (if (or (eq c 0) (eq c 10) (eq c 13) (eq c 127)) (then (ret false)))
+        (if (and (lt c 32) (ne c 9)) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
   (fn is_safe_hdr_name
     (params (ref name bytes))
     (eff)
@@ -164,6 +195,11 @@
         (let c (load_u8 name i))
         (if (or (le c 32) (ge c 127) (eq c 58)) (then (ret false)))
         (set i (add i 1)))
+      ; Reject framing/hop-by-hop headers to prevent HTTP/1.1 response smuggling
+      (if (or (call hdr_eq_ci name "content-length")
+              (call hdr_eq_ci name "transfer-encoding")
+              (call hdr_eq_ci name "connection"))
+        (then (ret false)))
       (ret true)))
 
   (fn res_header
@@ -190,7 +226,7 @@
       (let_mut i 0)
       (while (inv (and (ge i 0) (le i vl) (ge p hl) (le p (sub cap 2)))) (decreases (sub vl i)) (lt i vl)
         (let c (load_u8 value i))
-        (if (and (ne c 13) (ne c 10) (ne c 0))
+        (if (and (ne c 13) (ne c 10) (ne c 0) (ne c 127) (or (ge c 32) (eq c 9)))
           (then
             (if (lt p (sub cap 2))
               (then (store_u8 hb p c) (set p (add p 1))))))
@@ -228,7 +264,9 @@
       (if (gt (len content_type) 0)
         (then
           (do (call sb::str_buf_push_bytes hb "Content-Type: "))
-          (do (call sb::str_buf_push_bytes hb content_type))
+          (if (call is_safe_hdr_val content_type)
+            (then (do (call sb::str_buf_push_bytes hb content_type)))
+            (else (do (call sb::str_buf_push_bytes hb "application/octet-stream"))))
           (do (call sb::str_buf_push_bytes hb "\r\n"))))
       (let dh (get res date_hdr))
       (if (eq (len dh) 29)
@@ -257,9 +295,15 @@
           (set_field res dst_pos (add (add dp hlen) blen))
           (set_field res state 1)
           (ret unit)))
-      (if (gt dp ds) (then (set_field res state -1) (ret unit)))
-      (if (not (call http::writev_all (get res cfd) hdata 0 hlen body boff blen))
+      (let cfd (get res cfd))
+      (if (lt cfd 0) (then (set_field res state -2) (ret unit)))
+      (if (gt dp ds)
+        (then
+          (if (not (call http::write_all cfd (subslice_bytes dst ds (sub dp ds))))
+            (then (set_field res state -2) (ret unit)))))
+      (if (not (call http::writev_all cfd hdata 0 hlen body boff blen))
         (then (set_field res state -2) (ret unit)))
+      (set_field res dst_pos ds)
       (set_field res state 1)
       (ret unit)))
 

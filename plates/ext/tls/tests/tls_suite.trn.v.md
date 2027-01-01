@@ -53,3 +53,9 @@ Verifies RSA PKCS#8 private key parsing (`std/crypto/rsa_sign::parse_rsa_private
 RFC 8446 `rsa_pss_rsae_sha256` (`0x0804`) server `CertificateVerify` signing roundtrips cleanly
 against `ext/tls/verify::verify_tls_cert_verify_sig`, while rejecting tampered signatures and
 wrong client/server role contexts.
+
+### `test_wave1a_tls_verify_hardening() -> bool`
+
+Verifies Wave 1A TLS verification hardening: oversized RSA public exponents (> 32 bits) are
+rejected by `verify_tls_cert_verify_sig` and `verify_cert_signature`, and non-CA certificates in
+the trust store cannot sign child certificates.

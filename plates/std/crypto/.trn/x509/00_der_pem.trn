@@ -19,6 +19,10 @@
   (const OID_HASH_SHA384 bytes "\x60\x86\x48\x01\x65\x03\x04\x02\x02")
   (const OID_SAN bytes "\x55\x1d\x11")
   (const OID_BASIC_CONSTRAINTS bytes "\x55\x1d\x13")
+  (const OID_KEY_USAGE bytes "\x55\x1d\x0f")
+  (const OID_EXT_KEY_USAGE bytes "\x55\x1d\x25")
+  (const OID_SKI bytes "\x55\x1d\x0e")
+  (const OID_AKI bytes "\x55\x1d\x23")
   (const OID_CN bytes "\x55\x04\x03")
 
   (struct DerTlv

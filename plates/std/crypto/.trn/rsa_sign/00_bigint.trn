@@ -253,6 +253,50 @@
         (set st (add st 1)))
       (ret unit)))
 
+  ; Constant-time final Montgomery reduction: `o = (hi != 0 || t >= m) ? (t - m) : t`.
+  (fn bn30_ct_reduce_off
+    (params (mut o buf) (ref t buf) (val toff i64) (ref m buf) (val hi i64) (val k i64))
+    (eff)
+    (req (and (ge k 1) (le k MAX_CRT_LIMBS) (ge toff 0) (le toff (len t)) (le k (sub (len t) toff))
+              (le k (len o)) (le k (len m))))
+    (ret unit)
+    (body
+      (let_mut borrow 0)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i k) (ge borrow 0) (le borrow 1))) (decreases (sub k i)) (lt i k)
+        (let tv (load t (add toff i)))
+        (let mv (load m i))
+        (let d (sub (sub tv mv) borrow))
+        (let neg (select (lt d 0) 1 0))
+        (store o i (select (eq neg 1) (add d BASE30) d))
+        (set borrow neg)
+        (set i (add i 1)))
+      (let use_sub (select (or (ne hi 0) (eq borrow 0)) 1 0))
+      (let_mut j 0)
+      (while (inv (and (ge j 0) (le j k))) (decreases (sub k j)) (lt j k)
+        (store o j (select (eq use_sub 1) (load o j) (load t (add toff j))))
+        (set j (add j 1)))
+      (ret unit)))
+
+  ; Constant-time 16-entry window selection from `tbl[0..16*k)` into `dst[0..k)` using `select`.
+  (fn bn30_ct_tbl_select
+    (params (mut dst buf) (ref tbl buf) (val nib i64) (val k i64))
+    (eff)
+    (req (and (ge k 1) (le k MAX_CRT_LIMBS) (ge nib 0) (lt nib 16) (le k (len dst)) (le (mul 16 k) (len tbl))))
+    (ret unit)
+    (body
+      (do (call bn30_zero dst k))
+      (let_mut w 0)
+      (while (inv (and (ge w 0) (le w 16))) (decreases (sub 16 w)) (lt w 16)
+        (let hit (eq w nib))
+        (let base (mul w k))
+        (let_mut j 0)
+        (while (inv (and (ge j 0) (le j k))) (decreases (sub k j)) (lt j k)
+          (store dst j (select hit (load tbl (add base j)) (load dst j)))
+          (set j (add j 1)))
+        (set w (add w 1)))
+      (ret unit)))
+
   ; CIOS Montgomery multiplication: o = a * b[boff..boff+k) * 2^(-30*k) mod m using scratch `t` (len >= k + 2).
   (fn bn30_mont_mul_off
     (params (mut o buf) (ref a buf) (ref b buf) (val boff i64) (ref m buf) (val inv0 i64) (val k i64) (mut t buf))
@@ -289,9 +333,7 @@
         (store t (sub k 1) (band uend MASK30))
         (store t k (add (load t (add k 1)) (shr_u uend 30)))
         (set i (add i 1)))
-      (if (or (ne (load t k) 0) (ge (call bn30_cmp_off t 0 m k) 0))
-        (then (do (call bn30_sub_mod_off o t 0 m k)))
-        (else (do (call bn30_copy_off o 0 t 0 k))))
+      (do (call bn30_ct_reduce_off o t 0 m (load t k) k))
       (ret unit)))
 
   ; Dedicated SOS Montgomery squaring: o = a^2 * 2^(-30*k) mod m using scratch `t2` (len >= 2*k + 2).
@@ -379,12 +421,10 @@
           (set rc (shr_u up 30))
           (set p (add p 1)))
         (set ri (add ri 1)))
-      (if (or (ne (load t2 k2) 0) (ge (call bn30_cmp_off t2 k m k) 0))
-        (then (do (call bn30_sub_mod_off o t2 k m k)))
-        (else (do (call bn30_copy_off o 0 t2 k k))))
+      (do (call bn30_ct_reduce_off o t2 k m (load t2 k2) k))
       (ret unit)))
 
-  ; 4-bit windowed Montgomery modular exponentiation: o = base^exp_be mod m.
+  ; Constant-time 4-bit windowed Montgomery modular exponentiation: o = base^exp_be mod m.
   (fn bn30_mont_pow
     (params (mut o buf) (ref base buf) (ref exp_be bytes) (ref m buf) (val inv0 i64) (ref r2 buf) (val k i64))
     (eff alloc)
@@ -401,6 +441,7 @@
       (let tbl (alloc (mul 16 k)))
       (let acc (alloc k))
       (let tmp (alloc k))
+      (let win (alloc k))
       (do (call bn30_mont_mul_off acc one r2 0 m inv0 k t2))
       (do (call bn30_copy_off tbl 0 acc 0 k))
       (do (call bn30_copy_off tbl k base_m 0 k))
@@ -411,30 +452,22 @@
         (do (call bn30_mont_mul_off o base_m tbl prev_off m inv0 k t2))
         (do (call bn30_copy_off tbl cur_off o 0 k))
         (set wi (add wi 1)))
-      ; Square-and-multiply 4 bits at a time across exp_be (using dedicated squaring + zero-copy table multiply)
+      ; Fixed-iteration 4-bit windowed ladder: always performs 4 squarings, CT 16-way scan, and 1 multiply
+      ; (tbl[0] == R mod m == Montgomery 1, so multiplying on zero nibbles is an exact constant-time no-op).
       (let elen (len exp_be))
-      (let_mut started false)
       (let_mut ei 0)
       (while (inv (and (ge ei 0) (le ei elen))) (decreases (sub elen ei)) (lt ei elen)
         (let eb (load_u8 exp_be ei))
         (let_mut half 0)
         (while (inv (and (ge half 0) (le half 2))) (decreases (sub 2 half)) (lt half 2)
           (let nib (select (eq half 0) (band (shr_u eb 4) 15) (band eb 15)))
-          (if started
-            (then
-              (do (call bn30_mont_sq tmp acc m inv0 k t2))
-              (do (call bn30_mont_sq acc tmp m inv0 k t2))
-              (do (call bn30_mont_sq tmp acc m inv0 k t2))
-              (do (call bn30_mont_sq acc tmp m inv0 k t2))
-              (if (gt nib 0)
-                (then
-                  (do (call bn30_mont_mul_off o acc tbl (mul nib k) m inv0 k t2))
-                  (do (call bn30_copy_off acc 0 o 0 k)))))
-            (else
-              (if (gt nib 0)
-                (then
-                  (do (call bn30_copy_off acc 0 tbl (mul nib k) k))
-                  (set started true)))))
+          (do (call bn30_mont_sq tmp acc m inv0 k t2))
+          (do (call bn30_mont_sq acc tmp m inv0 k t2))
+          (do (call bn30_mont_sq tmp acc m inv0 k t2))
+          (do (call bn30_mont_sq acc tmp m inv0 k t2))
+          (do (call bn30_ct_tbl_select win tbl nib k))
+          (do (call bn30_mont_mul_off o acc win 0 m inv0 k t2))
+          (do (call bn30_copy_off acc 0 o 0 k))
           (set half (add half 1)))
         (set ei (add ei 1)))
       (do (call bn30_mont_mul_off o acc one 0 m inv0 k t2))
