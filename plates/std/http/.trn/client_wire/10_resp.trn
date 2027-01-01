@@ -1,6 +1,20 @@
 ; Tier 2 standard library (`std/http/client_wire`): HTTP/1.1 response head parser with
 ; normalized headers and RFC 9112 smuggling defenses.
 (module std/http/client_wire
+  (fn is_valid_resp_val
+    (params (ref head bytes) (val s i64) (val e i64))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len head))))
+    (ret bool)
+    (body
+      (let_mut i s)
+      (while (inv (and (ge i s) (le i e))) (decreases (sub e i)) (lt i e)
+        (let c (load_u8 head i))
+        (if (or (eq c 0) (eq c 10) (eq c 13) (eq c 127)) (then (ret false)))
+        (if (and (lt c 32) (ne c 9)) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
   ; Parses response header lines starting at `pos0` into `hdrs_sb`, filling
   ; `meta[0..4) = [has_cl, cl, is_chunked, conn_mode]` (`conn_mode`: 0=default, 1=keep-alive, 2=close).
   ; Returns `true` on valid headers or `false` on malformed/oversized/conflicting framing.
@@ -18,15 +32,25 @@
         (decreases (sub n pos))
         (lt pos n)
         (let nl (call cur::index_of_byte head pos n 10))
-        (let raw_e (select (ge nl 0) nl n))
-        (let le_ (select (and (gt raw_e pos) (eq (load_u8 head (sub raw_e 1)) 13)) (sub raw_e 1) raw_e))
-        (if (eq le_ pos) (then (break)))
+        (if (or (le nl pos) (ne (load_u8 head (sub nl 1)) 13)) (then (ret false)))
+        (let le_ (sub nl 1))
+        (if (eq le_ pos)
+          (then
+            (if (lt (add nl 1) n) (then (ret false)))
+            (break)))
         (if (ge lines MAX_HDR_LINES) (then (ret false)))
         (let col (call cur::index_of_byte head pos le_ 58))
         (if (le col pos) (then (ret false)))
         (let klen (sub col pos))
-        (let vs (call cur::trim_start head (add col 1) le_))
-        (let ve (call cur::trim_end head vs le_))
+        (if (not (call is_valid_resp_val head (add col 1) le_)) (then (ret false)))
+        (let_mut vs (add col 1))
+        (while (inv (and (ge vs (add col 1)) (le vs le_))) (decreases (sub le_ vs))
+          (and (lt vs le_) (or (eq (load_u8 head vs) 32) (eq (load_u8 head vs) 9)))
+          (set vs (add vs 1)))
+        (let_mut ve le_)
+        (while (inv (and (ge ve vs) (le ve le_))) (decreases (sub ve vs))
+          (and (gt ve vs) (or (eq (load_u8 head (sub ve 1)) 32) (eq (load_u8 head (sub ve 1)) 9)))
+          (set ve (sub ve 1)))
         (let vlen (sub ve vs))
         ; Emit lowercase header name + ": " + trimmed value + "\n"
         (let_mut ki pos)
@@ -51,16 +75,16 @@
             (store meta 1 cl_all)))
         (if (call slice_eq_ci head pos klen "transfer-encoding" 0 17)
           (then
-            (if (call slice_contains_ci head vs vlen "chunked")
-              (then (store meta 2 1))
-              (else (ret false)))))
+            (if (or (eq (load meta 2) 1) (not (call slice_eq_ci head vs vlen "chunked" 0 7)))
+              (then (ret false)))
+            (store meta 2 1)))
         (if (call slice_eq_ci head pos klen "connection" 0 10)
           (then
             (if (call slice_contains_ci head vs vlen "close")
               (then (store meta 3 2))
-              (elif (call slice_contains_ci head vs vlen "keep-alive") (store meta 3 1)))))
+              (elif (and (ne (load meta 3) 2) (call slice_contains_ci head vs vlen "keep-alive"))
+                (store meta 3 1)))))
         (set lines (add lines 1))
-        (if (lt nl 0) (then (break)))
         (set pos (add nl 1)))
       (ret true)))
 
@@ -73,8 +97,8 @@
       (let n (len head))
       (if (or (lt n 12) (gt n MAX_HDR_BYTES)) (then (ret (call mk_bad_resp))))
       (let nl0 (call cur::index_of_byte head 0 n 10))
-      (let raw_e0 (select (ge nl0 0) nl0 n))
-      (let le0 (select (and (gt raw_e0 0) (eq (load_u8 head (sub raw_e0 1)) 13)) (sub raw_e0 1) raw_e0))
+      (if (or (le nl0 0) (ne (load_u8 head (sub nl0 1)) 13)) (then (ret (call mk_bad_resp))))
+      (let le0 (sub nl0 1))
       ; Status line must begin with "HTTP/1.1 " or "HTTP/1.0 " followed by 3 status digits.
       (if (lt le0 12) (then (ret (call mk_bad_resp))))
       (let is_11 (call cur::slices_eq head 0 9 "HTTP/1.1 " 0 9))

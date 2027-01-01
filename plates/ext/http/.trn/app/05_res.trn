@@ -24,9 +24,13 @@
         (then
           (if (gt rlen 0) (then (copy_bytes dst dst_pos resp 0 rlen)))
           (ret (add dst_pos rlen))))
-      (if (gt dst_pos dst_start) (then (ret -1)))
+      (if (lt cfd 0) (then (ret -2)))
+      (if (gt dst_pos dst_start)
+        (then
+          (if (not (call http::write_all cfd (subslice_bytes dst dst_start (sub dst_pos dst_start))))
+            (then (ret -2)))))
       (if (not (call http::write_all cfd resp)) (then (ret -2)))
-      (ret dst_pos)))
+      (ret dst_start)))
 
   (fn emit_templated_or_write
     (params (val cfd i64) (ref prefix bytes) (ref body bytes) (val boff i64) (val blen i64)
@@ -38,7 +42,11 @@
     (body
       (let wn (call hw::write_templated_response dst dst_pos prefix body boff blen))
       (if (and (ge wn dst_pos) (le wn dst_lim)) (then (ret wn)))
-      (if (gt dst_pos dst_start) (then (ret -1)))
+      (if (lt cfd 0) (then (ret -2)))
+      (if (gt dst_pos dst_start)
+        (then
+          (if (not (call http::write_all cfd (subslice_bytes dst dst_start (sub dst_pos dst_start))))
+            (then (ret -2)))))
       (let hb (call sb::str_buf_new 192))
       (do (call sb::str_buf_push_bytes hb prefix))
       (do (call sb::str_buf_push_i64 hb blen))
@@ -46,7 +54,7 @@
       (let hlen (get hb count))
       (if (or (lt hlen 0) (gt hlen (len (get hb data)))) (then (ret -2)))
       (if (not (call http::writev_all cfd (get hb data) 0 hlen body boff blen)) (then (ret -2)))
-      (ret dst_pos)))
+      (ret dst_start)))
 
   (fn record_write_result
     (params (mut res Response) (val wr i64))
@@ -105,8 +113,10 @@
     (eff)
     (ret i64)
     (body
+      (let cfd (get res cfd))
+      (if (lt cfd 0) (then (set_field res state -2) (ret -1)))
       (set_field res state 2)
-      (ret (get res cfd))))
+      (ret cfd)))
 
   (fn res_slot
     (params (ref res Response))
@@ -368,109 +378,5 @@
     (body
       (let wire (call hw::format_http_response_dated env (get res keep_alive) "" (get res date_hdr)))
       (do (call res_write_static res wire))
-      (ret unit)))
-
-  (fn is_safe_rel_path
-    (params (ref rel bytes))
-    (eff)
-    (ret bool)
-    (body
-      (let n (len rel))
-      (if (or (eq n 0) (gt n 512) (eq (load_u8 rel 0) 47)) (then (ret false)))
-      (let_mut i 0)
-      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
-        (let c (load_u8 rel i))
-        (if (or (eq c 0) (eq c 92)) (then (ret false)))
-        (if (and (eq c 46) (lt (add i 1) n) (eq (load_u8 rel (add i 1)) 46)) (then (ret false)))
-        (set i (add i 1)))
-      (ret true)))
-
-  (fn guess_mime
-    (params (ref rel bytes))
-    (eff)
-    (ret bytes)
-    (body
-      (let n (len rel))
-      (if (and (ge n 5) (call cur::slices_eq rel (sub n 5) 5 ".html" 0 5)) (then (ret "text/html; charset=utf-8")))
-      (if (and (ge n 4) (call cur::slices_eq rel (sub n 4) 4 ".css" 0 4)) (then (ret "text/css; charset=utf-8")))
-      (if (and (ge n 3) (call cur::slices_eq rel (sub n 3) 3 ".js" 0 3)) (then (ret "application/javascript; charset=utf-8")))
-      (if (and (ge n 5) (call cur::slices_eq rel (sub n 5) 5 ".json" 0 5)) (then (ret "application/json")))
-      (if (and (ge n 4) (call cur::slices_eq rel (sub n 4) 4 ".svg" 0 4)) (then (ret "image/svg+xml")))
-      (if (and (ge n 4) (call cur::slices_eq rel (sub n 4) 4 ".png" 0 4)) (then (ret "image/png")))
-      (if (and (ge n 4) (call cur::slices_eq rel (sub n 4) 4 ".txt" 0 4)) (then (ret "text/plain; charset=utf-8")))
-      (ret "application/octet-stream")))
-
-  (fn res_static_file
-    (params (mut res Response) (ref req Request) (ref static_dir bytes) (ref rel_path bytes))
-    (eff alloc fs net)
-    (ret unit)
-    (body
-      (if (not (call is_safe_rel_path rel_path))
-        (then (do (call res_empty res 400)) (ret unit)))
-      (let pb (call sb::str_buf_new 256))
-      (do (call sb::str_buf_push_bytes pb static_dir))
-      (do (call sb::str_buf_push_u8 pb 47))
-      (do (call sb::str_buf_push_bytes pb rel_path))
-      (let full (call sb::str_buf_finish pb))
-      (let_mut chosen (alloc_bytes 0))
-      (let_mut enc "")
-      (let_mut found false)
-      (if (call req_accepts_encoding req "br")
-        (then
-          (let pbr (call sb::str_buf_new 256))
-          (do (call sb::str_buf_push_bytes pbr full))
-          (do (call sb::str_buf_push_bytes pbr ".br"))
-          (let brp (call sb::str_buf_finish pbr))
-          (if (call fsf::exists brp) (then (set chosen brp) (set enc "br") (set found true)))))
-      (if (and (not found) (call req_accepts_encoding req "gzip"))
-        (then
-          (let pgz (call sb::str_buf_new 256))
-          (do (call sb::str_buf_push_bytes pgz full))
-          (do (call sb::str_buf_push_bytes pgz ".gz"))
-          (let gzp (call sb::str_buf_finish pgz))
-          (if (call fsf::exists gzp) (then (set chosen gzp) (set enc "gzip") (set found true)))))
-      (if (not found)
-        (then
-          (if (not (call fsf::exists full)) (then (do (call res_empty res 404)) (ret unit)))
-          (set chosen full)))
-      (let fd (call fsd::open_direct chosen 8))
-      (if (lt fd 0) (then (do (call res_empty res 404)) (ret unit)))
-      (let fsize (call xsrv::file_size_fd fd))
-      (let hp (call sb::str_buf_new 256))
-      (do (call sb::str_buf_push_bytes hp "HTTP/1.1 200 OK\r\nContent-Type: "))
-      (do (call sb::str_buf_push_bytes hp (call guess_mime rel_path)))
-      (if (gt (len enc) 0)
-        (then
-          (do (call sb::str_buf_push_bytes hp "\r\nContent-Encoding: "))
-          (do (call sb::str_buf_push_bytes hp enc))))
-      (let dh_st (get res date_hdr))
-      (if (eq (len dh_st) 29)
-        (then
-          (do (call sb::str_buf_push_bytes hp "\r\nDate: "))
-          (do (call sb::str_buf_push_bytes hp dh_st))))
-      (if (get res keep_alive)
-        (then (do (call sb::str_buf_push_bytes hp "\r\nVary: Accept-Encoding\r\nConnection: keep-alive\r\nContent-Length: ")))
-        (else (do (call sb::str_buf_push_bytes hp "\r\nVary: Accept-Encoding\r\nConnection: close\r\nContent-Length: "))))
-      (if (le fsize 16384)
-        (then
-          (let data (select (gt fsize 0) (call fsd::pread fd 0 fsize) (alloc_bytes 0)))
-          (let _cl1 (call fsd::close_fd fd))
-          (do (call res_write_prefixed_slice res (call sb::str_buf_as_bytes hp) data 0 (len data)))
-          (ret unit)))
-      (let ds (get res dst_start))
-      (let dp (get res dst_pos))
-      (if (gt dp ds)
-        (then
-          (let _cl2 (call fsd::close_fd fd))
-          (set_field res state -1)
-          (ret unit)))
-      (do (call sb::str_buf_push_i64 hp fsize))
-      (do (call sb::str_buf_push_bytes hp "\r\n\r\n"))
-      (let ok_h (call http::write_all (get res cfd) (call sb::str_buf_as_bytes hp)))
-      (let ok_b (select ok_h (call xsrv::sendfile_all (get res cfd) fd 0 fsize) false))
-      (let _cl3 (call fsd::close_fd fd))
-      (if ok_b
-        (then (set_field res state 1))
-        (else (set_field res state -2)))
       (ret unit)))
 )

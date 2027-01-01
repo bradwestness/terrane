@@ -36,7 +36,7 @@
       (ret unit)))
 
   (fn dispatch_with_retry
-    (params (mut pool xsrv::ConnPool) (val slot i64) (val cfd i64) (val is_u bool)
+    (params (mut pool xsrv::ConnPool) (val slot i64) (val safe_cfd i64) (val is_u bool)
             (ref src_buf bytes) (val handler AppHandler) (mut wb WorkerBuffers) (mut dst_buf bytes))
     (eff alloc async clock fs io net rng)
     (req (and (ge slot 0) (le slot 16384)))
@@ -47,21 +47,10 @@
       (let out_pos (load (get wb tx_st) 1))
       (let out_lim (load (get wb tx_st) 2))
       (if (or (lt out_start 0) (lt out_pos out_start) (gt out_pos out_lim) (gt out_lim (len dst_buf))) (then (ret -2)))
-      (let_mut nxt (call dispatch_scoped_request cfd src_buf handler wb dst_buf))
+      ; Dispatch handler strictly once (never double-execute side effects on buffer overflow)
+      (let nxt (call dispatch_scoped_request safe_cfd src_buf handler wb dst_buf))
       (if (or (eq nxt -3) (eq nxt -4)) (then (ret nxt)))
-      (if (and (eq nxt -1) (not is_u) (gt out_pos out_start))
-        (then
-          (let st_n (sub out_pos out_start))
-          (if (gt st_n (len dst_buf)) (then (ret -2)))
-          (if (not (call xsrv::pool_queue_out_slice pool slot dst_buf 0 st_n)) (then (ret -2)))
-          (if (lt (len (get wb tx_st)) 7) (then (ret -2)))
-          (store (get wb tx_st) 3 1)
-          (store (get wb tx_st) 1 out_start)
-          (set nxt (call dispatch_scoped_request cfd src_buf handler wb dst_buf))
-          (if (or (lt nxt out_start) (gt nxt out_lim)) (then (ret -2)))
-          (ret nxt)))
-      (if (and (eq nxt -1) is_u (gt out_pos out_start)) (then (ret -1)))
-      (if (or (lt nxt out_pos) (gt nxt out_lim)) (then (ret -2)))
+      (if (or (lt nxt out_start) (gt nxt out_lim)) (then (ret -2)))
       (ret nxt)))
 
   (fn handle_slot_large_req
@@ -90,7 +79,7 @@
     (params (val cfd i64) (val used i64) (ref date_hdr bytes) (mut dst_buf bytes) (val out_start i64) (val out_pos i64) (val out_lim i64))
     (eff alloc net)
     (req (and (ge out_start 0) (le out_start out_pos) (le out_pos out_lim) (le out_lim (len dst_buf))))
-    (ens (and (ge result out_pos) (le result out_lim)))
+    (ens (and (ge result out_start) (le result out_lim)))
     (ret i64)
     (body
       (let_mut out_r out_pos)
@@ -99,7 +88,7 @@
         (if (and (le used -400) (ge used -599)) (then (set code (sub 0 used))))
         (let err_r (call hw::format_http_response_dated (call hs::response code "text/plain" "") false "" date_hdr))
         (let er_n (call emit_or_write_raw cfd err_r dst_buf out_start out_pos out_lim))
-        (if (and (ge er_n out_pos) (le er_n out_lim)) (then (set out_r er_n))))
+        (if (and (ge er_n out_start) (le er_n out_lim)) (then (set out_r er_n))))
       (ret out_r)))
 
   ; Runs the pipelined parse-and-dispatch loop over `src_buf[src_base..src_base+cur_len)`,
@@ -130,6 +119,9 @@
              (and (lt pos cur_len) (lt g 256) (not close_after) (not stop_loop))
         (if (or (gt src_base (len src_buf)) (gt cur_len (sub (len src_buf) src_base)) (gt out_lim (len dst_buf))
                 (lt (len (get wb sp)) 8) (lt (len (get wb tx_st)) 9)) (then (break)))
+        ; If prior pipelined responses filled most of the buffer, commit/flush them before parsing the next request
+        (if (and (gt out_pos out_start) (lt (sub out_lim out_pos) 8192)) (then (break)))
+        (let safe_cfd (select (or is_u out_pending) -1 cfd))
         (let s0 (add src_base pos))
         (let e0 (add src_base cur_len))
         (if (or (lt s0 0) (gt s0 e0) (gt e0 (len src_buf))) (then (break)))
@@ -137,11 +129,11 @@
         (if (eq used 0) (then (break)))
         (if (eq used -100)
           (then
-            (let r100 (call emit_or_write_raw cfd "HTTP/1.1 100 Continue\r\n\r\n" dst_buf out_start out_pos out_lim))
-            (if (and (ge r100 out_pos) (le r100 out_lim)) (then (set out_pos r100)))
+            (let r100 (call emit_or_write_raw safe_cfd "HTTP/1.1 100 Continue\r\n\r\n" dst_buf out_start out_pos out_lim))
+            (if (and (ge r100 out_start) (le r100 out_lim)) (then (set out_pos r100)))
             (set stop_loop true))
           (elif (lt used 0)
-            (set out_pos (call emit_parse_err_resp cfd used (get wb date_hdr) dst_buf out_start out_pos out_lim))
+            (set out_pos (call emit_parse_err_resp safe_cfd used (get wb date_hdr) dst_buf out_start out_pos out_lim))
             (set close_after true)
             (set pos cur_len))
           (else
@@ -156,14 +148,14 @@
             (store (get wb tx_st) 6 (select ka 1 0))
             (store (get wb tx_st) 7 slot)
             (store (get wb tx_st) 8 (call xsrv::pool_slot_token pool slot))
-            (let nxt (call dispatch_with_retry pool slot cfd is_u src_buf handler wb dst_buf))
+            (let nxt (call dispatch_with_retry pool slot safe_cfd is_u src_buf handler wb dst_buf))
             (if (and (ge (len (get wb tx_st)) 4) (ne (load (get wb tx_st) 3) 0)) (then (set out_pending true)))
             (if (eq nxt -3)
               (then (set hijacked true) (set pos (add pos used)) (set stop_loop true))
               (elif (eq nxt -4)
                 (set pos (add pos used)))
               (elif (or (lt nxt out_start) (gt nxt out_lim))
-                (set close_after (or close_after (ne nxt -1))) (set stop_loop true))
+                (set close_after true) (set stop_loop true))
               (else (set out_pos nxt) (set pos (add pos used)) (set close_after (or close_after (not ka)))))))
         (set g (add g 1)))
       (if (ge (len (get wb meta)) 6)

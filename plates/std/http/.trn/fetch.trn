@@ -96,6 +96,65 @@
           (set_field conn fd -1)))
       (ret unit)))
 
+  ; Incrementally scans chunked framing from `st[0]` without re-decoding prior chunks (O(N) total).
+  (fn scan_chunked_resp_inc
+    (params (ref raw bytes) (val n i64) (mut st buf))
+    (eff)
+    (req (and (ge n 0) (le n (len raw)) (ge (len st) 3)))
+    (ret i64)
+    (body
+      (let_mut pos (load st 0))
+      (let_mut tot (load st 1))
+      (let_mut chunks (load st 2))
+      (if (or (lt pos 0) (gt pos n) (lt tot 0) (gt tot MAX_BODY_BYTES) (lt chunks 0) (gt chunks 4096)) (then (ret -400)))
+      (while (inv (and (ge pos 0) (le pos n) (ge tot 0) (le tot MAX_BODY_BYTES) (ge chunks 0) (le chunks 4096)))
+        (decreases (sub 4096 chunks))
+        (and (lt pos n) (lt chunks 4096))
+        (let nl (call cur::index_of_byte raw pos n 10))
+        (if (lt nl 0) (then (store st 0 pos) (store st 1 tot) (store st 2 chunks) (ret 0)))
+        (if (or (eq nl pos) (ne (load_u8 raw (sub nl 1)) 13)) (then (ret -400)))
+        (let end_hdr (sub nl 1))
+        (let semi (call cur::index_of_byte raw pos end_hdr 59))
+        (let_mut en (select (ge semi 0) semi end_hdr))
+        (if (or (ge pos en) (eq (load_u8 raw pos) 32) (eq (load_u8 raw pos) 9)) (then (ret -400)))
+        (if (ge semi 0)
+          (then
+            (while (inv (and (ge en pos) (le en end_hdr))) (decreases (sub en pos))
+              (and (gt en pos) (or (eq (load_u8 raw (sub en 1)) 32) (eq (load_u8 raw (sub en 1)) 9)))
+              (set en (sub en 1)))))
+        (if (ge pos en) (then (ret -400)))
+        (let_mut csz 0)
+        (let_mut ci pos)
+        (while (inv (and (ge ci pos) (le ci en) (ge csz 0) (le csz MAX_BODY_BYTES))) (decreases (sub en ci)) (lt ci en)
+          (let ch (load_u8 raw ci))
+          (let d (select (and (ge ch 48) (le ch 57)) (sub ch 48)
+                   (select (and (ge ch 65) (le ch 70)) (sub ch 55)
+                     (select (and (ge ch 97) (le ch 102)) (sub ch 87) -1))))
+          (if (lt d 0) (then (ret -400)))
+          (let nxt (add (mul csz 16) d))
+          (if (gt nxt MAX_BODY_BYTES) (then (ret -413)))
+          (set csz nxt)
+          (set ci (add ci 1)))
+        (let data_s (add nl 1))
+        (if (eq csz 0)
+          (then
+            (let tail_rc (call hw::scan_chunked_body_range raw pos n))
+            (if (lt tail_rc 0) (then (ret tail_rc)))
+            (if (eq tail_rc 0) (then (store st 0 pos) (store st 1 tot) (store st 2 chunks) (ret 0)))
+            (ret (add pos tail_rc))))
+        (if (gt (add tot csz) MAX_BODY_BYTES) (then (ret -413)))
+        (if (gt (add csz 2) (sub n data_s))
+          (then (store st 0 pos) (store st 1 tot) (store st 2 chunks) (ret 0)))
+        (let cr_pos (add data_s csz))
+        (if (or (ne (load_u8 raw cr_pos) 13) (ne (load_u8 raw (add cr_pos 1)) 10)) (then (ret -400)))
+        (set tot (add tot csz))
+        (set pos (add cr_pos 2))
+        (set chunks (add chunks 1)))
+      (store st 0 pos)
+      (store st 1 tot)
+      (store st 2 chunks)
+      (ret (select (ge chunks 4096) -413 0))))
+
   ; Reads a `Transfer-Encoding: chunked` response body from `conn` starting with `initial`.
   (fn read_chunked_resp
     (params (mut conn HttpConn) (ref rh cw::ParsedResponseHead) (ref initial bytes) (val want_ka bool))
@@ -104,6 +163,7 @@
     (body
       (let bsb (call sb::str_buf_new 1024))
       (if (gt (len initial) 0) (then (do (call sb::str_buf_push_bytes bsb initial))))
+      (let st (alloc 3))
       (let cons_b (alloc 1))
       (let_mut it 0)
       (while
@@ -111,10 +171,12 @@
         (decreases (sub MAX_BODY_READS it))
         (lt it MAX_BODY_READS)
         (let cur_b (call sb::str_buf_as_bytes bsb))
-        (let dec (call hw::decode_chunked_body cur_b cons_b))
-        (let used (load cons_b 0))
-        (if (ge used 0)
+        (let sc (call scan_chunked_resp_inc cur_b (len cur_b) st))
+        (if (gt sc 0)
           (then
+            (let dec (call hw::decode_chunked_body cur_b cons_b))
+            (let used (load cons_b 0))
+            (if (lt used 0) (then (do (call conn_close conn)) (ret (call mk_err_resp))))
             (let clen (len cur_b))
             (let rem (select (le used clen) (sub clen used) 0))
             (let left (alloc_bytes rem))
@@ -122,7 +184,7 @@
             (set_field conn leftover left)
             (if (or (not want_ka) (not (get rh keep_alive))) (then (do (call conn_close conn))))
             (ret (new HttpResponse true (get rh status) (get rh headers) dec))))
-        (if (eq used -2)
+        (if (lt sc 0)
           (then (do (call conn_close conn)) (ret (call mk_err_resp))))
         (if (gt (get bsb count) (add MAX_BODY_BYTES 65536))
           (then (do (call conn_close conn)) (ret (call mk_err_resp))))
@@ -310,6 +372,23 @@
     (ret HttpResponse)
     (body (ret (call request_once_timeout method url extra_headers body 5000 15000))))
 
+  (fn host_eq_ci
+    (params (ref a bytes) (ref b bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len a))
+      (if (ne n (len b)) (then (ret false)))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let ca (load_u8 a i))
+        (let cb (load_u8 b i))
+        (let la (select (and (ge ca 65) (le ca 90)) (add ca 32) ca))
+        (let lb (select (and (ge cb 65) (le cb 90)) (add cb 32) cb))
+        (if (ne la lb) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
   (fn same_origin
     (params (ref a cw::ParsedUrl) (ref b cw::ParsedUrl))
     (eff)
@@ -317,7 +396,7 @@
     (body
       (ret (and (eq (get a is_https) (get b is_https))
                 (eq (get a port) (get b port))
-                (call cur::bytes_eq (get a host) (get b host))))))
+                (call host_eq_ci (get a host) (get b host))))))
 
   (fn request_timeout
     (params (ref method bytes) (ref url bytes) (ref extra_headers bytes) (ref body bytes)
@@ -344,8 +423,14 @@
         (let p_old (call cw::parse_url cur_u))
         (let p_new (call cw::parse_url next_u))
         (if (not (get p_new ok)) (then (ret resp)))
-        (if (not (call same_origin p_old p_new)) (then (set cur_h (alloc_bytes 0))))
+        ; Block HTTPS -> HTTP protocol downgrade on redirects
+        (if (and (get p_old is_https) (not (get p_new is_https))) (then (ret resp)))
         (let st (get resp status))
+        (if (not (call same_origin p_old p_new))
+          (then
+            (set cur_h (alloc_bytes 0))
+            ; Do not leak request body cross-origin on 307/308 redirects
+            (if (and (or (eq st 307) (eq st 308)) (gt (len cur_b) 0)) (then (ret resp)))))
         (if (or (eq st 301) (eq st 302) (eq st 303))
           (then
             (if (not (call is_head_method cur_m))

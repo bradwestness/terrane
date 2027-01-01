@@ -24,9 +24,14 @@
     (body
       (let semi (call cur::index_of_byte raw s e 59))
       (let end0 (select (ge semi 0) semi e))
-      ; RFC 9112 §7.1: no leading whitespace before chunk-size; optional BWS only before `;`
+      ; RFC 9112 §7.1: no leading whitespace before chunk-size; optional BWS (SP/HTAB only, never bare CR) before `;`
       (if (or (ge s end0) (eq (load_u8 raw s) 32) (eq (load_u8 raw s) 9)) (then (ret -1)))
-      (let en (select (ge semi 0) (call cur::trim_end raw s end0) end0))
+      (let_mut en end0)
+      (if (ge semi 0)
+        (then
+          (while (inv (and (ge en s) (le en end0))) (decreases (sub en s))
+            (and (gt en s) (or (eq (load_u8 raw (sub en 1)) 32) (eq (load_u8 raw (sub en 1)) 9)))
+            (set en (sub en 1)))))
       (if (ge s en) (then (ret -1)))
       (if (ge semi 0)
         (then
@@ -196,6 +201,33 @@
         (case 505 (ret "HTTP Version Not Supported"))
         (default (ret "OK")))))
 
+  (fn is_safe_out_val_slice
+    (params (ref b bytes) (val off i64) (val slen i64))
+    (eff)
+    (req (and (ge off 0) (ge slen 0) (le off (len b)) (le slen (sub (len b) off))))
+    (ret bool)
+    (body
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i slen))) (decreases (sub slen i)) (lt i slen)
+        (let c (load_u8 b (add off i)))
+        (if (or (eq c 0) (eq c 10) (eq c 13) (eq c 127)) (then (ret false)))
+        (if (and (lt c 32) (ne c 9)) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  (fn is_safe_out_name_slice
+    (params (ref b bytes) (val off i64) (val slen i64))
+    (eff)
+    (req (and (ge off 0) (ge slen 0) (le off (len b)) (le slen (sub (len b) off))))
+    (ret bool)
+    (body
+      (if (or (eq slen 0) (gt slen 128)) (then (ret false)))
+      (if (not (call is_valid_token b off (add off slen))) (then (ret false)))
+      (if (call slices_eq_ci b off slen "content-length" 0 14) (then (ret false)))
+      (if (call slices_eq_ci b off slen "transfer-encoding" 0 17) (then (ret false)))
+      (if (call slices_eq_ci b off slen "connection" 0 10) (then (ret false)))
+      (ret true)))
+
   ; Appends any validated custom trailer headers from a `std/http/server` envelope starting at `off`.
   (fn push_envelope_trailer_headers
     (params (mut out sb::StrBuf) (ref env bytes) (val off i64))
@@ -225,7 +257,7 @@
         (if (gt vl (sub n pos)) (then (break)))
         (let vs pos)
         (set pos (add pos vl))
-        (if (gt nl 0)
+        (if (and (call is_safe_out_name_slice env ns nl) (call is_safe_out_val_slice env vs vl))
           (then
             (do (call sb::str_buf_push_slice out env ns nl))
             (do (call sb::str_buf_push_bytes out ": "))
@@ -266,7 +298,7 @@
       (do (call sb::str_buf_push_u8 out 32))
       (do (call sb::str_buf_push_bytes out (call status_reason status)))
       (do (call sb::str_buf_push_bytes out "\r\n"))
-      (if (and valid (gt ct_len 0))
+      (if (and valid (gt ct_len 0) (call is_safe_out_val_slice env 4 ct_len))
         (then
           (do (call sb::str_buf_push_bytes out "Content-Type: "))
           (do (call sb::str_buf_push_slice out env 4 ct_len))
@@ -276,12 +308,12 @@
           (do (call sb::str_buf_push_bytes out "Content-Length: "))
           (do (call sb::str_buf_push_i64 out (select valid body_len 0)))
           (do (call sb::str_buf_push_bytes out "\r\n"))))
-      (if (gt (len server_name) 0)
+      (if (and (gt (len server_name) 0) (call is_safe_out_val_slice server_name 0 (len server_name)))
         (then
           (do (call sb::str_buf_push_bytes out "Server: "))
           (do (call sb::str_buf_push_bytes out server_name))
           (do (call sb::str_buf_push_bytes out "\r\n"))))
-      (if (gt (len date_hdr) 0)
+      (if (and (gt (len date_hdr) 0) (call is_safe_out_val_slice date_hdr 0 (len date_hdr)))
         (then
           (do (call sb::str_buf_push_bytes out "Date: "))
           (do (call sb::str_buf_push_bytes out date_hdr))
@@ -333,14 +365,16 @@
           (do (call sb::str_buf_push_u8 out 32))
           (do (call sb::str_buf_push_bytes out (call status_reason st)))
           (do (call sb::str_buf_push_bytes out "\r\nContent-Type: "))))
-      (do (call sb::str_buf_push_bytes out content_type))
+      (if (and (gt (len content_type) 0) (call is_safe_out_val_slice content_type 0 (len content_type)))
+        (then (do (call sb::str_buf_push_bytes out content_type)))
+        (else (do (call sb::str_buf_push_bytes out "application/octet-stream"))))
       (do (call sb::str_buf_push_bytes out "\r\nContent-Length: "))
       (do (call sb::str_buf_push_i64 out body_len))
-      (if (gt (len server_name) 0)
+      (if (and (gt (len server_name) 0) (call is_safe_out_val_slice server_name 0 (len server_name)))
         (then
           (do (call sb::str_buf_push_bytes out "\r\nServer: "))
           (do (call sb::str_buf_push_bytes out server_name))))
-      (if (gt (len date_hdr) 0)
+      (if (and (gt (len date_hdr) 0) (call is_safe_out_val_slice date_hdr 0 (len date_hdr)))
         (then
           (do (call sb::str_buf_push_bytes out "\r\nDate: "))
           (do (call sb::str_buf_push_bytes out date_hdr))))
@@ -459,7 +493,7 @@
       (do (call sb::str_buf_push_u8 out 32))
       (do (call sb::str_buf_push_bytes out (call status_reason st)))
       (do (call sb::str_buf_push_bytes out "\r\n"))
-      (if (and (gt (len content_type) 0) (le (len content_type) 256))
+      (if (and (gt (len content_type) 0) (le (len content_type) 256) (call is_safe_out_val_slice content_type 0 (len content_type)))
         (then
           (do (call sb::str_buf_push_bytes out "Content-Type: "))
           (do (call sb::str_buf_push_bytes out content_type))
@@ -497,12 +531,14 @@
           (do (call sb::str_buf_push_u8 out 32))
           (do (call sb::str_buf_push_bytes out (call status_reason st)))
           (do (call sb::str_buf_push_bytes out "\r\nContent-Type: "))))
-      (do (call sb::str_buf_push_bytes out content_type))
-      (if (gt (len server_name) 0)
+      (if (and (gt (len content_type) 0) (call is_safe_out_val_slice content_type 0 (len content_type)))
+        (then (do (call sb::str_buf_push_bytes out content_type)))
+        (else (do (call sb::str_buf_push_bytes out "application/octet-stream"))))
+      (if (and (gt (len server_name) 0) (call is_safe_out_val_slice server_name 0 (len server_name)))
         (then
           (do (call sb::str_buf_push_bytes out "\r\nServer: "))
           (do (call sb::str_buf_push_bytes out server_name))))
-      (if (eq (len date_hdr) 29)
+      (if (and (eq (len date_hdr) 29) (call is_safe_out_val_slice date_hdr 0 29))
         (then
           (do (call sb::str_buf_push_bytes out "\r\nDate: "))
           (store out_date_off 0 (get out count))

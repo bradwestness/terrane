@@ -25,7 +25,8 @@
     (ret bytes)
     (body
       (let st (select (and (ge status 100) (le status 599)) status STATUS_INTERNAL_ERROR))
-      (let ct_raw (len content_type))
+      (let ct_ok (call is_valid_header_value content_type))
+      (let ct_raw (select ct_ok (len content_type) 0))
       (let ct_len (select (le ct_raw 256) ct_raw 256))
       (let body_raw (len body))
       (let body_len (select (le body_raw 4194304) body_raw 4194304))
@@ -479,7 +480,8 @@
     (ret bytes)
     (body
       (let st (select (and (ge status 100) (le status 599)) status STATUS_INTERNAL_ERROR))
-      (let ct_raw (len content_type))
+      (let ct_ok (call is_valid_header_value content_type))
+      (let ct_raw (select ct_ok (len content_type) 0))
       (let ct_len (select (le ct_raw 256) ct_raw 256))
       (let body_raw (len body))
       (let body_len (select (le body_raw 4194304) body_raw 4194304))

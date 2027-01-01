@@ -205,8 +205,12 @@
         (if (and (gt lp pos) (eq (load_u8 hdrs (sub lp 1)) 13)) (then (set lp (sub lp 1))))
         (if (gt lp pos)
           (then
-            (do (call sb::str_buf_push_slice b hdrs pos (sub lp pos)))
-            (do (call sb::str_buf_push_bytes b "\r\n"))))
+            (let col (call cur::index_of_byte hdrs pos lp 58))
+            (if (and (gt col pos) (not (call is_h2_forbidden_hdr hdrs pos (sub col pos)))
+                     (not (and (gt (len auth) 0) (call slice_eq_ci_lower hdrs pos (sub col pos) "host"))))
+              (then
+                (do (call sb::str_buf_push_slice b hdrs pos (sub lp pos)))
+                (do (call sb::str_buf_push_bytes b "\r\n"))))))
         (if (lt nl 0) (then (break)))
         (set pos (add nl 1)))
       (let body (get hreq body))

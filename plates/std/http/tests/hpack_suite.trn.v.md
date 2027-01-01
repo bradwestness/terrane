@@ -30,3 +30,7 @@ Verifies RFC 7541 Appendix C.4.1/C.4.2 multi-request Huffman + dynamic table dec
 ### `test_hpack_encode_decode_roundtrip() -> bool`
 
 Verifies static+dynamic HPACK encode/decode roundtrips and dynamic table compression gain.
+
+### `test_wave1c_hpack_hardening() -> bool`
+
+Verifies Wave 1C HPACK security hardening: rejects embedded LF/CR/NUL in decoded values, uppercase header names, unknown pseudo-headers, and overflowing 35-bit HPACK integer prefixes.

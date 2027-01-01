@@ -46,4 +46,23 @@
                       (call cur::bytes_eq (call hc::cookie_jar_get j2 "theme") "dark")
                       (call cur::bytes_eq (call hc::cookie_jar_header j2) "sid=rotated999; theme=dark")))
       (ret (and ok_u ok_mp ok_cj))))
+
+  (fn test_wave1c_mw_and_multipart_hardening
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      ; 1. X-Forwarded-For must use rightmost trusted proxy hop (prevents client-forged leftmost spoof)
+      (let k1 (call mw::extract_rate_limit_key "x-forwarded-for: 1.1.1.1, 2.2.2.2\n" "127.0.0.1" true))
+      (if (not (call cur::bytes_eq k1 "2.2.2.2")) (then (ret false)))
+      ; 2. CRLF in CORS origin must be sanitized to fallback "*"
+      (let m0 (call mw::server_mw_with_cors (call mw::server_mw_new 0) "https://evil.test\r\nSet-Cookie: a=1"))
+      (if (not (call cur::bytes_eq (get m0 cors_origin) "*")) (then (ret false)))
+      ; 3. MultipartForm must rotate boundary when field value embeds default boundary
+      (let mf0 (call hc::multipart_new ""))
+      (let mf1 (call hc::multipart_add_field mf0 "a" "hello"))
+      (let mf2 (call hc::multipart_add_field mf1 "evil" "\r\n------TerraneBoundary7MA4YWxk\r\nContent-Disposition: form-data; name=\"admin\"\r\n\r\ntrue"))
+      (if (call cur::bytes_eq (get mf2 boundary) "----TerraneBoundary7MA4YWxk") (then (ret false)))
+      (let fin (call hc::multipart_finish mf2))
+      (ret (call tstr::contains fin (get mf2 boundary)))))
 )

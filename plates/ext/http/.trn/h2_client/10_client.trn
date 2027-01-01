@@ -166,6 +166,7 @@
           (if (or (ne ft 9) (ne sid (get hc cont_sid))) (then (ret false)))
           (let cb (get hc cont_buf))
           (if (or (lt (get cb count) 0) (gt (get cb count) (len (get cb data)))) (then (ret false)))
+          (if (or (gt (get cb count) 65536) (gt (len pl) (sub 65536 (get cb count)))) (then (ret false)))
           (if (gt (len pl) 0) (then (do (call sb::str_buf_push_bytes cb pl))))
           (if (ne (band fl 4) 0)
             (then
@@ -177,6 +178,7 @@
               (set_field hc cont_buf (call sb::str_buf_new 64))
               (ret (call deliver_header_block hc csid cend full))))
           (ret true)))
+      (if (eq ft 9) (then (ret false)))
       (if (eq ft 0) (then (ret (call handle_data_frame hc sid fl pl wire_len))))
       (if (eq ft 1)
         (then
@@ -184,6 +186,7 @@
           (if (ne (band fl 4) 0)
             (then (ret (call deliver_header_block hc sid end_s pl)))
             (else
+              (if (gt (len pl) 65536) (then (ret false)))
               (let cb (call sb::str_buf_new 256))
               (do (call sb::str_buf_push_bytes cb pl))
               (set_field hc cont_sid sid)

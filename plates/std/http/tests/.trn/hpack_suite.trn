@@ -81,4 +81,20 @@
       (if (not (call cur::bytes_eq (get r1 headers) req_h)) (then (ret false)))
       (if (not (call cur::bytes_eq (get r2 headers) req_h)) (then (ret false)))
       (ret true)))
+
+  (fn test_wave1c_hpack_hardening
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let tbl (call hp::hpack_table_new 4096))
+      ; 1. Embedded LF in literal header value (static name ref :path = idx 4 -> 0x04, val "/a\n:method: POST")
+      (if (get (call hp::hpack_decode tbl "\x04\x10/a\n:method: POST") ok) (then (ret false)))
+      ; 2. Uppercase header name ("X-Bad": "1") must be rejected per RFC 9113 §8.2.1
+      (if (get (call hp::hpack_decode tbl "\x00\x05X-Bad\x011") ok) (then (ret false)))
+      ; 3. Unknown pseudo-header (":evil": "1") must be rejected
+      (if (get (call hp::hpack_decode tbl "\x00\x05:evil\x011") ok) (then (ret false)))
+      ; 4. Overflowing 35-bit HPACK integer (indexed header 0xff 0x80 0x80 0x80 0x80 0x7f) must be rejected
+      (if (get (call hp::hpack_decode tbl "\xff\x80\x80\x80\x80\x7f") ok) (then (ret false)))
+      (ret true)))
 )

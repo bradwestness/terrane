@@ -44,3 +44,7 @@ Deterministically fuzzes `parse_request_span_at` (fast parser) against `parse_re
 ### `test_response_templates() -> bool`
 
 Verifies pre-rendered static response templates (`build_static_response`, `build_response_prefix`, `update_template_date`, and `write_templated_response`) produce byte-identical HTTP/1.1 responses to `push_fast_response` before and after in-place Date updates.
+
+### `test_wave1c_http11_hardening() -> bool`
+
+Verifies Wave 1C HTTP/1.1 security hardening: strict CRLF request parsing (rejecting bare LF smuggling), bare CR rejection before `;` chunk extensions, CRLF response-splitting prevention in response formatters & `std/http/server::response`, and header lookup beyond 64 headers (`find_header_slice` up to 128 headers).

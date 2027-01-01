@@ -19,7 +19,7 @@
       (if (lt nl0 0) (then (ret -1)))
       (let_mut pos (add nl0 1))
       (let_mut g 0)
-      (while (inv (and (ge pos head_s) (le pos head_e) (ge g 0) (le g 64))) (decreases (sub 64 g)) (and (lt pos head_e) (lt g 64))
+      (while (inv (and (ge pos head_s) (le pos head_e) (ge g 0) (le g 128))) (decreases (sub 128 g)) (and (lt pos head_e) (lt g 128))
         (let nl (call cur::index_of_byte raw pos head_e 10))
         (let le0 (select (ge nl 0) nl head_e))
         (let le (select (and (gt le0 pos) (eq (load_u8 raw (sub le0 1)) 13)) (sub le0 1) le0))
