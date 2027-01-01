@@ -123,6 +123,9 @@
       (if (or (ne (call jp::value_kind hdr 0 (len hdr)) 6)
               (ne (call jp::value_kind pay 0 (len pay)) 6))
         (then (ret (new JwtParts false "" "" "" ""))))
+      ; RFC 7515 §4.1.11: reject any unsupported critical header extensions ("crit")
+      (if (call jp::has_key hdr "crit")
+        (then (ret (new JwtParts false "" "" "" ""))))
       (let sig_in (call slice_copy token 0 d2))
       (ret (new JwtParts true sig_in hdr pay sig))))
 
@@ -171,7 +174,7 @@
         (then
           (set exp_val (call jp::get_i64_or pay "exp" -1))
           (if (lt exp_val 0) (then (ret (call err_result JWT_ERR_EXPIRED))))
-          (if (gt (sub now_sec skew) exp_val) (then (ret (call err_result JWT_ERR_EXPIRED))))))
+          (if (ge (sub now_sec skew) exp_val) (then (ret (call err_result JWT_ERR_EXPIRED))))))
       (if (call jp::has_key pay "nbf")
         (then
           (let nbf_val (call jp::get_i64_or pay "nbf" -1))
@@ -259,11 +262,55 @@
         (then (ret (call err_result JWT_ERR_SIG))))
       (ret (call validate_claims (get parts header_json) (get parts payload_json) expected_iss expected_aud now_sec leeway_sec))))
 
+  ; RFC 7518 §3.3: RS256 requires an RSA modulus of at least 2048 bits (256 significant bytes).
+  (fn rsa_mod_ge_2048
+    (params (ref mod_n bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len mod_n))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (and (lt i n) (eq (load_u8 mod_n i) 0))
+        (set i (add i 1)))
+      (ret (ge (sub n i) 256))))
+
+  ; RFC 7517 §4.2-4.3: ensure JWK permits signature verification ("use":"sig" and/or "key_ops" includes "verify").
+  (fn jwk_usage_ok
+    (params (ref jwks_json bytes) (val lo i64) (val hi i64))
+    (eff alloc)
+    (req (and (ge lo 0) (le lo hi) (le hi (len jwks_json))))
+    (ret bool)
+    (body
+      (let sp (alloc 2))
+      (if (eq (call jp::object_find_span jwks_json lo hi "use" sp) 1)
+        (then
+          (let ulo (load sp 0)) (let uhi (load sp 1))
+          (if (or (lt ulo 0) (gt ulo uhi) (gt uhi (len jwks_json))) (then (ret false)))
+          (if (ne (call jp::value_kind jwks_json ulo uhi) 4) (then (ret false)))
+          (let use_s (call jp::unescape_string jwks_json ulo uhi))
+          (if (not (call enc::ct_eq use_s "sig")) (then (ret false)))))
+      (if (eq (call jp::object_find_span jwks_json lo hi "key_ops" sp) 1)
+        (then
+          (let olo (load sp 0)) (let ohi (load sp 1))
+          (if (or (lt olo 0) (gt olo ohi) (gt ohi (len jwks_json))) (then (ret false)))
+          (if (ne (call jp::value_kind jwks_json olo ohi) 5) (then (ret false)))
+          (let cnt (call jp::array_len jwks_json olo ohi))
+          (if (le cnt 0) (then (ret false)))
+          (let_mut found_v false)
+          (let_mut k 0)
+          (while (inv (and (ge k 0) (le k cnt))) (decreases (sub cnt k)) (lt k cnt)
+            (let op (call jp::array_string_at jwks_json olo ohi k ""))
+            (if (call enc::ct_eq op "verify") (then (set found_v true)))
+            (set k (add k 1)))
+          (if (not found_v) (then (ret false)))))
+      (ret true)))
+
   (fn jwt_verify_rs256
     (params (ref token bytes) (ref mod_n bytes) (ref exp_e bytes) (ref expected_iss bytes) (ref expected_aud bytes) (val now_sec i64) (val leeway_sec i64))
     (eff alloc)
     (ret JwtResult)
     (body
+      (if (not (call rsa_mod_ge_2048 mod_n)) (then (ret (call err_result JWT_ERR_KEY))))
       (let parts (call parse_parts token))
       (if (not (get parts ok)) (then (ret (call err_result JWT_ERR_FORMAT))))
       (let alg (call jp::get_string_or (get parts header_json) "alg" ""))
@@ -279,6 +326,7 @@
     (req (and (ge lo 0) (le lo hi) (le hi (len jwks_json))))
     (ret bool)
     (body
+      (if (not (call jwk_usage_ok jwks_json lo hi)) (then (ret false)))
       (let kty (call jp::get_string_at jwks_json lo hi "kty" ""))
       (let jwk_alg (call jp::get_string_at jwks_json lo hi "alg" ""))
       (if (and (gt (len jwk_alg) 0) (not (call enc::ct_eq jwk_alg alg))) (then (ret false)))
@@ -312,6 +360,7 @@
           (if (or (not (call enc::b64url_is_valid n_b64)) (not (call enc::b64url_is_valid e_b64)))
             (then (ret false)))
           (let nb (call enc::b64url_decode n_b64))
+          (if (not (call rsa_mod_ge_2048 nb)) (then (ret false)))
           (let eb (call enc::b64url_decode e_b64))
           (ret (call rsa::rsa_pkcs1v15_sha256_verify nb eb (get parts signing_input) (get parts sig)))))
       (ret false)))
@@ -338,7 +387,17 @@
         (then (ret (call err_result JWT_ERR_KEY))))
       (let count (call jp::array_len jwks_json klo khi))
       (if (le count 0) (then (ret (call err_result JWT_ERR_KEY))))
-      (let want_kid (call jp::get_string_or (get parts header_json) "kid" ""))
+      (let hdr_j (get parts header_json))
+      (let kid_span (alloc 2))
+      (let has_kid (eq (call jp::object_find_span hdr_j 0 (len hdr_j) "kid" kid_span) 1))
+      (let_mut want_kid (alloc_bytes 0))
+      (if has_kid
+        (then
+          (let kd_lo (load kid_span 0)) (let kd_hi (load kid_span 1))
+          (if (or (lt kd_lo 0) (gt kd_lo kd_hi) (gt kd_hi (len hdr_j))) (then (ret (call err_result JWT_ERR_FORMAT))))
+          (if (ne (call jp::value_kind hdr_j kd_lo kd_hi) 4) (then (ret (call err_result JWT_ERR_FORMAT))))
+          (set want_kid (call jp::unescape_string hdr_j kd_lo kd_hi))
+          (if (eq (len want_kid) 0) (then (ret (call err_result JWT_ERR_FORMAT))))))
       (let elem_span (alloc 2))
       (let_mut matched_any false)
       (let_mut i 0)

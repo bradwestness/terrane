@@ -297,7 +297,8 @@
                 (let nlen (sub col pos))
                 (if (or (call slice_eq_ci_c hdrs pos nlen "authorization")
                         (call slice_eq_ci_c hdrs pos nlen "proxy-authorization")
-                        (call slice_eq_ci_c hdrs pos nlen "cookie"))
+                        (call slice_eq_ci_c hdrs pos nlen "cookie")
+                        (call slice_eq_ci_c hdrs pos nlen "x-identity-header"))
                   (then (set drop true)))))
             (if (not drop)
               (then

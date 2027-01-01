@@ -76,6 +76,22 @@
         (then (ret (call partial_ok partial_html))))
       (ret (call srv::with_header (call srv::ok_html full_html) "Vary" "Pave-Request"))))
 
+  (fn is_safe_local_url
+    (params (ref url bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len url))
+      (if (eq n 0) (then (ret false)))
+      (if (ne (load_u8 url 0) 47) (then (ret false)))
+      (if (and (ge n 2) (or (eq (load_u8 url 1) 47) (eq (load_u8 url 1) 92))) (then (ret false)))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 url i))
+        (if (or (le c 31) (eq c 127) (eq c 92)) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
   (fn redirect_see_other
     (params (ref url bytes))
     (eff alloc)
@@ -83,7 +99,7 @@
     (ret bytes)
     (body
       (let base (call srv::response 303 "" ""))
-      (if (call hb::html_safe_href url)
+      (if (call is_safe_local_url url)
         (then (ret (call srv::with_header base "Location" url)))
         (else (ret (call srv::with_header base "Location" "/"))))))
 
@@ -326,7 +342,7 @@
     (ret bytes)
     (body
       (if (le (get pg total_pages) 1) (then (ret "")))
-      (let safe_base (select (call hb::html_safe_href base_url) base_url "/"))
+      (let safe_base (select (call is_safe_local_url base_url) base_url "/"))
       (let sep (select (ge (call cur::index_of_byte safe_base 0 (len safe_base) 63) 0) "&amp;" "?"))
       (let pkey (select (call is_safe_cookie_name page_param) page_param "page"))
       (let out (call sb::str_buf_new 256))

@@ -206,6 +206,25 @@
         (then (ret (call pubsub_publish_ws_text hub (get msg topic) (get msg data) -1))))
       (ret (call pubsub_publish_sse hub (get msg topic) (get msg event_name) (get msg data) (get msg event_id)))))
 
+  ; Checks same-origin `Origin` host[:port] against `Host` when `Origin` is present (CSWSH defense).
+  (fn ws_origin_matches_host
+    (params (ref req app::Request))
+    (eff alloc)
+    (ret bool)
+    (body
+      (let orig (call app::req_header_bytes req "origin"))
+      (let on (len orig))
+      (if (eq on 0) (then (ret true)))
+      (let host (call app::req_header_bytes req "host"))
+      (if (eq (len host) 0) (then (ret false)))
+      (let sep (call cur::index_of_slice orig 0 "://"))
+      (if (or (lt sep 1) (ge (add sep 3) on)) (then (ret false)))
+      (let hs (add sep 3))
+      (let sl (call cur::index_of_byte orig hs on 47))
+      (let he (select (ge sl 0) sl on))
+      (let ohost (subslice_bytes orig hs (sub he hs)))
+      (ret (call cur::bytes_eq_ci ohost host))))
+
   (fn res_upgrade_ws_app
     (params (mut res app::Response) (ref req app::Request) (ref protocol bytes))
     (eff alloc net)
@@ -217,7 +236,13 @@
         (then
           (do (call app::res_text res 400 "Expected WebSocket Upgrade"))
           (ret (call ws::ws_accept_upgrade -1 "" "" ""))))
+      (if (not (call ws_origin_matches_host req))
+        (then
+          (do (call app::res_text res 403 "Cross-Origin WebSocket Forbidden"))
+          (ret (call ws::ws_accept_upgrade -1 "" "" ""))))
       (let cfd (call app::res_hijack res))
       (if (lt cfd 0) (then (ret (call ws::ws_accept_upgrade -1 "" "" ""))))
-      (ret (call ws::ws_accept_upgrade cfd hdrs "" protocol))))
+      (let wsc (call ws::ws_accept_upgrade cfd hdrs "" protocol))
+      (if (not (get wsc ok)) (then (do (call serve::close cfd))))
+      (ret wsc)))
 )

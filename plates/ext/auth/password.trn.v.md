@@ -34,7 +34,8 @@ built on `std/crypto/kdf` and `std/crypto/rand`, with PHC string encoding (`$arg
 ### `auth_password_hash_argon2id_params(password: bytes, t_cost: int, m_cost_kib: int, lanes: int) -> bytes`
 
 Generates a fresh 16-byte CSPRNG salt and computes a PHC-formatted Argon2id (`v=19`) password hash
-with clamped parameters (`1 <= t_cost <= 64`, `1 <= lanes <= 8`, `8 * lanes <= m_cost_kib <= 65536`).
+with clamped parameters (`1 <= t_cost <= 64`, `1 <= lanes <= 8`, `8 * lanes <= m_cost_kib <= 65536`;
+non-positive inputs `<= 0` default to OWASP values `t=2, m=19456, p=1`).
 
 - Returns `len(result) >= 24`
 - Unchecked: `uses CSPRNG salt via std/crypto/rand and std/crypto/kdf::password_hash_argon2id`

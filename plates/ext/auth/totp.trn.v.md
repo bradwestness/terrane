@@ -41,8 +41,9 @@ Encodes `data` into unpadded uppercase RFC 4648 Base32 (`A-Z`, `2-7`).
 
 ### `base32_decode(src: bytes) -> bytes`
 
-Decodes RFC 4648 Base32 (`A-Z`, case-insensitive, ignoring optional `=` padding, spaces, and `-`),
-returning empty bytes on invalid characters.
+Decodes canonical RFC 4648 Base32 (`A-Z`, case-insensitive, ignoring visual spaces/`-` and optional
+trailing `=` padding), returning empty bytes on invalid characters, mid-string `=`, invalid unpadded
+lengths (`1/3/6 mod 8`), or non-zero trailing pad bits.
 
 | src | returns |
 | --- | --- |
@@ -75,9 +76,10 @@ Computes the RFC 6238 HMAC-SHA1 TOTP code (`digits` clamped to `6..=8`, `period`
 
 ### `totp_verify(secret_b32: bytes, code: bytes, unix_sec: int, period: int, skew_steps: int) -> bool`
 
-Verifies a 6-to-8 digit TOTP `code` against `secret_b32` across `[step - skew ..= step + skew]`
-(`skew_steps` clamped to `0..=5`) using constant-time byte comparisons across every step in the
-window.
+Verifies a 6-to-8 ASCII-digit TOTP `code` against `secret_b32` across `[step - skew ..= step + skew]`
+(`skew_steps` clamped to `0..=5`, rejecting `unix_sec < 0` or `unix_sec > 4000000000000`) using
+constant-time byte comparisons across every step in the window. Prefer `totp_verify_step` to enforce
+an explicit expected digit count and monotonic RFC 6238 §5.2 replay protection.
 
 | secret_b32 | code | unix_sec | period | skew_steps | returns |
 | --- | --- | --- | --- | --- | --- |
@@ -85,6 +87,19 @@ window.
 | "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ" | "287082" | 89 | 30 | 1 | true |
 | "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ" | "287082" | 120 | 30 | 1 | false |
 | "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ" | "000000" | 59 | 30 | 1 | false |
+
+### `totp_verify_step(secret_b32: bytes, code: bytes, unix_sec: int, period: int, expected_digits: int, skew_steps: int, last_accepted_step: int) -> int`
+
+Verifies a TOTP `code` strictly pinned to `expected_digits` (`6..=8`) across
+`[step - skew ..= step + skew]` in constant time, rejecting timestamps outside `0..=4000000000000`
+and any matched step `<= last_accepted_step` (RFC 6238 §5.2 replay protection). Returns the matched
+time step `>= 0` on success, or `-1` on mismatch/replay.
+
+| secret_b32 | code | unix_sec | period | expected_digits | skew_steps | last_accepted_step | returns |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ" | "287082" | 59 | 30 | 6 | 1 | -1 | 1 |
+| "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ" | "287082" | 59 | 30 | 6 | 1 | 1 | -1 |
+| "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ" | "287082" | 59 | 30 | 8 | 1 | -1 | -1 |
 
 ### `totp_otpauth_uri(issuer: bytes, account: bytes, secret_b32: bytes, period: int, digits: int) -> bytes`
 
@@ -111,8 +126,9 @@ when malformed).
 
 ### `api_key_generate(prefix: bytes) -> ApiKeyPair`
 
-Generates a CSPRNG prefixed API key (`<prefix>_<8-hex key_id>_<43-char Base64URL secret>`,
-defaulting prefix to `"trn_live"` when empty), returning `ApiKeyPair { token, key_id, key_hash }`.
+Generates a CSPRNG prefixed API key (`<prefix>_<8-hex key_id>_<52-char Base32 secret>`,
+defaulting prefix to `"trn_live"` when empty, with an underscore-free secret so `api_key_prefix_id`
+never collides), returning `ApiKeyPair { token, key_id, key_hash }`.
 
 - Unchecked: `uses CSPRNG via std/crypto/rand`
 

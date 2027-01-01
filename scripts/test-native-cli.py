@@ -25164,6 +25164,7 @@ int mock_desktop_stats(void) { return g_notify_count * 10 + g_wv_loaded; }
                     "aud": expected_client_id,
                     "sub": "google-sub-42",
                     "email": "ada@example.com",
+                    "email_verified": True,
                     "name": "Ada Lovelace",
                     "nonce": idp_state["nonce"],
                     "iat": now - 5,
@@ -33112,7 +33113,7 @@ Exercises lazy HWM zeroing and returns `0` on success.
                 "    (do (call router::routes_add_group rt \"/app\" \"GET\" \"/items\" 1))\n"
                 "    (let env (new DemoEnv rl rt))\n"
                 "    (let h (closure ha::AppHandler handle env))\n"
-                "    (let r1 (call pt::test_request h \"GET\" \"/app/items\" \"X-Forwarded-For: 203.0.113.9, 10.0.0.2\\nX-Forwarded-Proto: https\\n\" \"\"))\n"
+                "    (let r1 (call pt::test_request h \"GET\" \"/app/items\" \"X-Forwarded-For: 198.51.100.7, 203.0.113.9\\nX-Forwarded-Proto: http, https\\n\" \"\"))\n"
                 "    (if (or (not (call pt::test_assert_status r1 200))\n"
                 "            (not (call cur::bytes_eq (call pt::test_resp_header r1 \"x-client-ip\") \"203.0.113.9\"))\n"
                 "            (not (call cur::bytes_eq (call pt::test_resp_header r1 \"x-untrusted-ip\") \"10.0.0.1\"))\n"

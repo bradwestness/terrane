@@ -37,9 +37,8 @@
     (body
       (let n (len data))
       (if (eq n 0) (then (ret false)))
-      (let lim (select (gt n 4096) 4096 n))
       (let_mut i 0)
-      (while (inv (and (ge i 0) (le i lim))) (decreases (sub lim i)) (lt i lim)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
         (let c (load_u8 data i))
         (if (and (lt c 32) (ne c 9) (ne c 10) (ne c 13)) (then (ret false)))
         (if (eq c 127) (then (ret false)))
