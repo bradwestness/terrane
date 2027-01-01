@@ -6,7 +6,7 @@
   (use ext/quic/codec as qc)
   (use ext/quic/h3 as h3)
 
-  (const CM_STRIDE i64 38)
+  (const CM_STRIDE i64 39)
   (const CM_ACTIVE i64 0)
   (const CM_HS_DONE i64 1)
   (const CM_HRR_SENT i64 2)
@@ -45,6 +45,7 @@
   (const CM_DONE_SID_MAX i64 35)
   (const CM_DONE_SID_MASK i64 36)
   (const CM_INIT_RX_MASK i64 37)
+  (const CM_TX_QUEUED i64 38)
 
   (const CID_STRIDE i64 48)
   (const KEY_STRIDE i64 512)

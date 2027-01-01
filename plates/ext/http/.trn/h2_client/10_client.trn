@@ -52,7 +52,7 @@
       (let fl (load meta (add b 1)))
       (let already_hdr (ne (band fl 1) 0))
       (let kind (select already_hdr KIND_TRAILERS KIND_HEADERS))
-      (if (not (call spool_push hc sid kind (get dec headers))) (then (ret false)))
+      (if (not (call spool_push hc slot kind (get dec headers))) (then (ret false)))
       (let_mut nfl (bor fl 1))
       (if end_s (then (set nfl (bor nfl 2))))
       (let meta2 (get hc st_meta))
@@ -83,7 +83,7 @@
       (let b (mul slot STRIDE))
       (let end_s (ne (band flags 1) 0))
       (if (gt (len payload) 0)
-        (then (if (not (call spool_push hc sid KIND_DATA payload)) (then (ret false)))))
+        (then (if (not (call spool_push hc slot KIND_DATA payload)) (then (ret false)))))
       (if (and (gt wire_len 0) (not end_s))
         (then
           (let meta2 (get hc st_meta))
@@ -396,15 +396,17 @@
         (let rst (load meta (add b 3)))
         (if (ge rst 0)
           (then
-            (do (call slot_free meta slot))
-            (let _d (call spool_extract hc target_stream_id))
+            (do (call spool_drop_slot hc slot))
+            (do (call slot_free (get hc st_meta) slot))
             (ret (call bad_resp target_stream_id rst))))
         (if (ne (band fl 2) 0)
           (then
-            (do (call slot_free meta slot))
-            (ret (call spool_extract hc target_stream_id))))
+            (let resp (call spool_extract hc slot target_stream_id))
+            (do (call slot_free (get hc st_meta) slot))
+            (ret resp)))
         (if (not (call pump_one_frame hc))
           (then
+            (do (call spool_drop_slot hc slot))
             (do (call slot_free (get hc st_meta) slot))
             (ret (call bad_resp target_stream_id -1))))
         (set it (add it 1)))
@@ -442,9 +444,11 @@
     (ret bool)
     (body
       (if (or (not (get hc ok)) (not (get hc is_h2)) (le stream_id 0)) (then (ret false)))
-      (let meta (get hc st_meta))
-      (let slot (call slot_find meta stream_id))
-      (if (ge slot 0) (then (do (call slot_free meta slot))))
+      (let slot (call slot_find (get hc st_meta) stream_id))
+      (if (ge slot 0)
+        (then
+          (do (call spool_drop_slot hc slot))
+          (do (call slot_free (get hc st_meta) slot))))
       (ret (call raw_write hc (call h2::h2_encode_rst_stream stream_id err_code)))))
 
   (fn h2_close
