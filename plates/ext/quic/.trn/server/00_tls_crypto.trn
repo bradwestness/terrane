@@ -64,7 +64,9 @@
     (field alpn bytes)
     (field has_tp bool)
     (field peer_max_data i64)
-    (field peer_max_stream_data i64))
+    (field peer_max_stream_data i64)
+    (field has_iscid bool)
+    (field peer_iscid bytes))
 
   (fn get_u16_be
     (params (ref b bytes) (val off i64))
@@ -123,12 +125,14 @@
     (eff alloc)
     (ens (not (get result ok)))
     (ret ParsedQuicCH)
-    (body (ret (new ParsedQuicCH false "" 0 0 "" 0 "" false 0 0))))
+    (body (ret (new ParsedQuicCH false "" 0 0 "" 0 "" false 0 0 false ""))))
 
+  ; Parses QUIC transport parameters (0x04 max_data, 0x06 max_stream_data_bidi_remote, 0x0f initial_source_connection_id).
+  ; Writes [max_data, max_sdata, has_iscid (0/1), iscid_off, iscid_len] into `out_limits` (len >= 5).
   (fn parse_peer_tp_limits
     (params (ref body bytes) (val tp_s i64) (val tp_e i64) (mut out_limits buf))
     (eff alloc)
-    (req (and (ge tp_s 0) (le tp_s tp_e) (le tp_e (len body)) (ge (len out_limits) 2)))
+    (req (and (ge tp_s 0) (le tp_s tp_e) (le tp_e (len body)) (ge (len out_limits) 5)))
     (ret unit)
     (body
       (let_mut p tp_s)
@@ -152,6 +156,11 @@
           (then
             (let sv (call qc::varint_decode body vs))
             (if (and (get sv ok) (gt (get sv val) 0)) (then (store out_limits 1 (get sv val))))))
+        (if (and (eq id 15) (le vl 20))
+          (then
+            (store out_limits 2 1)
+            (store out_limits 3 vs)
+            (store out_limits 4 vl)))
         (set p (add vs vl))
         (set it (add it 1)))
       (ret unit)))
@@ -242,9 +251,12 @@
       (let_mut sup_p256 false)
       (let_mut neg_alpn "")
       (let_mut has_tp false)
-      (let lims (alloc 2))
+      (let lims (alloc 5))
       (store lims 0 1048576)
       (store lims 1 262144)
+      (store lims 2 0)
+      (store lims 3 0)
+      (store lims 4 0)
       (let_mut p ext_s)
       (let_mut it 0)
       (while (inv (and (ge p ext_s) (le p ext_e) (ge it 0) (le it 64)))
@@ -315,7 +327,16 @@
       (let hrr_grp (select sup_x25 GRP_X25519 (select sup_p256 GRP_P256 0)))
       (if (or (not has_v13) (not has_tp) (and (eq key_grp 0) (eq hrr_grp 0)))
         (then (ret (call bad_qch))))
-      (ret (new ParsedQuicCH true sess_id chosen_cs key_grp cpub hrr_grp neg_alpn has_tp (load lims 0) (load lims 1)))))
+      (let has_iscid (eq (load lims 2) 1))
+      (let iscid_off (load lims 3))
+      (let iscid_len (load lims 4))
+      (let_mut iscid_b "")
+      (if (and has_iscid (ge iscid_off 0) (ge iscid_len 0) (le iscid_len 20) (le iscid_off n) (le iscid_len (sub n iscid_off)))
+        (then
+          (let ib (alloc_bytes iscid_len))
+          (if (gt iscid_len 0) (then (copy_bytes ib 0 body iscid_off iscid_len)))
+          (set iscid_b ib)))
+      (ret (new ParsedQuicCH true sess_id chosen_cs key_grp cpub hrr_grp neg_alpn has_tp (load lims 0) (load lims 1) has_iscid iscid_b))))
 
   (fn build_quic_hrr
     (params (ref sess_id bytes) (val cs i64) (val grp i64))

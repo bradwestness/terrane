@@ -97,4 +97,32 @@
       (let resp (call h3::h3_build_response_stream 200 "text/plain" "ok"))
       (if (or (lt (len resp) 10) (ne (load_u8 resp 0) 1)) (then (ret false)))
       (ret true)))
+
+  (fn test_wave1b_h3_qpack_hardening
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      ; 1. Missing :scheme must be rejected
+      (if (get (call h3::qpack_decode_request "\x00\x00\xd1\xc1") ok) (then (ret false)))
+      ; 2. Duplicate :method pseudo-header must be rejected
+      (if (get (call h3::qpack_decode_request "\x00\x00\xd1\xd1\xd7\xc1") ok) (then (ret false)))
+      ; 3. Pseudo-header (:scheme) appearing after regular literal header must be rejected
+      (if (get (call h3::qpack_decode_request "\x00\x00\xd1\xc1\x23x-a\x011\xd7") ok) (then (ret false)))
+      ; 4. Static :status (idx 25 -> 0xd9) in HTTP/3 request must be rejected
+      (if (get (call h3::qpack_decode_request "\x00\x00\xd1\xd7\xc1\xd9") ok) (then (ret false)))
+      ; 5. CRLF injection in :path literal value must be rejected
+      (if (get (call h3::qpack_decode_request "\x00\x00\xd1\xd7\x51\x06/a\r\nb") ok) (then (ret false)))
+      ; 6. Forbidden connection-specific header ("transfer-encoding": "chunked") must be rejected
+      (if (get (call h3::qpack_decode_request "\x00\x00\xd1\xd7\xc1\x27\x0atransfer-encoding\x07chunked") ok) (then (ret false)))
+      ; 7. DATA frame before HEADERS on request stream must be rejected
+      (if (get (call h3::h3_parse_request_stream "\x00\x02hi\x01\x05\x00\x00\xd1\xd7\xc1") ok) (then (ret false)))
+      ; 8. Control-stream SETTINGS frame (type=4) on request stream must be rejected
+      (if (get (call h3::h3_parse_request_stream "\x01\x05\x00\x00\xd1\xd7\xc1\x04\x00") ok) (then (ret false)))
+      ; 9. Content-Length mismatch (content-length: 0 via static idx 4 = 0xc4, plus 4-byte DATA) must be rejected
+      (if (get (call h3::h3_parse_request_stream "\x01\x06\x00\x00\xd4\xd7\xc1\xc4\x00\x04ping") ok) (then (ret false)))
+      ; 10. Matching Content-Length: 4 (static name ref idx 4 = 0x54, value "4") + 4-byte DATA succeeds
+      (let ok_cl (call h3::h3_parse_request_stream "\x01\x08\x00\x00\xd4\xd7\xc1\x54\x014\x00\x04ping"))
+      (if (or (not (get ok_cl ok)) (not (call cur::bytes_eq (get ok_cl body) "ping"))) (then (ret false)))
+      (ret true)))
 )

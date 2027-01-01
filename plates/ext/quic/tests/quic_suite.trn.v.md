@@ -32,3 +32,10 @@ rejection across AES-128-GCM (`0x1301`), AES-256-GCM (`0x1302`), and ChaCha20-Po
 Verifies RFC 9000 1/2/4/8-byte variable-length integer encode/decode, RFC 9000 Appendix A.3
 packet number reconstruction, and RFC 9204 QPACK + RFC 9114 HTTP/3 request decoding (static
 indexed, static name ref, Huffman strings, literal names, DATA frames) and response stream framing.
+
+### `test_wave1b_h3_qpack_hardening() -> bool`
+
+Verifies Wave 1B RFC 9114/9204 HTTP/3 & QPACK security hardening: rejects missing `:scheme`,
+duplicate pseudo-headers, pseudo-headers after regular headers, `:status` in requests, CRLF/NUL
+header values, forbidden `transfer-encoding`/`connection` headers, `DATA` before `HEADERS`,
+control-stream `SETTINGS` frames on request streams, and `Content-Length` mismatches.
