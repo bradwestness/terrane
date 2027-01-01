@@ -167,3 +167,60 @@ Returns the UTF-8 text value of `PARAM_TEXT` parameter `idx`, or `""` otherwise.
 | --- | --- | --- |
 | "\x01\x00\x00\x00\x02\x02\x00\x00\x00hi" | 0 | "hi" |
 | "" | 0 | "" |
+
+### `param_buf_new(cap: int) -> ParamBuf`
+Allocates a mutable `O(P)` TLV parameter builder (`cap` initial byte capacity).
+- Returns `result.count == 0`
+
+### `param_buf_push_null(pb: ParamBuf) -> unit`
+Appends a `PARAM_NULL` entry to `pb` in amortized `O(1)`.
+- Unchecked: `mutates ParamBuf in-place; covered by ext/sql unit tests`
+
+### `param_buf_push_int(pb: ParamBuf, val: int) -> unit`
+Appends a `PARAM_INT` 64-bit signed integer entry to `pb` in amortized `O(1)`.
+- Unchecked: `mutates ParamBuf in-place; covered by ext/sql unit tests`
+
+### `param_buf_push_bool(pb: ParamBuf, val: bool) -> unit`
+Appends a `PARAM_BOOL` entry (`0` or `1`) to `pb` in amortized `O(1)`.
+- Unchecked: `mutates ParamBuf in-place; covered by ext/sql unit tests`
+
+### `param_buf_push_text(pb: ParamBuf, val: bytes) -> unit`
+Appends a length-prefixed `PARAM_TEXT` UTF-8 entry to `pb` in amortized `O(len(val))`.
+- Unchecked: `mutates ParamBuf in-place; covered by ext/sql unit tests`
+
+### `param_buf_finish(pb: ParamBuf) -> bytes`
+Finalizes `pb` into a packed TLV byte slice (`[u32_le count][entries...]`).
+- Returns `len(result) >= 4`
+
+### `params_cursor_kind(plist: bytes, pos: int) -> int`
+Reads the `PARAM_*` tag at byte offset `pos` in `plist` in `O(1)`, or returns `-1` if out of bounds or invalid.
+- Returns `-1 <= result <= 3`
+
+| plist | pos | returns |
+| --- | --- | --- |
+| "\x01\x00\x00\x00\x03\x01" | 4 | 3 |
+| "\x01\x00\x00\x00\x03\x01" | 6 | -1 |
+
+### `params_cursor_int(plist: bytes, pos: int) -> int`
+Reads the `int`/`bool` payload at byte offset `pos` in `plist` in `O(1)` (`0` otherwise).
+
+| plist | pos | returns |
+| --- | --- | --- |
+| "\x01\x00\x00\x00\x03\x01" | 4 | 1 |
+
+### `params_cursor_text(plist: bytes, pos: int) -> bytes`
+Reads the UTF-8 `PARAM_TEXT` slice at byte offset `pos` in `plist` in `O(1)` (`""` otherwise).
+
+| plist | pos | returns |
+| --- | --- | --- |
+| "\x01\x00\x00\x00\x02\x02\x00\x00\x00hi" | 4 | "hi" |
+
+### `params_cursor_next(plist: bytes, pos: int) -> int`
+Advances byte cursor `pos` past the TLV entry at `pos` in `O(1)`, returning the next offset (`> pos` and `<= len(plist)`) or `-1` if malformed/out of bounds.
+- Returns `result == -1 or (result > pos and result <= len(plist))`
+
+| plist | pos | returns |
+| --- | --- | --- |
+| "\x01\x00\x00\x00\x03\x01" | 4 | 6 |
+| "\x01\x00\x00\x00\x02\x02\x00\x00\x00hi" | 4 | 11 |
+| "" | 4 | -1 |

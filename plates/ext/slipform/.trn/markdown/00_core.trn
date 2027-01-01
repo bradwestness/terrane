@@ -3,6 +3,7 @@
 (module ext/slipform/markdown
   (use std/core/ascii as asc)
   (use std/alloc/str_buf as sb)
+  (use std/alloc/str_map as sm)
   (use std/html/builder as hb)
   (use std/text/str as tstr)
   (use ext/slipform/highlight as hl)
@@ -107,7 +108,7 @@
       (ret (subslice_bytes raw 0 rn))))
 
   (fn unique_slug
-    (params (mut used sb::StrBuf) (ref base bytes))
+    (params (mut used sm::StrMapI64) (ref base bytes))
     (eff alloc)
     (req (ge (len base) 1))
     (ens (ge (len result) 1))
@@ -117,16 +118,9 @@
       (let_mut suffix 2)
       (let_mut tries 0)
       (while (inv (and (ge tries 0) (le tries 64) (eq suffix (add tries 2)) (ge (len cand) 1))) (decreases (sub 64 tries)) (lt tries 64)
-        (let needle_b (call sb::str_buf_new 128))
-        (do (call sb::str_buf_push_u8 needle_b 10))
-        (do (call sb::str_buf_push_bytes needle_b cand))
-        (do (call sb::str_buf_push_u8 needle_b 10))
-        (if (not (call tstr::contains (call sb::str_buf_as_bytes used) (call sb::str_buf_as_bytes needle_b)))
+        (if (eq (call sm::str_map_get_or used cand 0) 0)
           (then
-            (if (eq (len (call sb::str_buf_as_bytes used)) 0)
-              (then (do (call sb::str_buf_push_u8 used 10))))
-            (do (call sb::str_buf_push_bytes used cand))
-            (do (call sb::str_buf_push_u8 used 10))
+            (let _ins (call sm::str_map_insert used cand 1))
             (ret cand)))
         (let nb (call sb::str_buf_new 128))
         (do (call sb::str_buf_push_bytes nb base))
@@ -889,7 +883,7 @@
       (ret i)))
 
   (fn emit_heading_block
-    (params (mut out sb::StrBuf) (mut heads sb::StrBuf) (mut used_ids sb::StrBuf)
+    (params (mut out sb::StrBuf) (mut heads sb::StrBuf) (mut used_ids sm::StrMapI64)
             (ref trimmed bytes) (ref known_nl bytes) (ref repo_url bytes) (val has_title bool) (val flags i64))
     (eff alloc)
     (req (ge flags 0))
@@ -1082,7 +1076,7 @@
       (let out (call sb::str_buf_new 4096))
       (let heads (call sb::str_buf_new 512))
       (let plain_b (call sb::str_buf_new 1024))
-      (let used_ids (call sb::str_buf_new 256))
+      (let used_ids (call sm::str_map_new 32))
       (let fn_defs (call sb::str_buf_new 256))
       (let_mut title fm_title)
       (let_mut i 0)

@@ -3,6 +3,7 @@
   (use std/core/ascii as asc)
   (use std/core/cursor as cur)
   (use std/alloc/str_buf as sb)
+  (use std/alloc/str_map as sm)
   (use std/html/builder as hb)
   (use std/text/str as tstr)
 
@@ -479,6 +480,22 @@
     (body
       (let close_idx (call tstr::index_of sitemap_xml "</urlset>"))
       (if (lt close_idx 0) (then (ret sitemap_xml)))
+      ; Pre-index existing `<loc>...</loc>` URLs once in O(|sitemap|) for O(1) dedup per appended URL.
+      (let seen (call sm::str_map_new 64))
+      (let sn (len sitemap_xml))
+      (let_mut sp 0)
+      (while (inv (and (ge sp 0) (le sp sn))) (decreases (sub sn sp)) (le (add sp 5) sn)
+        (let lhit (call cur::index_of_slice sitemap_xml sp "<loc>"))
+        (if (lt lhit 0)
+          (then (set sp sn))
+          (else
+            (let us (add lhit 5))
+            (let ue (call cur::index_of_slice sitemap_xml us "</loc>"))
+            (if (and (ge ue us) (le ue sn))
+              (then
+                (let _ins (call sm::str_map_insert seen (subslice_bytes sitemap_xml us (sub ue us)) 1))
+                (set sp (add ue 6)))
+              (else (set sp sn))))))
       (let b (call sb::str_buf_new 4096))
       (do (call sb::str_buf_push_slice b sitemap_xml 0 close_idx))
       (let un (len urls_nl)) (let_mut i 0)
@@ -487,12 +504,9 @@
         (let url (call trim_view urls_nl i le))
         (if (gt (len url) 0)
           (then
-            (let needle_b (call sb::str_buf_new 256))
-            (do (call sb::str_buf_push_bytes needle_b "<loc>"))
-            (do (call sb::str_buf_push_bytes needle_b url))
-            (do (call sb::str_buf_push_bytes needle_b "</loc>"))
-            (if (not (call tstr::contains sitemap_xml (call sb::str_buf_as_bytes needle_b)))
+            (if (eq (call sm::str_map_get_or seen url 0) 0)
               (then
+                (let _ins2 (call sm::str_map_insert seen url 1))
                 (do (call sb::str_buf_push_bytes b "  <url>\n    <loc>"))
                 (do (call push_html_esc b url 0 (len url)))
                 (do (call sb::str_buf_push_bytes b "</loc>\n  </url>\n"))))))
@@ -563,12 +577,31 @@
       (if (le e s) (then (ret "Home")))
       (ret (subslice_bytes raw_path s (sub e s)))))
 
+  (fn index_lines_map
+    (params (ref lines_nl bytes))
+    (eff alloc)
+    (ret sm::StrMapI64)
+    (body
+      (let m (call sm::str_map_new 64))
+      (let n (len lines_nl))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let le (call find_ch lines_nl i n 10))
+        (if (gt le i)
+          (then (let _ins (call sm::str_map_insert m (subslice_bytes lines_nl i (sub le i)) 1))))
+        (set i (select (lt le n) (add le 1) n)))
+      (ret m)))
+
   (fn ssg_check_links
     (params (ref page_slug bytes) (ref html bytes) (ref known_pages_nl bytes) (ref known_anchors_tsv bytes))
     (eff alloc)
     (ens (ge (len result) 0))
     (ret bytes)
     (body
+      ; Pre-index pages and `<slug>\t<anchor>` pairs once in O(P + A) for O(1) lookup per link.
+      (let page_set (call index_lines_map known_pages_nl))
+      (let anchor_set (call index_lines_map known_anchors_tsv))
+      (let akey_b (call sb::str_buf_new 128))
       (let n (len html))
       (let out (call sb::str_buf_new 256))
       (let_mut i 0)
@@ -598,15 +631,27 @@
                         (let_mut broken false)
                         (if (eq (len path_part) 0)
                           (then
-                            (if (and (gt (len frag) 0) (not (call anchors_has known_anchors_tsv page_slug frag)))
-                              (then (set broken true))))
+                            (if (gt (len frag) 0)
+                              (then
+                                (do (call sb::str_buf_reset akey_b))
+                                (do (call sb::str_buf_push_bytes akey_b page_slug))
+                                (do (call sb::str_buf_push_u8 akey_b 9))
+                                (do (call sb::str_buf_push_bytes akey_b frag))
+                                (if (eq (call sm::str_map_get_or anchor_set (call sb::str_buf_as_bytes akey_b) 0) 0)
+                                  (then (set broken true))))))
                           (else
                             (let tgt_slug (call normalize_slug_ref path_part))
-                            (if (not (call known_has_page known_pages_nl tgt_slug))
+                            (if (eq (call sm::str_map_get_or page_set tgt_slug 0) 0)
                               (then (set broken true))
                               (else
-                                (if (and (gt (len frag) 0) (not (call anchors_has known_anchors_tsv tgt_slug frag)))
-                                  (then (set broken true)))))))
+                                (if (gt (len frag) 0)
+                                  (then
+                                    (do (call sb::str_buf_reset akey_b))
+                                    (do (call sb::str_buf_push_bytes akey_b tgt_slug))
+                                    (do (call sb::str_buf_push_u8 akey_b 9))
+                                    (do (call sb::str_buf_push_bytes akey_b frag))
+                                    (if (eq (call sm::str_map_get_or anchor_set (call sb::str_buf_as_bytes akey_b) 0) 0)
+                                      (then (set broken true)))))))))
                         (if broken
                           (then
                             (do (call sb::str_buf_push_bytes out page_slug))

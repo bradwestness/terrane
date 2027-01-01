@@ -18,7 +18,7 @@
       (ret true)))
 
   (fn eval_macro
-    (params (ref ast bytes) (ref doc bytes) (ref env bytes) (val id i64) (mut steps buf) (val depth i64))
+    (params (ref ast bytes) (ref doc bytes) (mut env CelEnv) (val id i64) (mut steps buf) (val depth i64))
     (eff alloc)
     (req (and (ge (len steps) 1) (ge depth 0) (le depth MAX_EVAL_DEPTH)))
     (ens (ge (len result) 1))
@@ -40,38 +40,44 @@
       (let sp (alloc 2))
       (let jout (call jb::json_new 256))
       (if (or (eq mk ca::MAC_FILTER) (eq mk ca::MAC_MAP)) (then (do (call jb::json_begin_array jout))))
+      (let_mut pos (call json_arr_init tgt))
       (let_mut hits 0)
       (let_mut i 0)
-      (while (inv (and (ge i 0) (le i alen) (ge hits 0) (le hits i)
+      (while (inv (and (ge i 0) (le i alen) (ge hits 0) (le hits i) (ge pos -1) (le pos (len tgt))
                        (ge (get jout count) 0) (le (get jout count) (len (get jout data)))
                        (ge (get jout need_comma) 0) (le (get jout need_comma) 1) (ge (get jout depth) 0) (le (get jout depth) 64)))
         (decreases (sub alen i))
         (lt i alen)
         (if (not (call take_step steps)) (then (ret (call mk_err "CEL step budget exceeded"))))
-        (if (ne (call jp::array_get_span tgt 0 (len tgt) i sp) 1) (then (ret (call mk_err "list iteration error"))))
+        (if (lt pos 0) (then (ret (call mk_err "list iteration error"))))
+        (let nxt (call json_arr_next tgt pos sp))
+        (if (le nxt 0) (then (ret (call mk_err "list iteration error"))))
+        (set pos nxt)
         (let s (load sp 0)) (let e (load sp 1))
         (if (or (lt s 0) (lt e s) (gt e (len tgt))) (then (ret (call mk_err "invalid element span"))))
         (let elem (subslice_bytes tgt s (sub e s)))
-        (if (or (gt (len env) 65536) (gt (len elem) 16384))
+        (if (not (call env_push env vname elem))
           (then (ret (call mk_err "CEL environment size limit exceeded"))))
-        (let env2 (call bind_prepend env vname elem))
-        (let vr (call eval_node ast doc env2 b1 steps nd))
-        (if (not (call is_ok vr)) (then (ret vr)))
+        (let vr (call eval_node ast doc env b1 steps nd))
+        (if (not (call is_ok vr))
+          (then (do (call env_pop env)) (ret vr)))
         (let vraw (call raw_of vr))
         (if (eq mk ca::MAC_MAP)
           (then
             (if (ge b2 0)
               (then
                 (let pb (call jp::parse_bool_span vraw 0 (len vraw)))
-                (if (lt pb 0) (then (ret (call mk_err "map() filter predicate must be bool"))))
+                (if (lt pb 0) (then (do (call env_pop env)) (ret (call mk_err "map() filter predicate must be bool"))))
                 (if (eq pb 1)
                   (then
-                    (let mr (call eval_node ast doc env2 b2 steps nd))
-                    (if (not (call is_ok mr)) (then (ret mr)))
+                    (let mr (call eval_node ast doc env b2 steps nd))
+                    (if (not (call is_ok mr)) (then (do (call env_pop env)) (ret mr)))
                     (do (call jb::json_raw jout (call raw_of mr))))))
               (else (do (call jb::json_raw jout vraw))))
+            (do (call env_pop env))
             (if (gt (get jout count) 16384) (then (ret (call mk_err "CEL macro result exceeds 16 KiB limit")))))
           (else
+            (do (call env_pop env))
             (let pb (call jp::parse_bool_span vraw 0 (len vraw)))
             (if (lt pb 0) (then (ret (call mk_err "CEL macro predicate must be bool"))))
             (if (and (eq mk ca::MAC_ALL) (eq pb 0)) (then (ret (call mk_bool false))))
@@ -91,7 +97,7 @@
       (ret (call mk_ok (call jb::json_finish jout)))))
 
   (fn eval_list_node
-    (params (ref ast bytes) (ref doc bytes) (ref env bytes) (val id i64) (mut steps buf) (val depth i64))
+    (params (ref ast bytes) (ref doc bytes) (mut env CelEnv) (val id i64) (mut steps buf) (val depth i64))
     (eff alloc)
     (req (and (ge (len steps) 1) (ge depth 0) (le depth MAX_EVAL_DEPTH)))
     (ens (ge (len result) 1))
@@ -119,7 +125,7 @@
       (ret (call mk_ok (call jb::json_finish j)))))
 
   (fn eval_map_node
-    (params (ref ast bytes) (ref doc bytes) (ref env bytes) (val id i64) (mut steps buf) (val depth i64))
+    (params (ref ast bytes) (ref doc bytes) (mut env CelEnv) (val id i64) (mut steps buf) (val depth i64))
     (eff alloc)
     (req (and (ge (len steps) 1) (ge depth 0) (le depth MAX_EVAL_DEPTH)))
     (ens (ge (len result) 1))
@@ -153,7 +159,7 @@
       (ret (call mk_ok (call jb::json_finish j)))))
 
   (fn eval_binary_node
-    (params (ref ast bytes) (ref doc bytes) (ref env bytes) (val id i64) (mut steps buf) (val depth i64))
+    (params (ref ast bytes) (ref doc bytes) (mut env CelEnv) (val id i64) (mut steps buf) (val depth i64))
     (eff alloc)
     (req (and (ge (len steps) 1) (ge depth 0) (le depth MAX_EVAL_DEPTH)))
     (ens (ge (len result) 1))
@@ -193,7 +199,7 @@
       (ret (call eval_binary_eager op lraw (call raw_of rr2)))))
 
   (fn eval_node
-    (params (ref ast bytes) (ref doc bytes) (ref env bytes) (val id i64) (mut steps buf) (val depth i64))
+    (params (ref ast bytes) (ref doc bytes) (mut env CelEnv) (val id i64) (mut steps buf) (val depth i64))
     (eff alloc)
     (req (and (ge (len steps) 1) (ge depth 0) (le depth MAX_EVAL_DEPTH)))
     (ens (ge (len result) 1))
@@ -211,7 +217,7 @@
       (if (eq k ca::NK_IDENT)
         (then
           (let nm (call ca::cel_str_val ast id))
-          (let bound (call bind_lookup env nm))
+          (let bound (call env_lookup env nm))
           (if (gt (len bound) 0) (then (ret bound)))
           (let found (call eval_select_raw doc nm false))
           (if (call is_ok found) (then (ret found)))
@@ -267,6 +273,19 @@
           (ret (call eval_builtin_call (call ca::cel_str_val ast id) has_r rraw a0raw ac))))
       (ret (call mk_err "unknown CEL AST node"))))
 
+  (fn compile_cel
+    (params (ref expr bytes))
+    (eff alloc)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (if (eq (len expr) 0) (then (ret (call mk_err "empty CEL expression"))))
+      (let pr (call ca::parse_cel expr))
+      (if (or (lt (len pr) 2) (ne (load_u8 pr 0) 0)) (then (ret pr)))
+      (let ast (subslice_bytes pr 1 (sub (len pr) 1)))
+      (if (not (call ca::cel_validate ast)) (then (ret (call mk_err "invalid CEL1 AST"))))
+      (ret pr)))
+
   (fn eval_ast_json
     (params (ref ast bytes) (ref json_doc bytes) (val max_steps i64))
     (eff alloc)
@@ -278,7 +297,19 @@
       (let lim (select (lt max_steps 1) 1 (select (gt max_steps 100000) 100000 max_steps)))
       (let steps (alloc 1))
       (store steps 0 lim)
-      (ret (call eval_node ast json_doc "" (call ca::cel_root ast) steps 0))))
+      (let env (call env_new))
+      (ret (call eval_node ast json_doc env (call ca::cel_root ast) steps 0))))
+
+  (fn eval_ast_bool
+    (params (ref ast bytes) (ref json_doc bytes))
+    (eff alloc)
+    (ens (and (ge result -1) (le result 1)))
+    (ret i64)
+    (body
+      (let r (call eval_ast_json ast json_doc DEFAULT_MAX_STEPS))
+      (if (not (call is_ok r)) (then (ret -1)))
+      (let raw (call raw_of r))
+      (ret (call jp::parse_bool_span raw 0 (len raw)))))
 
   (fn eval_json
     (params (ref expr bytes) (ref json_doc bytes))

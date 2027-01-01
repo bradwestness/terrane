@@ -114,6 +114,155 @@
       (if (lt (len res) 9) (then (ret (alloc_bytes 9))))
       (ret res)))
 
+  (struct ParamBuf
+    (field count i64)
+    (field buf sb::StrBuf))
+
+  (fn param_buf_new
+    (params (val cap i64))
+    (eff alloc)
+    (ens (eq (get result count) 0))
+    (ret ParamBuf)
+    (body
+      (let c (select (lt cap 16) 16 (select (gt cap 65536) 65536 cap)))
+      (let b (call sb::str_buf_new c))
+      (do (call sb::str_buf_push_u32_le b 0))
+      (ret (new ParamBuf 0 b))))
+
+  (fn param_buf_push_null
+    (params (mut pb ParamBuf))
+    (eff alloc)
+    (ret unit)
+    (body
+      (let c (get pb count))
+      (if (or (lt c 0) (ge c 1000000)) (then (ret unit)))
+      (do (call sb::str_buf_push_u8 (get pb buf) PARAM_NULL))
+      (set_field pb count (add c 1))
+      (ret unit)))
+
+  (fn param_buf_push_int
+    (params (mut pb ParamBuf) (val val i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (let c (get pb count))
+      (if (or (lt c 0) (ge c 1000000)) (then (ret unit)))
+      (let b (get pb buf))
+      (do (call sb::str_buf_push_u8 b PARAM_INT))
+      (do (call sb::str_buf_push_u32_le b (band val 4294967295)))
+      (do (call sb::str_buf_push_u32_le b (band (shr_u val 32) 4294967295)))
+      (set_field pb count (add c 1))
+      (ret unit)))
+
+  (fn param_buf_push_bool
+    (params (mut pb ParamBuf) (val val bool))
+    (eff alloc)
+    (ret unit)
+    (body
+      (let c (get pb count))
+      (if (or (lt c 0) (ge c 1000000)) (then (ret unit)))
+      (let b (get pb buf))
+      (do (call sb::str_buf_push_u8 b PARAM_BOOL))
+      (do (call sb::str_buf_push_u8 b (select val 1 0)))
+      (set_field pb count (add c 1))
+      (ret unit)))
+
+  (fn param_buf_push_text
+    (params (mut pb ParamBuf) (ref val bytes))
+    (eff alloc)
+    (ret unit)
+    (body
+      (let c (get pb count))
+      (if (or (lt c 0) (ge c 1000000)) (then (ret unit)))
+      (let vn (len val))
+      (let clamped (select (le vn 1048570) vn 1048570))
+      (let b (get pb buf))
+      (do (call sb::str_buf_push_u8 b PARAM_TEXT))
+      (do (call sb::str_buf_push_u32_le b clamped))
+      (if (gt clamped 0) (then (do (call sb::str_buf_push_slice b val 0 clamped))))
+      (set_field pb count (add c 1))
+      (ret unit)))
+
+  (fn param_buf_finish
+    (params (mut pb ParamBuf))
+    (eff alloc)
+    (ens (ge (len result) 4))
+    (ret bytes)
+    (body
+      (let res (call sb::str_buf_finish (get pb buf)))
+      (if (lt (len res) 4) (then (ret (alloc_bytes 4))))
+      (let c0 (get pb count))
+      (let c (select (lt c0 0) 0 (select (gt c0 1000000) 1000000 c0)))
+      (store_u8 res 0 (band c 255))
+      (store_u8 res 1 (band (shr_u c 8) 255))
+      (store_u8 res 2 (band (shr_u c 16) 255))
+      (store_u8 res 3 (band (shr_u c 24) 255))
+      (ret res)))
+
+  (fn params_cursor_kind
+    (params (ref plist bytes) (val pos i64))
+    (eff)
+    (ens (and (ge result -1) (le result 3)))
+    (ret i64)
+    (body
+      (if (or (lt pos 4) (ge pos (len plist))) (then (ret -1)))
+      (let t (load_u8 plist pos))
+      (if (gt t 3) (then (ret -1)))
+      (ret t)))
+
+  (fn params_cursor_int
+    (params (ref plist bytes) (val pos i64))
+    (eff)
+    (ret i64)
+    (body
+      (let n (len plist))
+      (if (or (lt pos 4) (ge pos n)) (then (ret 0)))
+      (let t (load_u8 plist pos))
+      (if (and (eq t PARAM_INT) (ge (sub n pos) 9)) (then (ret (call rd_i64 plist (add pos 1)))))
+      (if (and (eq t PARAM_BOOL) (ge (sub n pos) 2)) (then (ret (load_u8 plist (add pos 1)))))
+      (ret 0)))
+
+  (fn params_cursor_text
+    (params (ref plist bytes) (val pos i64))
+    (eff)
+    (ret bytes)
+    (body
+      (let n (len plist))
+      (if (or (lt pos 4) (ge pos n)) (then (ret "")))
+      (if (or (ne (load_u8 plist pos) PARAM_TEXT) (lt (sub n pos) 5)) (then (ret "")))
+      (let sl (call rd_u32 plist (add pos 1)))
+      (let s0 (add pos 5))
+      (if (gt sl (sub n s0)) (then (ret "")))
+      (ret (subslice_bytes plist s0 sl))))
+
+  (fn params_cursor_next
+    (params (ref plist bytes) (val pos i64))
+    (eff)
+    (ens (or (eq result -1) (and (gt result pos) (le result (len plist)))))
+    (ret i64)
+    (body
+      (let n (len plist))
+      (if (or (lt pos 4) (ge pos n)) (then (ret -1)))
+      (let tag (load_u8 plist pos))
+      (let p (add pos 1))
+      (if (eq tag PARAM_NULL) (then (ret p)))
+      (if (eq tag PARAM_INT)
+        (then
+          (if (gt 8 (sub n p)) (then (ret -1)))
+          (ret (add p 8))))
+      (if (eq tag PARAM_BOOL)
+        (then
+          (if (gt 1 (sub n p)) (then (ret -1)))
+          (ret (add p 1))))
+      (if (eq tag PARAM_TEXT)
+        (then
+          (if (gt 4 (sub n p)) (then (ret -1)))
+          (let sl (call rd_u32 plist p))
+          (let s0 (add p 4))
+          (if (gt sl (sub n s0)) (then (ret -1)))
+          (ret (add s0 sl))))
+      (ret -1)))
+
   ; Seeks to byte offset of 0-based param `idx` in `plist`, returning `-1` if out of bounds.
   (fn param_offset_at
     (params (ref plist bytes) (val idx i64))
@@ -128,23 +277,9 @@
       (let_mut p 4)
       (let_mut i 0)
       (while (inv (and (ge i 0) (le i idx) (ge p 4) (le p n))) (decreases (sub idx i)) (and (lt i idx) (lt p n))
-        (let tag (load_u8 plist p))
-        (set p (add p 1))
-        (if (eq tag PARAM_NULL)
-          (then (set p p))
-          (elif (eq tag PARAM_INT)
-            (if (gt 8 (sub n p)) (then (ret -1)))
-            (set p (add p 8)))
-          (elif (eq tag PARAM_BOOL)
-            (if (gt 1 (sub n p)) (then (ret -1)))
-            (set p (add p 1)))
-          (elif (eq tag PARAM_TEXT)
-            (if (gt 4 (sub n p)) (then (ret -1)))
-            (let sl (call rd_u32 plist p))
-            (set p (add p 4))
-            (if (gt sl (sub n p)) (then (ret -1)))
-            (set p (add p sl)))
-          (else (ret -1)))
+        (let nxt (call params_cursor_next plist p))
+        (if (lt nxt 0) (then (ret -1)))
+        (set p nxt)
         (set i (add i 1)))
       (if (or (ne i idx) (ge p n)) (then (ret -1)))
       (ret p)))
@@ -157,9 +292,7 @@
     (body
       (let p (call param_offset_at plist idx))
       (if (lt p 0) (then (ret -1)))
-      (let t (load_u8 plist p))
-      (if (gt t 3) (then (ret -1)))
-      (ret t)))
+      (ret (call params_cursor_kind plist p))))
 
   (fn params_int_at
     (params (ref plist bytes) (val idx i64))
@@ -168,11 +301,7 @@
     (body
       (let p (call param_offset_at plist idx))
       (if (lt p 0) (then (ret 0)))
-      (let n (len plist))
-      (let t (load_u8 plist p))
-      (if (and (eq t PARAM_INT) (ge (sub n p) 9)) (then (ret (call rd_i64 plist (add p 1)))))
-      (if (and (eq t PARAM_BOOL) (ge (sub n p) 2)) (then (ret (load_u8 plist (add p 1)))))
-      (ret 0)))
+      (ret (call params_cursor_int plist p))))
 
   (fn params_text_at
     (params (ref plist bytes) (val idx i64))
@@ -181,10 +310,5 @@
     (body
       (let p (call param_offset_at plist idx))
       (if (lt p 0) (then (ret "")))
-      (let n (len plist))
-      (if (or (ne (load_u8 plist p) PARAM_TEXT) (lt (sub n p) 5)) (then (ret "")))
-      (let sl (call rd_u32 plist (add p 1)))
-      (let s0 (add p 5))
-      (if (gt sl (sub n s0)) (then (ret "")))
-      (ret (subslice_bytes plist s0 sl))))
+      (ret (call params_cursor_text plist p))))
 )

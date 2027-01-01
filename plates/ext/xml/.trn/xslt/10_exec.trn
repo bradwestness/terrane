@@ -452,7 +452,7 @@
     (body
       (let xdom (call parse_dom_only xslt_doc))
       (if (eq (len xdom) 0) (then (ret false)))
-      (let st (new XsltState OUT_XML 0 (alloc MAX_TEMPLATES) 0 ""))
+      (let st (call xslt_state_new))
       (ret (call index_stylesheet xdom st))))
 
   (fn xslt_transform
@@ -465,7 +465,7 @@
       (if (eq (len sdom) 0) (then (ret (call xslt_err "invalid source XML"))))
       (let xdom (call parse_dom_only xslt_doc))
       (if (eq (len xdom) 0) (then (ret (call xslt_err "invalid XSLT stylesheet"))))
-      (let st (new XsltState OUT_XML 0 (alloc MAX_TEMPLATES) 0 ""))
+      (let st (call xslt_state_new))
       (if (not (call index_stylesheet xdom st)) (then (ret (call xslt_err "invalid XSLT stylesheet"))))
       (let_mut out (call sb::str_buf_new 128))
       (do (call sb::str_buf_push_u8 out 0))
