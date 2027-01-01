@@ -3,6 +3,7 @@
   (use std/alloc/str_buf as sb)
   (use std/net/tcp as tcp)
   (use ext/tls/conn as tls)
+  (use ext/sql/driver as sqld)
   (use ext/mssql/tds as tds)
 
   (const MAX_MSG_BYTES i64 16777216)
@@ -149,6 +150,10 @@
     (ret bytes)
     (body
       (if (not (get conn ok)) (then (ret "")))
+      (if (gt (len payload) MAX_MSG_BYTES)
+        (then
+          (set_field conn last_err "TDS request payload exceeds 16 MiB limit")
+          (ret "")))
       (let pid (call next_pkt_id conn))
       (let pkt_sz (get conn pkt_size))
       (let wire_pkt (call tds::tds_frame_packets pkt_type payload pkt_sz pid))
@@ -164,10 +169,11 @@
         (let hdr8 (call read_exact_n conn 8))
         (if (ne (len hdr8) 8) (then (ret "")))
         (let h (call tds::tds_parse_header hdr8))
-        (if (or (not (get h ok)) (lt (get h length) 8) (gt (get h length) 65535))
+        (if (or (not (get h ok)) (ne (get h pkt_type) tds::TDS_TABULAR_RESULT)
+                (lt (get h length) 8) (gt (get h length) 65535))
           (then
             (set_field conn ok false)
-            (set_field conn last_err "invalid TDS response header")
+            (set_field conn last_err "invalid TDS response header or packet type")
             (ret "")))
         (let plen (sub (get h length) 8))
         (if (gt plen (sub MAX_MSG_BYTES total))
@@ -233,6 +239,17 @@
         (then
           (set_field conn last_err "invalid SQL Server port")
           (ret conn)))
+      (let fed_req (gt (len (get cfg fedauth_token)) 0))
+      (if (and fed_req (not (get cfg use_tls)))
+        (then
+          (set_field conn last_err "Entra ID FEDAUTH requires TDS 8.0 TLS encryption")
+          (ret conn)))
+      (if (or (gt (len (get cfg host)) 4096) (gt (len (get cfg database)) 4096)
+              (gt (len (get cfg username)) 4096) (gt (len (get cfg password)) 4096)
+              (gt (len (get cfg app_name)) 4096) (gt (len (get cfg fedauth_token)) 65536))
+        (then
+          (set_field conn last_err "LOGIN7 field exceeds 16-bit TDS limit")
+          (ret conn)))
       (if (get cfg use_tls)
         (then
           ; MS-TDS 8.0 Strict Encryption: TLS 1.3 handshake before PRELOGIN / LOGIN7.
@@ -252,14 +269,27 @@
           (set conn (new MssqlConn true false fd (call dummy_tls) 4096 0 0 "" "" 0))))
       ; 1. PRELOGIN (ENCRYPT_ON for TDS 8.0 TLS, ENCRYPT_NOT_SUP for cleartext TDS 7.4)
       (let enc_mode (select (get cfg use_tls) tds::ENCRYPT_ON tds::ENCRYPT_NOT_SUP))
-      (let fed_req (gt (len (get cfg fedauth_token)) 0))
       (let pre_req (call tds::encode_prelogin enc_mode fed_req))
       (let pre_resp (call tds_roundtrip conn tds::TDS_PRELOGIN pre_req))
-      (if (lt (call tds::decode_prelogin_encrypt pre_resp) 0)
+      (let srv_enc (call tds::decode_prelogin_encrypt pre_resp))
+      (if (lt srv_enc 0)
         (then
           (do (call mssql_close conn))
           (set_field conn last_err "PRELOGIN handshake failed")
           (ret conn)))
+      (if (get cfg use_tls)
+        (then
+          (if (and (ne srv_enc tds::ENCRYPT_ON) (ne srv_enc tds::ENCRYPT_REQ))
+            (then
+              (do (call mssql_close conn))
+              (set_field conn last_err "server refused required TDS encryption")
+              (ret conn))))
+        (else
+          (if (or (eq srv_enc tds::ENCRYPT_ON) (eq srv_enc tds::ENCRYPT_REQ))
+            (then
+              (do (call mssql_close conn))
+              (set_field conn last_err "server requires TLS encryption")
+              (ret conn)))))
       ; 2. LOGIN7 (SQL Auth or Entra ID FEDAUTH)
       (let login_req (call tds::encode_login7 (get cfg host) (get cfg database) (get cfg username)
                        (get cfg password) (get cfg app_name) (get cfg fedauth_token)))
