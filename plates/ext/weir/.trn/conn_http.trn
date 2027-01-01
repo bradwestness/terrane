@@ -4,6 +4,20 @@
   (use ext/http/client as hcli)
   (use ext/weir/envelope as env)
 
+  (fn is_safe_hdr_val
+    (params (ref s bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len s))
+      (if (or (eq n 0) (gt n 256)) (then (ret false)))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 s i))
+        (if (or (lt c 32) (ge c 127)) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
   (fn webhook_post_once
     (params (ref cli hcli::HttpClient) (ref r env::RouteResult))
     (eff alloc clock fs net rng)
@@ -12,7 +26,7 @@
       (let _kind (call env::sink_kind_name env::SINK_WEBHOOK))
       (let hdrs (call sb::str_buf_new 128))
       (do (call sb::str_buf_push_bytes hdrs "Content-Type: application/json\r\nAccept: application/json\r\n"))
-      (if (gt (len (get r out_key)) 0)
+      (if (call is_safe_hdr_val (get r out_key))
         (then (do (call sb::str_buf_push_bytes hdrs "X-Weir-Key: "))
               (do (call sb::str_buf_push_bytes hdrs (get r out_key)))
               (do (call sb::str_buf_push_bytes hdrs "\r\n"))))

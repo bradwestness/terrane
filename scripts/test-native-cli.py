@@ -34392,8 +34392,8 @@ Exercises lazy HWM zeroing and returns `0` on success.
         assert len(state["ensured"]) >= 1 and state["ensured"][0]["consumer_group"] == "weir-orders", state
         assert all(a == "Bearer test-jwt" for a in state["auth"]), state["auth"]
         assert len(state["puts"]) == 2, state["puts"]
-        assert state["puts"][0]["key"] == ["orders", "ord-1"] and len(state["puts"][0]["idempotency_key"]) == 36, state["puts"][0]
-        assert state["puts"][1]["key"] == ["orders", "ord-2"] and len(state["puts"][1]["idempotency_key"]) == 36, state["puts"][1]
+        assert state["puts"][0]["key"] == ["routed", "orders", "ord-1"] and len(state["puts"][0]["idempotency_key"]) == 36, state["puts"][0]
+        assert state["puts"][1]["key"] == ["routed", "orders", "ord-2"] and len(state["puts"][1]["idempotency_key"]) == 36, state["puts"][1]
         assert len(state["checkpoints"]) >= 1 and state["checkpoints"][0]["cursors"][0]["position"] == 2, state["checkpoints"]
 
     def test_weir_1_2_persist_dlq_checkpoint_and_flow_batteries(self) -> None:
@@ -34633,8 +34633,13 @@ Exercises lazy HWM zeroing and returns `0` on success.
                 auth_h = {"Authorization": "Bearer ops-secret-42", "Content-Type": "application/json"}
                 conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
                 try:
-                    # 1. Dashboard renders live inline SVG topology + Send Test Event form
+                    # 1. Dashboard renders live inline SVG topology; ops panel / Send Test Event form require admin token
                     conn.request("GET", "/")
+                    r_dash_un = conn.getresponse()
+                    dash_un_html = r_dash_un.read().decode("utf-8")
+                    assert r_dash_un.status == 200 and 'id="weir-topology-svg"' in dash_un_html and 'id="weir-inject-form"' not in dash_un_html, dash_un_html[:300]
+
+                    conn.request("GET", "/", headers=auth_h)
                     r_dash = conn.getresponse()
                     dash_html = r_dash.read().decode("utf-8")
                     assert r_dash.status == 200 and 'id="weir-topology-svg"' in dash_html and 'id="weir-inject-form"' in dash_html, dash_html[:300]
@@ -34650,15 +34655,18 @@ Exercises lazy HWM zeroing and returns `0` on success.
                     r_un = conn.getresponse(); _ = r_un.read()
                     assert r_un.status == 401, f"expected 401 without admin token, got {r_un.status}"
 
-                    # 4. Pause & resume background worker
+                    # 4. Pause & resume background worker (verify GET /api/workers and /api/dlq also require admin token)
+                    conn.request("GET", "/api/dlq")
+                    r_un_dlq = conn.getresponse(); _ = r_un_dlq.read()
+                    assert r_un_dlq.status == 401, f"expected 401 on unauthenticated GET /api/dlq, got {r_un_dlq.status}"
                     conn.request("POST", "/api/workers/bg_src/pause", headers=auth_h)
                     assert json.loads(conn.getresponse().read())["paused"] is True
-                    conn.request("GET", "/api/workers")
+                    conn.request("GET", "/api/workers", headers=auth_h)
                     wj = json.loads(conn.getresponse().read())
                     assert wj["workers"][0]["paused"] is True, wj
                     conn.request("POST", "/api/workers/bg_src/resume", headers=auth_h)
                     assert json.loads(conn.getresponse().read())["resumed"] is True
-                    conn.request("GET", "/api/workers")
+                    conn.request("GET", "/api/workers", headers=auth_h)
                     assert json.loads(conn.getresponse().read())["workers"][0]["paused"] is False
 
                     # 5. Force-shed valve override -> /api/inject routes into DLQ -> DLQ inspector table + /discard
@@ -34670,18 +34678,18 @@ Exercises lazy HWM zeroing and returns `0` on success.
                     r_inj = conn.getresponse(); j_inj = json.loads(r_inj.read())
                     assert r_inj.status == 202 and j_inj["injected"] is True, j_inj
 
-                    conn.request("GET", "/api/dlq")
+                    conn.request("GET", "/api/dlq", headers=auth_h)
                     dlq_j = json.loads(conn.getresponse().read())
                     assert dlq_j["count"] == 1, dlq_j
                     dlq_id = dlq_j["items"][0]["id"]
 
-                    conn.request("GET", "/partials/ops")
+                    conn.request("GET", "/partials/ops", headers=auth_h)
                     ops_h = conn.getresponse().read().decode("utf-8")
                     assert 'id="weir-dlq-table"' in ops_h and f"/api/dlq/{dlq_id}/discard" in ops_h, ops_h
 
                     conn.request("POST", f"/api/dlq/{dlq_id}/discard", headers=auth_h)
                     assert json.loads(conn.getresponse().read())["discarded"] is True
-                    conn.request("GET", "/api/dlq")
+                    conn.request("GET", "/api/dlq", headers=auth_h)
                     assert json.loads(conn.getresponse().read())["count"] == 0
 
                     # 6. Restore valve to auto + reset sink breaker

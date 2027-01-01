@@ -112,8 +112,11 @@
              (do (call sb::str_buf_push_bytes b (get ev channel)))
              (do (call sb::str_buf_push_bytes b " key="))
              (do (call sb::str_buf_push_bytes b (get ev key)))
-             (do (call sb::str_buf_push_bytes b "\npayload="))
-             (do (call sb::str_buf_push_bytes b (get ev payload_json)))
+             (do (call sb::str_buf_push_bytes b "\n<untrusted_payload>\n"))
+             (let p (get ev payload_json))
+             (let plen (select (gt (len p) 4096) 4096 (len p)))
+             (if (gt plen 0) (then (do (call sb::str_buf_push_slice b p 0 plen))))
+             (do (call sb::str_buf_push_bytes b "\n</untrusted_payload>"))
              (ret (call sb::str_buf_finish b))))))
 
   (fn rules_undecided
@@ -124,17 +127,41 @@
     (body
       (ret (new env::RouteResult "" "" "" "" "" "" "" 0 false))))
 
+  (fn is_decision_hdr_line
+    (params (ref s bytes) (val off i64) (val llen i64))
+    (eff)
+    (req (and (ge off 0) (ge llen 0) (le off (len s)) (le llen (sub (len s) off))))
+    (ret bool)
+    (body
+      (if (lt llen 16) (then (ret false)))
+      (let pfx "x-weir-decision-")
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i 16))) (decreases (sub 16 i)) (lt i 16)
+        (let c0 (load_u8 s (add off i)))
+        (let c (select (and (ge c0 65) (le c0 90)) (add c0 32) c0))
+        (if (ne c (load_u8 pfx i)) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
   (fn build_decision_headers
     (params (ref orig_hdrs bytes) (ref v dc::GateVerdict) (ref model_id bytes))
     (eff alloc)
     (ret bytes)
     (body
       (let b (call sb::str_buf_new 192))
-      (if (gt (len orig_hdrs) 0)
-        (then
-          (do (call sb::str_buf_push_bytes b orig_hdrs))
-          (if (ne (load_u8 orig_hdrs (sub (len orig_hdrs) 1)) 10)
-            (then (do (call sb::str_buf_push_u8 b 10))))))
+      (let n (len orig_hdrs))
+      (let_mut pos 0)
+      (while (inv (and (ge pos 0) (le pos n))) (decreases (sub n pos)) (lt pos n)
+        (let_mut nl pos)
+        (while (inv (and (ge nl pos) (le nl n))) (decreases (sub n nl)) (lt nl n)
+          (if (eq (load_u8 orig_hdrs nl) 10) (then (break)))
+          (set nl (add nl 1)))
+        (let llen (sub nl pos))
+        (if (and (gt llen 0) (not (call is_decision_hdr_line orig_hdrs pos llen)))
+          (then
+            (do (call sb::str_buf_push_slice b orig_hdrs pos llen))
+            (do (call sb::str_buf_push_u8 b 10))))
+        (set pos (select (lt nl n) (add nl 1) n)))
       (do (call sb::str_buf_push_bytes b "x-weir-decision-outcome="))
       (do (call sb::str_buf_push_bytes b (call dc::outcome_name (get v outcome))))
       (do (call sb::str_buf_push_bytes b "\nx-weir-decision-choice="))
