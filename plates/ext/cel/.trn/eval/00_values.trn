@@ -106,44 +106,145 @@
       (let b3 (load_u8 b (add off 3)))
       (ret (add (add b0 (mul b1 256)) (add (mul b2 65536) (mul b3 16777216))))))
 
-  ; Prepends `(name, raw_json)` to immutable lexical binding stack `env`.
-  (fn bind_prepend
-    (params (ref env bytes) (ref name bytes) (ref val_raw bytes))
+  (const MAX_ENV_FRAMES i64 48)
+
+  (struct CelEnv
+    (field depth i64)
+    (field names sb::StrBuf)
+    (field vals sb::StrBuf)
+    (field meta buf))
+
+  (fn env_new
+    (params)
     (eff alloc)
-    (ret bytes)
+    (ret CelEnv)
     (body
-      (let en (len env)) (let nn (len name)) (let vn (len val_raw))
-      (let cap0 (select (and (le en 40000) (le nn 1000) (le vn 20000)) (add (add en nn) (add vn 16)) 4096))
-      (let b (call sb::str_buf_new (select (le cap0 65536) cap0 4096)))
-      (do (call sb::str_buf_push_u32_le b nn))
-      (do (call sb::str_buf_push_bytes b name))
-      (do (call sb::str_buf_push_u32_le b vn))
-      (do (call sb::str_buf_push_bytes b val_raw))
-      (do (call sb::str_buf_push_bytes b env))
-      (ret (call sb::str_buf_finish b))))
+      (ret (new CelEnv 0 (call sb::str_buf_new 64) (call sb::str_buf_new 256) (alloc 192)))))
+
+  ; Pushes `(name, val_raw)` onto mutable lexical binding stack in O(|name| + |val_raw|) (zero outer-scope copy).
+  (fn env_push
+    (params (mut env CelEnv) (ref name bytes) (ref val_raw bytes))
+    (eff alloc)
+    (ret bool)
+    (body
+      (let d (get env depth))
+      (let nb (get env names))
+      (let vb (get env vals))
+      (let meta (get env meta))
+      (if (or (lt d 0) (ge d MAX_ENV_FRAMES) (lt (len meta) 192)) (then (ret false)))
+      (let noff (get nb count))
+      (let voff (get vb count))
+      (if (or (gt noff 16384) (gt voff 65536) (gt (len name) 1024) (gt (len val_raw) 16384))
+        (then (ret false)))
+      (do (call sb::str_buf_push_bytes nb name))
+      (do (call sb::str_buf_push_bytes vb val_raw))
+      (let base (mul d 4))
+      (store meta base noff)
+      (store meta (add base 1) (len name))
+      (store meta (add base 2) voff)
+      (store meta (add base 3) (len val_raw))
+      (set_field env depth (add d 1))
+      (ret true)))
+
+  ; Pops top binding in O(1) by rewinding `names`/`vals` lengths.
+  (fn env_pop
+    (params (mut env CelEnv))
+    (eff)
+    (ret unit)
+    (body
+      (let d (get env depth))
+      (let meta (get env meta))
+      (if (or (le d 0) (gt d MAX_ENV_FRAMES) (lt (len meta) 192)) (then (ret unit)))
+      (let nd (sub d 1))
+      (let base (mul nd 4))
+      (let noff (load meta base))
+      (let voff (load meta (add base 2)))
+      (let nb (get env names))
+      (let vb (get env vals))
+      (if (and (ge noff 0) (le noff (len (get nb data)))) (then (set_field nb count noff)))
+      (if (and (ge voff 0) (le voff (len (get vb data)))) (then (set_field vb count voff)))
+      (set_field env depth nd)
+      (ret unit)))
 
   ; Looks up innermost binding `name` in `env`; returns `"\x00" + raw_json` or `""` if absent.
-  (fn bind_lookup
-    (params (ref env bytes) (ref name bytes))
+  (fn env_lookup
+    (params (ref env CelEnv) (ref name bytes))
     (eff alloc)
     (ret bytes)
     (body
-      (let n (len env)) (let nl (len name))
-      (let_mut p 0)
-      (while (inv (and (ge p 0) (le p n))) (decreases (sub n p)) (lt p n)
-        (if (gt 4 (sub n p)) (then (break)))
-        (let kl (call rd_u32 env p))
-        (let p1 (add p 4))
-        (if (gt kl (sub n p1)) (then (break)))
-        (let p2 (add p1 kl))
-        (if (gt 4 (sub n p2)) (then (break)))
-        (let vl (call rd_u32 env p2))
-        (let p3 (add p2 4))
-        (if (gt vl (sub n p3)) (then (break)))
-        (if (and (eq kl nl) (call cur::slices_eq env p1 kl name 0 nl))
-          (then (ret (call mk_ok (subslice_bytes env p3 vl)))))
-        (set p (add p3 vl)))
+      (let d0 (get env depth))
+      (let meta (get env meta))
+      (if (or (le d0 0) (gt d0 MAX_ENV_FRAMES) (lt (len meta) 192)) (then (ret "")))
+      (let ndata (get (get env names) data))
+      (let vdata (get (get env vals) data))
+      (let nl (len name))
+      (let_mut i (sub d0 1))
+      (while (inv (and (ge i -1) (lt i d0))) (decreases (add i 1)) (ge i 0)
+        (let base (mul i 4))
+        (let noff (load meta base))
+        (let nlen (load meta (add base 1)))
+        (if (and (eq nlen nl) (ge noff 0) (le noff (len ndata)) (le nlen (sub (len ndata) noff))
+                 (call cur::slices_eq ndata noff nlen name 0 nl))
+          (then
+            (let voff (load meta (add base 2)))
+            (let vlen (load meta (add base 3)))
+            (if (and (ge voff 0) (ge vlen 0) (le voff (len vdata)) (le vlen (sub (len vdata) voff)))
+              (then (ret (call mk_ok (subslice_bytes vdata voff vlen)))))
+            (ret "")))
+        (set i (sub i 1)))
       (ret "")))
+
+  ; Skips JSON ASCII whitespace in `s[p0..en)`.
+  (fn skip_json_ws
+    (params (ref s bytes) (val p0 i64) (val en i64))
+    (eff)
+    (req (and (ge p0 0) (le p0 en) (le en (len s))))
+    (ens (and (ge result p0) (le result en)))
+    (ret i64)
+    (body
+      (let_mut p p0)
+      (while (inv (and (ge p p0) (le p en))) (decreases (sub en p)) (lt p en)
+        (let c (load_u8 s p))
+        (if (or (eq c 32) (eq c 9) (eq c 10) (eq c 13))
+          (then (set p (add p 1)))
+          (else (break))))
+      (ret p)))
+
+  ; Initializes a forward JSON array cursor over `s[0..len(s))`. Returns cursor offset after `[` or `-1`.
+  (fn json_arr_init
+    (params (ref s bytes))
+    (eff)
+    (ens (and (ge result -1) (le result (len s))))
+    (ret i64)
+    (body
+      (let n (len s))
+      (let p0 (call skip_json_ws s 0 n))
+      (if (or (ge p0 n) (ne (load_u8 s p0) 91)) (then (ret -1)))
+      (ret (call skip_json_ws s (add p0 1) n))))
+
+  ; Steps forward JSON array cursor `pos`; writes element span `[s, e)` to `sp[0..2)` and returns
+  ; next cursor offset (`> pos`), `0` on `]`, or `-1` on error.
+  (fn json_arr_next
+    (params (ref s bytes) (val pos i64) (mut sp buf))
+    (eff)
+    (req (and (ge pos 0) (le pos (len s)) (ge (len sp) 2)))
+    (ens (and (ge result -1) (le result (len s))))
+    (ret i64)
+    (body
+      (let n (len s))
+      (let p0 (call skip_json_ws s pos n))
+      (if (ge p0 n) (then (ret -1)))
+      (if (eq (load_u8 s p0) 93) (then (ret 0)))
+      (let ve (call jp::skip_value s p0 n))
+      (if (or (le ve p0) (gt ve n)) (then (ret -1)))
+      (store sp 0 p0)
+      (store sp 1 ve)
+      (let p1 (call skip_json_ws s ve n))
+      (if (ge p1 n) (then (ret -1)))
+      (let sep (load_u8 s p1))
+      (if (eq sep 44) (then (ret (call skip_json_ws s (add p1 1) n))))
+      (if (eq sep 93) (then (ret p1)))
+      (ret -1)))
 
   (fn parse_strict_i64
     (params (ref raw bytes) (mut out buf))

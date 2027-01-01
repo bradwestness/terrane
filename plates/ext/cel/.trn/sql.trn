@@ -14,7 +14,7 @@
   (struct SqlCompile
     (field dialect i64)
     (field sql sb::StrBuf)
-    (field params bytes)
+    (field params sq::ParamBuf)
     (field pcnt i64)
     (field err bytes))
 
@@ -51,7 +51,7 @@
       (ret unit)))
 
   (fn push_placeholder
-    (params (mut st SqlCompile))
+    (params (mut st SqlCompile) (val pk i64))
     (eff alloc)
     (ret bool)
     (body
@@ -64,7 +64,6 @@
         (then
           (if (eq (get st dialect) sq::DIALECT_CLICKHOUSE)
             (then
-              (let pk (call sq::params_kind_at (get st params) c))
               (let ty (select (eq pk sq::PARAM_INT) ":Int64}" (select (eq pk sq::PARAM_BOOL) ":Bool}" ":String}")))
               (do (call sb::str_buf_push_bytes b "{p"))
               (do (call sb::str_buf_push_i64 b n1))
@@ -151,8 +150,8 @@
         (then
           (if (eq k ca::NK_INT)
             (then
-              (set_field st params (call sq::params_push_int (get st params) (call ca::cel_int_val ast nid)))
-              (ret (call push_placeholder st))))
+              (do (call sq::param_buf_push_int (get st params) (call ca::cel_int_val ast nid)))
+              (ret (call push_placeholder st sq::PARAM_INT))))
           (if (and (eq k ca::NK_UNARY) (eq (call ca::cel_aux ast nid) ca::UOP_NEG))
             (then
               (let c0 (call ca::cel_c0 ast nid))
@@ -160,19 +159,19 @@
                 (then
                   (let v (call ca::cel_int_val ast c0))
                   (if (eq v -9223372036854775808) (then (ret (call set_err st "integer literal overflow"))))
-                  (set_field st params (call sq::params_push_int (get st params) (sub 0 v)))
-                  (ret (call push_placeholder st))))))
+                  (do (call sq::param_buf_push_int (get st params) (sub 0 v)))
+                  (ret (call push_placeholder st sq::PARAM_INT))))))
           (ret (call set_err st "CEL SQL type mismatch"))))
       (if (eq want_ty COL_BOOL)
         (then
           (if (ne k ca::NK_BOOL) (then (ret (call set_err st "CEL SQL type mismatch"))))
-          (set_field st params (call sq::params_push_bool (get st params) (ne (call ca::cel_aux ast nid) 0)))
-          (ret (call push_placeholder st))))
+          (do (call sq::param_buf_push_bool (get st params) (ne (call ca::cel_aux ast nid) 0)))
+          (ret (call push_placeholder st sq::PARAM_BOOL))))
       (if (eq want_ty COL_TEXT)
         (then
           (if (ne k ca::NK_STR) (then (ret (call set_err st "CEL SQL type mismatch"))))
-          (set_field st params (call sq::params_push_text (get st params) (call ca::cel_str_val ast nid)))
-          (ret (call push_placeholder st))))
+          (do (call sq::param_buf_push_text (get st params) (call ca::cel_str_val ast nid)))
+          (ret (call push_placeholder st sq::PARAM_TEXT))))
       (ret (call set_err st "CEL SQL type mismatch"))))
 
   (fn sql_cmp_op_str
@@ -253,8 +252,8 @@
       (if (eq (len qcol) 0) (then (ret (call set_err st "invalid SQL column identifier"))))
       (do (call push_sql st qcol))
       (do (call push_sql st " LIKE "))
-      (set_field st params (call sq::params_push_text (get st params) pat))
-      (if (not (call push_placeholder st)) (then (ret false)))
+      (do (call sq::param_buf_push_text (get st params) pat))
+      (if (not (call push_placeholder st sq::PARAM_TEXT)) (then (ret false)))
       (if (eq (get st dialect) sq::DIALECT_MYSQL)
         (then (do (call push_sql st " ESCAPE '\\\\'")))
         (elif (ne (get st dialect) sq::DIALECT_CLICKHOUSE)
@@ -315,7 +314,7 @@
       (if (or (lt (len pr) 2) (ne (load_u8 pr 0) 0)) (then (ret pr)))
       (let ast (subslice_bytes pr 1 (sub (len pr) 1)))
       (if (not (call ca::cel_validate ast)) (then (ret "\x01invalid CEL1 AST")))
-      (let st (new SqlCompile dialect (call sb::str_buf_new 128) (call sq::params_new) 0 ""))
+      (let st (new SqlCompile dialect (call sb::str_buf_new 128) (call sq::param_buf_new 64) 0 ""))
       (if (not (call compile_node ast schema_cols st (call ca::cel_root ast) 0))
         (then
           (let eb (call sb::str_buf_new 64))
@@ -330,7 +329,7 @@
         (then (ret "\x01SQL buffer error")))
       (let raw_sql (call sb::str_buf_finish sb_sql))
       (let dial_sql (call sq::rewrite_placeholders raw_sql dialect))
-      (let ptlv (get st params))
+      (let ptlv (call sq::param_buf_finish (get st params)))
       (let out (call sb::str_buf_new 256))
       (do (call sb::str_buf_push_u8 out 0))
       (do (call sb::str_buf_push_u32_le out (len dial_sql)))

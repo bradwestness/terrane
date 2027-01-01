@@ -61,7 +61,46 @@
     (field row_count i64)
     (field row_desc_raw bytes)
     (field rows_blob bytes)
-    (field err_msg bytes))
+    (field err_msg bytes)
+    (field row_offs buf))
+
+  (fn pg_res_err
+    (params (val ts i64) (ref msg bytes))
+    (eff alloc)
+    (ens (not (get result ok)))
+    (ret PgResult)
+    (body (ret (new PgResult false ts 0 0 0 "" "" msg (alloc 0)))))
+
+  (fn build_row_offs
+    (params (ref rows_blob bytes) (val row_cnt i64))
+    (eff alloc)
+    (ret buf)
+    (body
+      (let n (len rows_blob))
+      (if (or (le row_cnt 0) (gt row_cnt 100000) (lt n 4)) (then (ret (alloc 0))))
+      (let offs (alloc row_cnt))
+      (let_mut pos 0)
+      (let_mut r 0)
+      (while (inv (and (ge r 0) (le r row_cnt) (ge pos 0) (le pos n))) (decreases (sub row_cnt r)) (lt r row_cnt)
+        (if (gt 4 (sub n pos)) (then (break)))
+        (store offs r pos)
+        (let rlen (bor (shl (load_u8 rows_blob pos) 24)
+                    (bor (shl (load_u8 rows_blob (add pos 1)) 16)
+                      (bor (shl (load_u8 rows_blob (add pos 2)) 8) (load_u8 rows_blob (add pos 3))))))
+        (set pos (add pos 4))
+        (if (or (lt rlen 0) (gt rlen (sub n pos))) (then (break)))
+        (set pos (add pos rlen))
+        (set r (add r 1)))
+      (ret offs)))
+
+  (fn pg_res_ok
+    (params (val ok bool) (val ts i64) (val rows_aff i64) (val col_cnt i64) (val row_cnt i64)
+            (ref row_desc bytes) (ref rows_blob bytes) (ref err_msg bytes))
+    (eff alloc)
+    (ret PgResult)
+    (body
+      (let offs (call build_row_offs rows_blob row_cnt))
+      (ret (new PgResult ok ts rows_aff col_cnt row_cnt row_desc rows_blob err_msg offs))))
 
   (fn_type PgTxFn (params PgConn) (eff alloc net) (ret i64))
 

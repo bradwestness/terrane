@@ -26,6 +26,15 @@ comprehension macros (`all`, `exists`, `exists_one`, `filter`, `map`) under a st
 
 ## Behavior
 
+### `compile_cel(expr: bytes) -> bytes`
+Parses and validates a CEL expression once into `"\x00" + CEL1_ast` for amortized reuse across
+multiple rows/items via `eval_ast_json` / `eval_ast_bool`, or `"\x01<reason>"` on parse error.
+- Returns `len(result) >= 1`
+
+| expr | returns |
+| --- | --- |
+| "" | "\x01empty CEL expression" |
+
 ### `eval_ast_json(ast: bytes, json_doc: bytes, max_steps: int) -> bytes`
 Evaluates a validated `CEL1` AST `ast` against JSON activation `json_doc` within `max_steps`
 evaluation steps (`1..=100000`). Returns `"\x00" + json_value` on success, or `"\x01<reason>"`
@@ -35,6 +44,16 @@ on error or budget exhaustion.
 | ast | json_doc | max_steps | returns |
 | --- | --- | --- | --- |
 | "" | "{}" | 100 | "\x01invalid CEL1 AST" |
+
+### `eval_ast_bool(ast: bytes, json_doc: bytes) -> int`
+Evaluates a pre-compiled `CEL1` AST boolean predicate against `json_doc` (default budget `10000`
+steps), returning `1` for `true`, `0` for `false`, or `-1` on evaluation error or non-boolean
+result.
+- Returns `-1 <= result <= 1`
+
+| ast | json_doc | returns |
+| --- | --- | --- |
+| "" | "{}" | -1 |
 
 ### `eval_json(expr: bytes, json_doc: bytes) -> bytes`
 Parses and evaluates CEL expression `expr` against JSON document `json_doc` (default budget

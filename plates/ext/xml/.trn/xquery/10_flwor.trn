@@ -324,27 +324,47 @@
         (store klens i (len ks))
         (set i (add i 1)))
       (let pdata (call sb::str_buf_as_bytes kpool))
-      (let_mut a 1)
-      (while (inv (and (ge a 1) (le a cnt))) (decreases (sub cnt a)) (lt a cnt)
-        (let ki (load order a))
-        (let_mut b a)
-        (let_mut done false)
-        (while (inv (and (ge b 0) (le b a))) (decreases (add b (select done 0 1))) (and (gt b 0) (not done))
-          (let pi (load order (sub b 1)))
-          (let_mut cmp 0)
-          (if (and (ge pi 0) (lt pi MAX_FLWOR_TUPLES) (ge ki 0) (lt ki MAX_FLWOR_TUPLES))
-            (then
-              (if all_num
-                (then
-                  (let pv (load knums pi)) (let kv (load knums ki))
-                  (if (lt pv kv) (then (set cmp -1)) (else (if (gt pv kv) (then (set cmp 1))))))
-                (else
-                  (set cmp (call cur::cmp_slices pdata (load koffs pi) (load klens pi) pdata (load koffs ki) (load klens ki)))))))
-          (if (select is_desc (lt cmp 0) (gt cmp 0))
-            (then (store order b pi) (set b (sub b 1)))
-            (else (set done true))))
-        (store order b ki)
-        (set a (add a 1)))
+      ; Bottom-up iterative stable merge sort in O(N log N).
+      (let tmp (alloc MAX_FLWOR_TUPLES))
+      (let_mut width 1)
+      (while (inv (and (ge width 1) (le width 1024))) (decreases (sub 1024 width)) (lt width cnt)
+        (let_mut left 0)
+        (while (inv (and (ge left 0) (le left cnt))) (decreases (sub cnt left)) (lt left cnt)
+          (let mid0 (add left width))
+          (let mid (select (lt mid0 cnt) mid0 cnt))
+          (let right0 (add mid width))
+          (let right (select (lt right0 cnt) right0 cnt))
+          (let_mut li left)
+          (let_mut ri mid)
+          (let_mut di left)
+          (while (inv (and (ge li left) (le li mid) (ge ri mid) (le ri right) (ge di left) (le di right) (eq (sub di left) (add (sub li left) (sub ri mid)))))
+                 (decreases (sub right di)) (lt di right)
+            (let_mut take_left true)
+            (if (ge li mid)
+              (then (set take_left false))
+              (elif (lt ri right)
+                (let lidx (load order li))
+                (let ridx (load order ri))
+                (let_mut cmp 0)
+                (if (and (ge lidx 0) (lt lidx MAX_FLWOR_TUPLES) (ge ridx 0) (lt ridx MAX_FLWOR_TUPLES))
+                  (then
+                    (if all_num
+                      (then
+                        (let lv (load knums lidx)) (let rv (load knums ridx))
+                        (if (lt lv rv) (then (set cmp -1)) (elif (gt lv rv) (set cmp 1))))
+                      (else
+                        (set cmp (call cur::cmp_slices pdata (load koffs lidx) (load klens lidx) pdata (load koffs ridx) (load klens ridx)))))))
+                (if (select is_desc (lt cmp 0) (gt cmp 0)) (then (set take_left false)))))
+            (if take_left
+              (then (store tmp di (load order li)) (set li (add li 1)))
+              (else (store tmp di (load order ri)) (set ri (add ri 1))))
+            (set di (add di 1)))
+          (let_mut ci left)
+          (while (inv (and (ge ci left) (le ci right))) (decreases (sub right ci)) (lt ci right)
+            (store order ci (load tmp ci))
+            (set ci (add ci 1)))
+          (set left right))
+        (set width (mul width 2)))
       (ret unit)))
 
   (fn flwor_for_let_clause

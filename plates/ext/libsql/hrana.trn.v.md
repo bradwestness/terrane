@@ -64,3 +64,24 @@ returning `""` if null, absent, or out of bounds.
 | "{\"rows\":[[{\"type\":\"integer\",\"value\":\"42\"},{\"type\":\"text\",\"value\":\"ada\"}]]}" | 0 | 0 | "42" |
 | "{\"rows\":[[{\"type\":\"integer\",\"value\":\"42\"},{\"type\":\"text\",\"value\":\"ada\"}]]}" | 0 | 1 | "ada" |
 | "{\"rows\":[[{\"type\":\"null\"}]]}" | 0 | 0 | "" |
+
+### `libsql_parse_result(result_obj_json: bytes) -> LibsqlTable`
+Single-pass `O(R·C)` parser indexing all Hrana `rows` into a flat `LibsqlTable` for `O(1)`
+indexed cell access via `libsql_table_cell`.
+- Returns `result.rows >= 0 and result.cols >= 0`
+- Unchecked: `constructs LibsqlTable flat index over Hrana JSON rows; covered by libsql tests`
+
+### `libsql_table_rows(t: LibsqlTable) -> int`
+Returns the number of indexed rows in `t` (`>= 0`).
+- Returns `result == t.rows or result == 0`
+- Unchecked: `reads row count field of LibsqlTable`
+
+### `libsql_table_cols(t: LibsqlTable) -> int`
+Returns the number of indexed columns per row in `t` (`>= 0`).
+- Returns `result == t.cols or result == 0`
+- Unchecked: `reads column count field of LibsqlTable`
+
+### `libsql_table_cell(t: LibsqlTable, row_idx: int, col_idx: int) -> bytes`
+Returns the unescaped cell value at `(row_idx, col_idx)` in `O(1)`, or `""` if null or out of bounds.
+- Returns `len(result) >= 0`
+- Unchecked: `reads O(1) indexed cell slice from LibsqlTable`
