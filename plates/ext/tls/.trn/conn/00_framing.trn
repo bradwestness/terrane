@@ -313,6 +313,25 @@
       (if (ne (len body) rlen) (then (ret (new RawRecord false 0 e e))))
       (ret (new RawRecord true ctype hdr body))))
 
+  ; Returns true iff `hr` has zero remaining unread handshake bytes (enforces RFC 8446 §5.1 key-change boundary).
+  (fn hs_reader_is_empty
+    (params (ref hr HsReader))
+    (eff)
+    (ret bool)
+    (body
+      (let blen (len (get hr buf)))
+      (let off (get hr off))
+      (ret (or (eq blen 0) (lt off 0) (ge off blen)))))
+
+  (fn max_seq_for_suite
+    (params (val cs i64))
+    (eff)
+    (ret i64)
+    (body
+      ; RFC 8446 §5.5: cap AES-GCM at 2^24 records before key update; ChaCha20 has far higher bound.
+      (if (eq cs CS_CHACHA20) (then (ret 1000000000000)))
+      (ret 16777216)))
+
   (fn send_encrypted_chunks
     (params (mut conn TlsConn) (val ctype i64) (ref data bytes))
     (eff alloc net)
@@ -320,6 +339,7 @@
     (body
       (let n (len data))
       (if (eq n 0) (then (ret true)))
+      (let max_seq (call max_seq_for_suite (get conn cipher_suite)))
       (let_mut off 0)
       (let_mut it 0)
       (while (inv (and (ge off 0) (le off n) (ge it 0) (le it 4096)))
@@ -330,7 +350,7 @@
         (let chunk (alloc_bytes take))
         (copy_bytes chunk 0 data off take)
         (let seq (get conn write_seq))
-        (if (or (lt seq 0) (gt seq 1000000000000)) (then (ret false)))
+        (if (or (lt seq 0) (ge seq max_seq)) (then (ret false)))
         (let rec (call ks::encrypt_record (get conn cipher_suite) (get conn write_key) (get conn write_iv) seq ctype chunk))
         (if (eq (len rec) 0) (then (ret false)))
         (if (not (call tcp::write_all (get conn fd) rec)) (then (ret false)))
@@ -414,6 +434,7 @@
       (if (or (not (get conn ok)) (not (get conn open)) (le max_bytes 0))
         (then (ret (alloc_bytes 0))))
       (let cap (select (gt max_bytes 1048576) 1048576 max_bytes))
+      (let max_seq (call max_seq_for_suite (get conn cipher_suite)))
       (let_mut it 0)
       (while (inv (and (ge it 0) (le it 32))) (decreases (sub 32 it)) (lt it 32)
         (let ab (get conn app_buf))
@@ -433,29 +454,74 @@
             (ret out)))
         (let rec (call read_raw_record conn))
         (if (not (get rec ok))
-          (then (set_field conn open false) (ret (alloc_bytes 0))))
+          (then
+            (set_field conn open false)
+            (set_field conn err_msg "unexpected EOF before TLS close_notify")
+            (ret (alloc_bytes 0))))
         (let rct (get rec ctype))
-        (if (eq rct CT_CCS) (then (set it (add it 1)))
-          (else
-            (if (ne rct CT_APPDATA)
-              (then (set_field conn open false) (ret (alloc_bytes 0))))
-            (let seq (get conn read_seq))
-            (if (or (lt seq 0) (gt seq 1000000000000)) (then (set_field conn open false) (ret (alloc_bytes 0))))
-            (let dec (call ks::decrypt_record (get conn cipher_suite) (get conn read_key) (get conn read_iv) seq (get rec header5) (get rec body)))
-            (if (not (get dec ok))
-              (then (set_field conn open false) (ret (alloc_bytes 0))))
-            (set_field conn read_seq (add seq 1))
-            (let ict (get dec content_type))
-            (if (eq ict CT_APPDATA)
+        ; RFC 8446 §5: post-handshake ChangeCipherSpec is forbidden and must abort the connection.
+        (if (ne rct CT_APPDATA)
+          (then
+            (set_field conn open false)
+            (set_field conn err_msg "unexpected outer TLS record type after handshake")
+            (ret (alloc_bytes 0))))
+        (let seq (get conn read_seq))
+        (if (or (lt seq 0) (ge seq max_seq))
+          (then
+            (set_field conn open false)
+            (set_field conn err_msg "TLS record sequence limit reached")
+            (ret (alloc_bytes 0))))
+        (let dec (call ks::decrypt_record (get conn cipher_suite) (get conn read_key) (get conn read_iv) seq (get rec header5) (get rec body)))
+        (if (not (get dec ok))
+          (then
+            (set_field conn open false)
+            (set_field conn err_msg "TLS record AEAD decryption failed")
+            (ret (alloc_bytes 0))))
+        (set_field conn read_seq (add seq 1))
+        (let ict (get dec content_type))
+        (if (eq ict CT_APPDATA)
+          (then
+            (let pt (get dec plaintext))
+            (if (gt (len pt) 0)
+              (then (set_field conn app_buf pt) (set_field conn app_off 0))))
+          (elif (eq ict CT_ALERT)
+            (let pt_a (get dec plaintext))
+            (set_field conn open false)
+            ; Authenticated close_notify (desc == 0) leaves err_msg empty; all other alerts record error.
+            (if (and (ge (len pt_a) 2) (eq (load_u8 pt_a 1) 0))
+              (then (set_field conn err_msg ""))
+              (else (set_field conn err_msg (call alert_err_msg pt_a))))
+            (ret (alloc_bytes 0)))
+          (elif (eq ict CT_HANDSHAKE)
+            ; Allow post-handshake NewSessionTicket (htype == 4); reject KeyUpdate / unknown handshake types.
+            (let pt_h (get dec plaintext))
+            (if (or (lt (len pt_h) 4) (ne (load_u8 pt_h 0) HS_NEW_SESSION_TICKET))
               (then
-                (let pt (get dec plaintext))
-                (if (gt (len pt) 0)
-                  (then (set_field conn app_buf pt) (set_field conn app_off 0))))
-              (else
-                (if (eq ict CT_ALERT)
-                  (then (set_field conn open false) (ret (alloc_bytes 0))))))
-            ; Ignore post-handshake NewSessionTicket (CT_HANDSHAKE) and loop.
-            (set it (add it 1)))))
+                (set_field conn open false)
+                (set_field conn err_msg "unsupported post-handshake TLS control message")
+                (ret (alloc_bytes 0)))))
+          (else
+            (set_field conn open false)
+            (set_field conn err_msg "invalid inner TLS record content type")
+            (ret (alloc_bytes 0))))
+        (set it (add it 1)))
+      ; Drain app_buf if populated on the final loop iteration before returning.
+      (let ab2 (get conn app_buf))
+      (let aoff2 (get conn app_off))
+      (let alen2 (len ab2))
+      (if (and (ge aoff2 0) (lt aoff2 alen2))
+        (then
+          (let avail2 (sub alen2 aoff2))
+          (let take2 (select (lt avail2 cap) avail2 cap))
+          (let out2 (alloc_bytes take2))
+          (copy_bytes out2 0 ab2 aoff2 take2)
+          (let noff2 (add aoff2 take2))
+          (if (ge noff2 alen2)
+            (then (set_field conn app_buf (alloc_bytes 0)) (set_field conn app_off 0))
+            (else (set_field conn app_off noff2)))
+          (ret out2)))
+      (set_field conn open false)
+      (set_field conn err_msg "too many non-application TLS records")
       (ret (alloc_bytes 0))))
 
   (fn tls_write_all

@@ -721,7 +721,7 @@
       (let salt (call enc::b64_decode salt_b64))
       (let expected (call enc::b64_decode hash_b64))
       (let dk_len (len expected))
-      (if (or (lt (len salt) 1) (lt dk_len 1) (gt dk_len 1024)) (then (ret false)))
+      (if (or (gt (len password) 67108800) (lt (len salt) 1) (gt (len salt) 67108796) (lt dk_len 1) (gt dk_len 1024)) (then (ret false)))
       (let actual (call pbkdf2_hmac_sha256 password salt iter dk_len))
       (ret (call enc::ct_eq actual expected))))
 
@@ -755,7 +755,7 @@
       (let salt (call enc::b64_decode salt_b64))
       (let expected (call enc::b64_decode hash_b64))
       (let tlen (len expected))
-      (if (or (lt (len salt) 1) (lt tlen 4) (gt tlen 64)) (then (ret false)))
+      (if (or (gt (len password) 1000000) (lt (len salt) 1) (gt (len salt) 1000000) (lt tlen 4) (gt tlen 64)) (then (ret false)))
       (let actual (call argon2id_raw password salt t_val m_val p_val tlen))
       (ret (call enc::ct_eq actual expected))))
 

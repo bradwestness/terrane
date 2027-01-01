@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- **Wave 1A Crypto & TLS 1.3 Hardening (`plates/std/crypto/`, `plates/ext/tls/`):**
+  - **`std/crypto/x509`:** Enforced RFC 5280 §4.2 rejection of unrecognized critical extensions, malformed extensions, duplicate `[3]` extensions, and trailing bytes in `Certificate`, `Validity`, `SubjectPublicKeyInfo`, and `RSAPublicKey`; enforced RFC 5280 §4.1.1.2 byte-for-byte equality between outer `Certificate.signatureAlgorithm` and `TBSCertificate.signature`; rejected CR/LF/NUL/control bytes in SAN `dNSName` and eliminated RFC 6125 §6.4.4 SAN-to-CN fallback when a SAN extension contains only non-DNS/IP GeneralNames.
+  - **`std/crypto/{mac,kdf,ed25519,rsa_sign,sigv4}`:** Hardened `hmac_sha256_verify` / `hmac_sha384_verify` and `verify_argon2id_phc` / `verify_pbkdf2_phc` to fail closed above buffer ceilings; enforced RFC 8032 §5.1.3 canonical `y < 2^255 - 19`, `x == 0 && sign == 1`, and small-order torsion pubkey (`8 * A != identity`) checks in `ed25519_verify`; converted `rsa_sign::bn30_mont_pow` and Montgomery final reductions to constant-time fixed-iteration masked table scans; rejected CR/LF/NUL header injection in `sigv4_authorization` and `sigv4_sign_headers`.
+  - **`ext/tls/{verify,conn,https}`:** Restricted pinned non-CA certificates in `ca_pem` to exact DER matches (`ca.is_ca` required for signing child certs); enforced `BasicConstraints` `pathLenConstraint`, 32-bit odd RSA public exponent caps, and single-pass CA anchoring before untrusted intermediate signature checks; enforced RFC 8446 §5.1 empty `HsReader` across encryption key changes, §4.1.4 HRR `ClientHello2` consistency, §5 rejection of post-handshake `ChangeCipherSpec`, §5.5 `2^24` AES-GCM sequence limit, authenticated `close_notify` for close-delimited HTTPS responses, strict chunked trailer termination, fail-closed clock & empty-hostname checks, and case-insensitive cross-origin redirect stripping (`Authorization`, `Proxy-Authorization`, `Cookie`, mTLS identity, and 301/302 `POST` body downgrade).
+
 ## [1.2.1] - 2026-12-31
 
 ### Fixed
