@@ -59,7 +59,7 @@ multi-source / multi-sink reference case study demonstrating:
 - Key: `order_id`
 
 ## Limits
-- Wasm size: <= 640 KB
+- Wasm size: <= 704 KB
 - Memory: <= 16 MB
 - Fuel: <= 60,000,000
 - Max fn params: <= 10

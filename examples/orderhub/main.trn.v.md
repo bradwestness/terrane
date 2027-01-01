@@ -43,7 +43,7 @@ Supports:
 - `orderhub/odata` (allow: `alloc, clock, fs, net, rng`)
 
 ## Limits
-- Wasm size: <= 640 KB
+- Wasm size: <= 704 KB
 - Memory: <= 16 MB
 - Fuel: <= 60,000,000
 - Max fn params: <= 10
