@@ -124,7 +124,34 @@
       (do (call cm_set srv slot CM_LAST_TX_MS now_ms))
       (ret unit)))
 
-  ; Seals and sends any coalesced 1-RTT frames queued in `srv.tx_pkt_buf`.
+  ; Records a received 1-RTT packet number into `CM_APP_RX_PN` and the 62-bit `CM_APP_RX_MASK` window.
+  (fn record_app_rx_pn
+    (params (mut srv QuicServer) (val slot i64) (val spn i64))
+    (eff)
+    (req (and (ge slot 0) (le slot 256) (ge spn 0)))
+    (ret unit)
+    (body
+      (let lpn (call cm_get srv slot CM_APP_RX_PN))
+      (let mask0 (call cm_get srv slot CM_APP_RX_MASK))
+      (if (lt lpn 0)
+        (then
+          (do (call cm_set srv slot CM_APP_RX_PN spn))
+          (do (call cm_set srv slot CM_APP_RX_MASK 1))
+          (ret unit)))
+      (if (gt spn lpn)
+        (then
+          (let delta (sub spn lpn))
+          (let nmask (select (ge delta 62) 1 (bor (band (shl mask0 delta) 4611686018427387903) 1)))
+          (do (call cm_set srv slot CM_APP_RX_PN spn))
+          (do (call cm_set srv slot CM_APP_RX_MASK nmask))
+          (ret unit)))
+      (let diff (sub lpn spn))
+      (if (and (ge diff 0) (lt diff 62))
+        (then (do (call cm_set srv slot CM_APP_RX_MASK (bor mask0 (shl 1 diff))))))
+      (ret unit)))
+
+  ; Seals and sends any coalesced 1-RTT frames queued in `srv.tx_pkt_buf`, appending at most one
+  ; up-to-date RFC 9000 ACK frame covering all contiguous received packets when `CM_NEED_ACK1 == 1`.
   (fn flush_coalesced_tx
     (params (mut srv QuicServer))
     (eff alloc net)
@@ -132,16 +159,25 @@
     (body
       (if (lt (len (get srv tx_pkt_st)) 6) (then (ret unit)))
       (let slot (load (get srv tx_pkt_st) 0))
-      (let plen (load (get srv tx_pkt_st) 1))
+      (let_mut plen (load (get srv tx_pkt_st) 1))
       (let now_ms (load (get srv tx_pkt_st) 2))
       (store (get srv tx_pkt_st) 0 -1)
       (store (get srv tx_pkt_st) 1 0)
       (if (and (ge slot 0) (le slot 256) (gt plen 0) (le plen (len (get srv tx_pkt_buf))))
-        (then (do (call seal_send_1rtt_tx_buf srv slot plen now_ms))))
+        (then
+          (let rx_pn (call cm_get srv slot CM_APP_RX_PN))
+          (if (and (eq (call cm_get srv slot CM_NEED_ACK1) 1) (ge rx_pn 0) (le plen 1260) (ge (len (get srv tx_pkt_buf)) 1280))
+            (then
+              (let p1 (call buf_write_ack_mask (get srv tx_pkt_buf) plen 1280 rx_pn (call cm_get srv slot CM_APP_RX_MASK)))
+              (if (ge p1 plen)
+                (then
+                  (set plen p1)
+                  (do (call cm_set srv slot CM_NEED_ACK1 0))))))
+          (do (call seal_send_1rtt_tx_buf srv slot plen now_ms))))
       (ret unit)))
 
   ; Prepares `srv.tx_pkt_buf` for `slot` with at least `need_bytes` free (flushing if switching slot or full),
-  ; and opportunistically prepends a pending 1-RTT ACK frame.
+  ; reserving headroom for a single trailing ACK frame appended on flush.
   (fn coalesce_prepare
     (params (mut srv QuicServer) (val slot i64) (val need_bytes i64) (val now_ms i64))
     (eff alloc net)
@@ -153,7 +189,7 @@
       (let cur_len (load (get srv tx_pkt_st) 1))
       (let rx_pn (call cm_get srv slot CM_APP_RX_PN))
       (let want_ack (and (eq (call cm_get srv slot CM_NEED_ACK1) 1) (ge rx_pn 0)))
-      (let extra_ack (select want_ack 12 0))
+      (let extra_ack (select want_ack 18 0))
       (if (and (ge cur_slot 0) (gt cur_len 0)
                (or (ne cur_slot slot) (gt cur_len COALESCE_MAX) (gt (add (add cur_len need_bytes) extra_ack) COALESCE_MAX)))
         (then (do (call flush_coalesced_tx srv))))
@@ -166,16 +202,6 @@
           (store (get srv tx_pkt_st) 1 0)
           (store (get srv tx_pkt_st) 2 now_ms))
         (else (store (get srv tx_pkt_st) 2 now_ms)))
-      (if want_ack
-        (then
-          (let p0 (load (get srv tx_pkt_st) 1))
-          (if (and (ge p0 0) (le p0 1280) (ge (len (get srv tx_pkt_buf)) 1280))
-            (then
-              (let p1 (call buf_write_ack (get srv tx_pkt_buf) p0 1280 rx_pn))
-              (if (ge p1 p0)
-                (then
-                  (store (get srv tx_pkt_st) 1 p1)
-                  (do (call cm_set srv slot CM_NEED_ACK1 0))))))))
       (ret unit)))
 
   ; Coalesces a STREAM frame from `tx_slab` (`from_tx_slab=true`) or `resp_buf` into `srv.tx_pkt_buf`.
@@ -245,5 +271,13 @@
                   (copy_bytes (get srv tx_pkt_buf) (add p0 1) (get srv c_keys) pr_off 8)
                   (store (get srv tx_pkt_st) 1 (add p0 9))
                   (do (call cm_set srv slot CM_HAS_PRESP 0))))))))
+      ; If only an ACK is pending (no STREAM or PATH_RESPONSE queued yet), write it now so flush emits it.
+      (if (and want_ack (ge (len (get srv tx_pkt_st)) 6) (eq (load (get srv tx_pkt_st) 1) 0) (ge (len (get srv tx_pkt_buf)) 1280))
+        (then
+          (let p1 (call buf_write_ack_mask (get srv tx_pkt_buf) 0 1280 rx_pn (call cm_get srv slot CM_APP_RX_MASK)))
+          (if (gt p1 0)
+            (then
+              (store (get srv tx_pkt_st) 1 p1)
+              (do (call cm_set srv slot CM_NEED_ACK1 0))))))
       (ret unit)))
 )
