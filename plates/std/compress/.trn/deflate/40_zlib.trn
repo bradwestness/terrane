@@ -43,6 +43,7 @@
       (let c (get inf consumed))
       (if (or (lt c 0) (gt c (sub n 6))) (then (ret (call mk_err ERR_TRUNCATED))))
       (let tpos (add 2 c))
+      (if (ne (add tpos 4) n) (then (ret (call mk_err ERR_INVALID))))
       (let b0 (load_u8 src tpos))
       (let b1 (load_u8 src (add tpos 1)))
       (let b2 (load_u8 src (add tpos 2)))

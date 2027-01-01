@@ -85,12 +85,17 @@
       (let_mut init_cap (select (le length (div MAX_DECOMPRESS_BYTES 2)) (mul length 2) MAX_DECOMPRESS_BYTES))
       (if (lt init_cap 64) (then (set init_cap 64)))
       (let o (call out_new init_cap max_out))
+      (let_mut has_fixed false)
+      (let_mut fl (new HuffTable false (alloc 1) (alloc 1)))
+      (let_mut fd (new HuffTable false (alloc 1) (alloc 1)))
+      (let_mut empty_blks 0)
       (let_mut bfinal 0)
-      (while (inv (or (eq bfinal 0) (eq bfinal 1))) (eq bfinal 0)
+      (while (inv (and (or (eq bfinal 0) (eq bfinal 1)) (ge empty_blks 0) (le empty_blks 1024))) (eq bfinal 0)
         (let bf (call br_read_bits r 1))
         (let bt (call br_read_bits r 2))
         (if (or (lt bf 0) (lt bt 0)) (then (ret (call mk_inf_err ERR_TRUNCATED))))
         (set bfinal (band bf 1))
+        (let prev_pos (get o pos))
         (if (eq bt 0)
           (then
             (let rc (call inflate_stored_block r o))
@@ -98,8 +103,11 @@
           (else
             (if (eq bt 1)
               (then
-                (let fl (call build_fixed_lit_table))
-                (let fd (call build_fixed_dist_table))
+                (if (not has_fixed)
+                  (then
+                    (set fl (call build_fixed_lit_table))
+                    (set fd (call build_fixed_dist_table))
+                    (set has_fixed true)))
                 (let rc (call inflate_huff_block r o fl fd))
                 (if (ne rc ERR_OK) (then (ret (call mk_inf_err rc)))))
               (else
@@ -109,7 +117,12 @@
                     (if (not (get dyn ok)) (then (ret (call mk_inf_err (get dyn err)))))
                     (let rc (call inflate_huff_block r o (get dyn lit) (get dyn dist)))
                     (if (ne rc ERR_OK) (then (ret (call mk_inf_err rc)))))
-                  (else (ret (call mk_inf_err ERR_INVALID)))))))))
+                  (else (ret (call mk_inf_err ERR_INVALID))))))))
+        (if (eq (get o pos) prev_pos)
+          (then
+            (if (ge empty_blks 1024) (then (ret (call mk_inf_err ERR_LIMIT))))
+            (set empty_blks (add empty_blks 1)))
+          (else (set empty_blks 0))))
       (do (call br_align_rewind r))
       (let rpos (get r pos))
       (let_mut consumed 0)
@@ -126,5 +139,6 @@
     (body
       (let r (call deflate_decompress_prefix src 0 (len src) max_out))
       (if (not (get r ok)) (then (ret (call mk_err (get r err)))))
+      (if (ne (get r consumed) (len src)) (then (ret (call mk_err ERR_INVALID))))
       (ret (new CompressResult true ERR_OK (get r data)))))
 )

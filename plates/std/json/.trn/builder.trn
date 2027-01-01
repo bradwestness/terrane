@@ -226,8 +226,32 @@
         (set i (add i 1)))
       (ret length)))
 
+  (fn push_empty_json_str
+    (params (mut b JsonBuilder))
+    (eff alloc)
+    (req (and (ge (get b count) 0) (le (get b count) (len (get b data)))
+              (ge (get b need_comma) 0) (le (get b need_comma) 1)
+              (ge (get b depth) 0) (le (get b depth) MAX_DEPTH)))
+    (ens (and (ge (get b count) 0) (ge (get b count) (old (get b count))) (le (get b count) (len (get b data)))
+              (eq (get b need_comma) (old (get b need_comma)))
+              (eq (get b depth) (old (get b depth)))
+              (ge (get b need_comma) 0) (le (get b need_comma) 1)
+              (ge (get b depth) 0) (le (get b depth) MAX_DEPTH)))
+    (ret unit)
+    (body
+      (let used (get b count))
+      (if (gt used (sub MAX_BYTES 2)) (then (ret unit)))
+      (let need (add used 2))
+      (if (lt (len (get b data)) need) (then (do (call ensure_cap b need))))
+      (let dst (get b data))
+      (store_u8 dst used 34)
+      (store_u8 dst (add used 1) 34)
+      (set_field b count need)
+      (ret unit)))
+
   ; Appends `src[start..start+length)` wrapped in double quotes with full RFC 8259 JSON escaping.
   ; Fast-paths short escape-free spans via 9-register leaf copy and longer spans via leaf scan + `copy_bytes`.
+  ; Emits `""` if slice bounds or size limits are exceeded so surrounding `,` / `:` never produce invalid JSON.
   (fn push_json_escaped_slice
     (params (mut b JsonBuilder) (ref src bytes) (val start i64) (val length i64))
     (eff alloc)
@@ -243,9 +267,10 @@
     (body
       (let used (get b count))
       (if (or (lt start 0) (lt length 0) (gt start (len src)) (gt length (sub (len src) start)) (gt length MAX_STR_LEN))
-        (then (ret unit)))
+        (then (do (call push_empty_json_str b)) (ret unit)))
       (let exact (add length 2))
-      (if (gt used (sub MAX_BYTES exact)) (then (ret unit)))
+      (if (gt used (sub MAX_BYTES exact))
+        (then (do (call push_empty_json_str b)) (ret unit)))
       (let need_exact (add used exact))
       (let dst0 (get b data))
       (let_mut first_esc 0)
@@ -271,7 +296,8 @@
               (ret unit)))))
       (let tail_len (sub length first_esc))
       (let worst (add (add first_esc (mul tail_len 6)) 2))
-      (if (gt used (sub MAX_BYTES worst)) (then (ret unit)))
+      (if (gt used (sub MAX_BYTES worst))
+        (then (do (call push_empty_json_str b)) (ret unit)))
       (let max_need (add used worst))
       (if (lt (len (get b data)) max_need) (then (do (call ensure_cap b max_need))))
       (let dst (get b data))
@@ -522,7 +548,9 @@
           (if (lt (len (get b data)) need) (then (do (call ensure_cap b need))))
           (let buf_ref (get b data))
           (let end_pos (call std/core/fmt::write_i64 buf_ref used v))
-          (set_field b count end_pos)))
+          (set_field b count end_pos))
+        (else
+          (if (lt used MAX_BYTES) (then (do (call push_u8 b 48))))))
       (set_field b need_comma 1)
       (ret unit)))
 

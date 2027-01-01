@@ -227,7 +227,8 @@
                       (let nk (call node_type_kind nt_name))
                       (if (lt nk 0) (then (ret (call xp_err "unknown XPath node-type test"))))
                       (set nt_kind nk)))))))))
-      (let cur_ns (call eval_axis_step dom base_ns from_root axis nt_kind nt_name))
+      (let cur_ns (call eval_axis_step dom st base_ns from_root axis nt_kind nt_name))
+      (if (eq (call xp_tag cur_ns) XP_ERR) (then (ret cur_ns)))
       (ret (call apply_predicates_loop dom expr env st cur_ns depth))))
 
   (fn eval_path_tail

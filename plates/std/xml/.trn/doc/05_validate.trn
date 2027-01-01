@@ -1,0 +1,203 @@
+; `std/xml/doc` part 0b: strict XML 1.0 character, QName, delimiter, and tree-edge validation.
+(module std/xml/doc
+  (fn is_valid_xml_byte
+    (params (val c i64))
+    (eff)
+    (ret bool)
+    (body
+      (ret (or (ge c 32) (eq c 9) (eq c 10) (eq c 13)))))
+
+  (fn has_only_valid_xml_bytes
+    (params (ref src bytes) (val off i64) (val slen i64))
+    (eff)
+    (req (and (ge off 0) (ge slen 0) (le off (len src)) (le slen (sub (len src) off))))
+    (ret bool)
+    (body
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i slen))) (decreases (sub slen i)) (lt i slen)
+        (if (not (call is_valid_xml_byte (load_u8 src (add off i)))) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  (fn is_valid_qname_slice
+    (params (ref src bytes) (val off i64) (val slen i64))
+    (eff)
+    (req (and (ge off 0) (ge slen 0) (le off (len src)) (le slen (sub (len src) off))))
+    (ret bool)
+    (body
+      (if (le slen 0) (then (ret false)))
+      (let c0 (load_u8 src off))
+      (if (or (eq c0 58) (not (call is_name_start c0))) (then (ret false)))
+      (let_mut colons 0)
+      (let_mut i 1)
+      (while (inv (and (ge i 1) (le i slen) (ge colons 0) (le colons i))) (decreases (sub slen i)) (lt i slen)
+        (let c (load_u8 src (add off i)))
+        (if (not (call is_name_char c)) (then (ret false)))
+        (if (eq c 58) (then (set colons (add colons 1))))
+        (set i (add i 1)))
+      (if (or (gt colons 1) (eq (load_u8 src (add off (sub slen 1))) 58)) (then (ret false)))
+      (ret true)))
+
+  (fn slice_contains2
+    (params (ref src bytes) (val off i64) (val slen i64) (val b0 i64) (val b1 i64))
+    (eff)
+    (req (and (ge off 0) (ge slen 0) (le off (len src)) (le slen (sub (len src) off))))
+    (ret bool)
+    (body
+      (if (lt slen 2) (then (ret false)))
+      (let lim (sub slen 1))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i lim))) (decreases (sub lim i)) (lt i lim)
+        (if (and (eq (load_u8 src (add off i)) b0) (eq (load_u8 src (add (add off i) 1)) b1))
+          (then (ret true)))
+        (set i (add i 1)))
+      (ret false)))
+
+  (fn slice_contains3
+    (params (ref src bytes) (val off i64) (val slen i64) (val b0 i64) (val b1 i64) (val b2 i64))
+    (eff)
+    (req (and (ge off 0) (ge slen 0) (le off (len src)) (le slen (sub (len src) off))))
+    (ret bool)
+    (body
+      (if (lt slen 3) (then (ret false)))
+      (let lim (sub slen 2))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i lim))) (decreases (sub lim i)) (lt i lim)
+        (let p (add off i))
+        (if (and (eq (load_u8 src p) b0) (eq (load_u8 src (add p 1)) b1) (eq (load_u8 src (add p 2)) b2))
+          (then (ret true)))
+        (set i (add i 1)))
+      (ret false)))
+
+  ; Verifies no node `k` strictly in `(lo, hi)` has `parent(k) == want_par`.
+  ; Together with `parent(hi) == want_par`, this proves `fc` is the unique first child and
+  ; `nsib` is the unique next child of `want_par`, guaranteeing strict tree in-degree <= 1 (no DAGs).
+  (fn check_no_intermediate_child
+    (params (ref dom bytes) (val ncnt i64) (val lo i64) (val hi i64) (val want_par i64))
+    (eff)
+    (req (and (ge ncnt 1) (le ncnt MAX_NODES) (ge lo 0) (lt lo hi) (lt hi ncnt) (ge (len dom) (add 20 (mul ncnt 40)))))
+    (ret bool)
+    (body
+      (let_mut k (add lo 1))
+      (while (inv (and (ge k (add lo 1)) (le k hi))) (decreases (sub hi k)) (lt k hi)
+        (let kp (call cur::read_u32_le dom (add (add 20 (mul k 40)) 4)))
+        (if (eq kp want_par) (then (ret false)))
+        (set k (add k 1)))
+      (ret true)))
+
+  ; Verifies strict tree invariants across all `ncnt` nodes in O(ncnt * depth) pure zero-alloc time.
+  (fn validate_tree_edges
+    (params (ref dom bytes) (val ncnt i64) (val root i64))
+    (eff)
+    (req (and (ge ncnt 1) (le ncnt MAX_NODES) (ge root 0) (lt root ncnt) (ge (len dom) (add 20 (mul ncnt 40)))))
+    (ret bool)
+    (body
+      (let max_scan (mul ncnt 65))
+      (let_mut scan_used 0)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i ncnt) (ge scan_used 0) (le scan_used max_scan))) (decreases (sub ncnt i)) (lt i ncnt)
+        (let base (add 20 (mul i 40)))
+        (let kind (call cur::read_u32_le dom base))
+        (let par (call cur::read_u32_le dom (add base 4)))
+        (let fc (call cur::read_u32_le dom (add base 8)))
+        (let nsib (call cur::read_u32_le dom (add base 12)))
+        (if (eq i root)
+          (then
+            (if (or (ne par NONE_U32) (ne kind XML_ELEMENT)) (then (ret false))))
+          (else
+            (if (or (eq par NONE_U32) (lt par 0) (ge par i)) (then (ret false)))
+            (let pkind (call cur::read_u32_le dom (add 20 (mul par 40))))
+            (if (ne pkind XML_ELEMENT) (then (ret false)))))
+        (if (ne fc NONE_U32)
+          (then
+            (if (or (ne kind XML_ELEMENT) (le fc i) (ge fc ncnt)) (then (ret false)))
+            (let fpar (call cur::read_u32_le dom (add (add 20 (mul fc 40)) 4)))
+            (if (ne fpar i) (then (ret false)))
+            (let span (sub (sub fc i) 1))
+            (if (gt span (sub max_scan scan_used)) (then (ret false)))
+            (set scan_used (add scan_used span))
+            (if (not (call check_no_intermediate_child dom ncnt i fc i)) (then (ret false)))))
+        (if (ne nsib NONE_U32)
+          (then
+            (if (or (eq par NONE_U32) (le nsib i) (ge nsib ncnt)) (then (ret false)))
+            (let npar (call cur::read_u32_le dom (add (add 20 (mul nsib 40)) 4)))
+            (if (ne npar par) (then (ret false)))
+            (let span2 (sub (sub nsib i) 1))
+            (if (gt span2 (sub max_scan scan_used)) (then (ret false)))
+            (set scan_used (add scan_used span2))
+            (if (not (call check_no_intermediate_child dom ncnt i nsib par)) (then (ret false)))))
+        (set i (add i 1)))
+      (ret true)))
+
+  ; Validates XML declaration data (`version="..."` required; optional `encoding="..."` must be UTF-8).
+  (fn validate_xml_decl_data
+    (params (ref data bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len data))
+      (if (or (eq n 0) (gt n 4096)) (then (ret false)))
+      (if (lt (call cur::index_of_slice data 0 "version") 0) (then (ret false)))
+      (let epos (call cur::index_of_slice data 0 "encoding"))
+      (if (lt epos 0) (then (ret true)))
+      (let after (add epos 8))
+      (if (ge after n) (then (ret false)))
+      (let p1 (call prs::skip_ws data after))
+      (if (or (ge p1 n) (ne (load_u8 data p1) 61)) (then (ret false)))
+      (let p2 (call prs::skip_ws data (add p1 1)))
+      (if (ge p2 n) (then (ret false)))
+      (let q (load_u8 data p2))
+      (if (and (ne q 34) (ne q 39)) (then (ret false)))
+      (let vs (add p2 1))
+      (let ve (call cur::index_of_byte data vs n q))
+      (if (lt ve vs) (then (ret false)))
+      (let vlen (sub ve vs))
+      (if (ne vlen 5) (then (ret false)))
+      (let c0 (load_u8 data vs))
+      (let c1 (load_u8 data (add vs 1)))
+      (let c2 (load_u8 data (add vs 2)))
+      (let c3 (load_u8 data (add vs 3)))
+      (let c4 (load_u8 data (add vs 4)))
+      (ret (and (or (eq c0 117) (eq c0 85))
+                (or (eq c1 116) (eq c1 84))
+                (or (eq c2 102) (eq c2 70))
+                (eq c3 45)
+                (eq c4 56)))))
+
+  (fn check_dup_expanded_attrs
+    (params (mut p XmlParser) (val a_start i64) (val a_end i64))
+    (eff)
+    (ret unit)
+    (req (and (ge a_start 0) (le a_start a_end) (le a_end MAX_ATTRS)))
+    (body
+      (let ano (get p a_noff)) (let anl (get p a_nlen))
+      (let auo (get p a_uoff)) (let aul (get p a_ulen))
+      (if (or (lt (len ano) MAX_ATTRS) (lt (len anl) MAX_ATTRS) (lt (len auo) MAX_ATTRS) (lt (len aul) MAX_ATTRS))
+        (then (ret unit)))
+      (let pdata (call sb::str_buf_as_bytes (get p pool)))
+      (let plen (len pdata))
+      (let_mut i a_start)
+      (while (inv (and (ge i a_start) (le i a_end))) (decreases (sub a_end i)) (lt i a_end)
+        (let no1 (load ano i)) (let nl1 (load anl i))
+        (let uo1 (load auo i)) (let ul1 (load aul i))
+        (if (and (gt ul1 0) (ge no1 0) (ge nl1 0) (le no1 plen) (le nl1 (sub plen no1)))
+          (then
+            (let col1 (call cur::index_of_byte pdata no1 (add no1 nl1) 58))
+            (let lo1 (select (ge col1 no1) (add col1 1) no1))
+            (let ll1 (sub (add no1 nl1) lo1))
+            (let_mut j (add i 1))
+            (while (inv (and (ge j (add i 1)) (le j a_end))) (decreases (sub a_end j)) (lt j a_end)
+              (let no2 (load ano j)) (let nl2 (load anl j))
+              (let uo2 (load auo j)) (let ul2 (load aul j))
+              (if (and (eq ul1 ul2) (ge no2 0) (ge nl2 0) (le no2 plen) (le nl2 (sub plen no2))
+                       (call cur::slices_eq pdata uo1 ul1 pdata uo2 ul2))
+                (then
+                  (let col2 (call cur::index_of_byte pdata no2 (add no2 nl2) 58))
+                  (let lo2 (select (ge col2 no2) (add col2 1) no2))
+                  (let ll2 (sub (add no2 nl2) lo2))
+                  (if (call cur::slices_eq pdata lo1 ll1 pdata lo2 ll2)
+                    (then (do (call set_err p "duplicate expanded attribute name")) (ret unit)))))
+              (set j (add j 1)))))
+        (set i (add i 1)))
+      (ret unit)))
+)

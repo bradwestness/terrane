@@ -402,9 +402,9 @@
       (let eqs (call cur::bytes_eq sl sr))
       (ret (select is_ne (not eqs) eqs))))
 
-  ; Existential XPath equality (`=` when `is_ne == false`, `!=` when `is_ne == true`).
+  ; Existential XPath equality (`=` when `is_ne == false`, `!=` when `is_ne == true`), budgeted via `xp_tick`.
   (fn xp_compare_eq
-    (params (ref dom bytes) (ref lhs bytes) (ref rhs bytes) (val is_ne bool))
+    (params (ref dom bytes) (mut st XpState) (ref lhs bytes) (ref rhs bytes) (val is_ne bool))
     (eff alloc)
     (ret bool)
     (body
@@ -415,7 +415,8 @@
           (let cnt (call xpath_val_nodeset_len lhs))
           (let_mut i 0)
           (while (inv (and (ge i 0) (le i cnt))) (decreases (sub cnt i)) (lt i cnt)
-            (let s (call item_string_val dom (call xpath_val_node_id lhs i) (call xpath_val_attr_idx lhs i)))
+            (if (not (call xp_tick st)) (then (ret false)))
+            (let s (call r_item_string_val dom (call xpath_val_node_id lhs i) (call xpath_val_attr_idx lhs i)))
             (if (call xp_compare_scalar_eq dom (call xp_str s) rhs is_ne) (then (ret true)))
             (set i (add i 1)))
           (ret false)))
@@ -424,7 +425,8 @@
           (let cnt (call xpath_val_nodeset_len rhs))
           (let_mut i 0)
           (while (inv (and (ge i 0) (le i cnt))) (decreases (sub cnt i)) (lt i cnt)
-            (let s (call item_string_val dom (call xpath_val_node_id rhs i) (call xpath_val_attr_idx rhs i)))
+            (if (not (call xp_tick st)) (then (ret false)))
+            (let s (call r_item_string_val dom (call xpath_val_node_id rhs i) (call xpath_val_attr_idx rhs i)))
             (if (call xp_compare_scalar_eq dom lhs (call xp_str s) is_ne) (then (ret true)))
             (set i (add i 1)))
           (ret false)))
@@ -434,10 +436,11 @@
           (let nr (call xpath_val_nodeset_len rhs))
           (let_mut i 0)
           (while (inv (and (ge i 0) (le i nl))) (decreases (sub nl i)) (lt i nl)
-            (let sl (call item_string_val dom (call xpath_val_node_id lhs i) (call xpath_val_attr_idx lhs i)))
+            (let sl (call r_item_string_val dom (call xpath_val_node_id lhs i) (call xpath_val_attr_idx lhs i)))
             (let_mut j 0)
             (while (inv (and (ge j 0) (le j nr))) (decreases (sub nr j)) (lt j nr)
-              (let sr (call item_string_val dom (call xpath_val_node_id rhs j) (call xpath_val_attr_idx rhs j)))
+              (if (not (call xp_tick st)) (then (ret false)))
+              (let sr (call r_item_string_val dom (call xpath_val_node_id rhs j) (call xpath_val_attr_idx rhs j)))
               (let eqs (call cur::bytes_eq sl sr))
               (if (or (and (not is_ne) eqs) (and is_ne (not eqs))) (then (ret true)))
               (set j (add j 1)))
@@ -445,7 +448,6 @@
           (ret false)))
       (ret (call xp_compare_scalar_eq dom lhs rhs is_ne))))
 
-  ; Numeric relational comparison (`op`: 1=<, 2=<=, 3=>, 4=>=), supporting node-sets.
   (fn rel_i64
     (params (val a i64) (val b i64) (val op i64))
     (eff)
@@ -457,7 +459,7 @@
       (ret (ge a b))))
 
   (fn xp_compare_rel
-    (params (ref dom bytes) (ref lhs bytes) (ref rhs bytes) (val op i64))
+    (params (ref dom bytes) (mut st XpState) (ref lhs bytes) (ref rhs bytes) (val op i64))
     (eff alloc)
     (ret bool)
     (body
@@ -469,7 +471,8 @@
           (let cnt (call xpath_val_nodeset_len lhs))
           (let_mut i 0)
           (while (inv (and (ge i 0) (le i cnt))) (decreases (sub cnt i)) (lt i cnt)
-            (let s (call item_string_val dom (call xpath_val_node_id lhs i) (call xpath_val_attr_idx lhs i)))
+            (if (not (call xp_tick st)) (then (ret false)))
+            (let s (call r_item_string_val dom (call xpath_val_node_id lhs i) (call xpath_val_attr_idx lhs i)))
             (if (call rel_i64 (call parse_i64_trimmed s) rv op) (then (ret true)))
             (set i (add i 1)))
           (ret false)))
@@ -479,7 +482,8 @@
           (let cnt (call xpath_val_nodeset_len rhs))
           (let_mut i 0)
           (while (inv (and (ge i 0) (le i cnt))) (decreases (sub cnt i)) (lt i cnt)
-            (let s (call item_string_val dom (call xpath_val_node_id rhs i) (call xpath_val_attr_idx rhs i)))
+            (if (not (call xp_tick st)) (then (ret false)))
+            (let s (call r_item_string_val dom (call xpath_val_node_id rhs i) (call xpath_val_attr_idx rhs i)))
             (if (call rel_i64 lv (call parse_i64_trimmed s) op) (then (ret true)))
             (set i (add i 1)))
           (ret false)))

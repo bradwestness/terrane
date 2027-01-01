@@ -32,6 +32,8 @@
     (ret bool)
     (body (ret (eq (len (get p err)) 0))))
 
+  (const MAX_NS_URI_LEN i64 4096)
+
   (fn pool_add
     (params (mut p XmlParser) (ref s bytes))
     (eff alloc)
@@ -39,8 +41,10 @@
     (body
       (let pl (get p pool))
       (let off (get pl count))
-      (if (or (lt off 0) (gt off (len (get pl data)))) (then (ret 0)))
+      (if (or (lt off 0) (gt off (len (get pl data)))) (then (do (call set_err p "XML string pool limit exceeded")) (ret 0)))
       (do (call sb::str_buf_push_bytes pl s))
+      (if (ne (sub (get pl count) off) (len s))
+        (then (do (call set_err p "XML string pool limit exceeded")) (ret 0)))
       (ret off)))
 
   (fn push_utf8_cp
@@ -211,8 +215,8 @@
           (store nlc parent idx)))
       (ret true)))
 
-  (fn add_node
-    (params (mut p XmlParser) (val kind i64) (val parent i64) (ref name bytes) (ref uri bytes))
+  (fn add_node_raw_uri
+    (params (mut p XmlParser) (val kind i64) (val parent i64) (ref name bytes) (val uoff i64) (val ulen i64))
     (eff alloc)
     (ret i64)
     (body
@@ -222,25 +226,33 @@
           (do (call set_err p "XML node limit exceeded"))
           (ret -1)))
       (let noff (call pool_add p name))
-      (let uoff (call pool_add p uri))
-      (if (not (call store_node_row p idx kind parent noff (len name) uoff (len uri)))
+      (if (not (call p_ok p)) (then (ret -1)))
+      (if (not (call store_node_row p idx kind parent noff (len name) uoff ulen))
         (then (ret -1)))
       (ret idx)))
 
-  (fn lookup_ns
-    (params (ref p XmlParser) (ref prefix bytes))
+  (fn add_node
+    (params (mut p XmlParser) (val kind i64) (val parent i64) (ref name bytes) (ref uri bytes))
     (eff alloc)
-    (ret bytes)
+    (ret i64)
     (body
-      (if (call cur::bytes_eq prefix "xml")
-        (then (ret "\x00http://www.w3.org/XML/1998/namespace")))
-      (if (call cur::bytes_eq prefix "xmlns")
-        (then (ret "\x00http://www.w3.org/2000/xmlns/")))
+      (let uoff (call pool_add p uri))
+      (if (not (call p_ok p)) (then (ret -1)))
+      (ret (call add_node_raw_uri p kind parent name uoff (len uri)))))
+
+  ; Zero-alloc namespace lookup returning binding index `0..ns_cnt-1`, `-2` (xml), `-3` (xmlns), or `-1` (unbound).
+  (fn lookup_ns_idx
+    (params (ref p XmlParser) (ref prefix bytes))
+    (eff)
+    (ret i64)
+    (ens (and (ge result -3) (lt result MAX_NS)))
+    (body
+      (if (call cur::bytes_eq prefix "xml") (then (ret -2)))
+      (if (call cur::bytes_eq prefix "xmlns") (then (ret -3)))
       (let cnt (get p ns_cnt))
       (let np (get p ns_poff)) (let npl (get p ns_plen))
-      (let nu (get p ns_uoff)) (let nul (get p ns_ulen))
-      (if (or (lt cnt 0) (gt cnt MAX_NS) (lt (len np) MAX_NS) (lt (len npl) MAX_NS) (lt (len nu) MAX_NS) (lt (len nul) MAX_NS))
-        (then (ret "")))
+      (if (or (lt cnt 0) (gt cnt MAX_NS) (lt (len np) MAX_NS) (lt (len npl) MAX_NS))
+        (then (ret -1)))
       (let pdata (call sb::str_buf_as_bytes (get p pool)))
       (let_mut i (sub cnt 1))
       (while (inv (and (ge i -1) (lt i MAX_NS))) (decreases (add i 1))
@@ -248,17 +260,9 @@
         (let poff (load np i))
         (let plen (load npl i))
         (if (call cur::slices_eq pdata poff plen prefix 0 (len prefix))
-          (then
-            (let uoff (load nu i))
-            (let ulen (load nul i))
-            (if (or (lt uoff 0) (lt ulen 0) (gt uoff (len pdata)) (gt ulen (sub (len pdata) uoff)))
-              (then (ret "")))
-            (let_mut out (call sb::str_buf_new 32))
-            (do (call sb::str_buf_push_u8 out 0))
-            (do (call sb::str_buf_push_slice out pdata uoff ulen))
-            (ret (call sb::str_buf_finish out))))
+          (then (ret i)))
         (set i (sub i 1)))
-      (ret "")))
+      (ret -1)))
 
   (fn push_ns_binding
     (params (mut p XmlParser) (ref prefix bytes) (ref uri bytes))
@@ -272,12 +276,17 @@
         (then
           (do (call set_err p "namespace binding limit exceeded"))
           (ret unit)))
+      (if (gt (len uri) MAX_NS_URI_LEN)
+        (then
+          (do (call set_err p "namespace URI too long"))
+          (ret unit)))
       (if (and (gt (len prefix) 0) (eq (len uri) 0))
         (then
           (do (call set_err p "empty URI for prefixed xmlns"))
           (ret unit)))
       (let poff (call pool_add p prefix))
       (let uoff (call pool_add p uri))
+      (if (not (call p_ok p)) (then (ret unit)))
       (let np2 (get p ns_poff)) (let npl2 (get p ns_plen))
       (let nu2 (get p ns_uoff)) (let nul2 (get p ns_ulen))
       (if (lt (len np2) MAX_NS) (then (ret unit)))
@@ -317,6 +326,8 @@
             (ret (call sb::str_buf_finish out))))
         (if (eq c 60)
           (then (do (call set_err p "unescaped '<' in attribute value")) (ret "")))
+        (if (not (call is_valid_xml_byte c))
+          (then (do (call set_err p "illegal control character in XML")) (ret "")))
         (if (eq c 38)
           (then (do (call decode_entity_at src p out)))
           (else
@@ -357,8 +368,7 @@
       (while (inv (and (ge i a_start) (le i a_end))) (decreases (sub a_end i))
         (and (lt i a_end) (call p_ok p))
         (let ano (get p a_noff)) (let anl (get p a_nlen))
-        (let auo (get p a_uoff)) (let aul (get p a_ulen))
-        (if (and (ge (len ano) MAX_ATTRS) (ge (len anl) MAX_ATTRS) (ge (len auo) MAX_ATTRS) (ge (len aul) MAX_ATTRS))
+        (if (and (ge (len ano) MAX_ATTRS) (ge (len anl) MAX_ATTRS))
           (then
             (let noff (load ano i))
             (let nlen (load anl i))
@@ -372,25 +382,29 @@
                     (let uoff (call pool_add p "http://www.w3.org/2000/xmlns/"))
                     (let auo2 (get p a_uoff)) (let aul2 (get p a_ulen))
                     (if (and (ge (len auo2) MAX_ATTRS) (ge (len aul2) MAX_ATTRS))
-                      (then
-                        (store auo2 i uoff)
-                        (store aul2 i 29))))
+                      (then (store auo2 i uoff) (store aul2 i 29))))
                   (else
                     (if (gt col 0)
                       (then
                         (let pref (subslice_bytes qn 0 col))
-                        (let res (call lookup_ns p pref))
-                        (if (eq (len res) 0)
+                        (let nidx (call lookup_ns_idx p pref))
+                        (if (eq nidx -1)
                           (then (do (call set_err p "unbound namespace prefix")))
                           (else
-                            (let uri (subslice_bytes res 1 (sub (len res) 1)))
-                            (let uoff (call pool_add p uri))
-                            (let auo3 (get p a_uoff)) (let aul3 (get p a_ulen))
-                            (if (and (ge (len auo3) MAX_ATTRS) (ge (len aul3) MAX_ATTRS))
+                            (if (ge nidx 0)
                               (then
-                                (store auo3 i uoff)
-                                (store aul3 i (len uri))))))))))))))
+                                (let nu (get p ns_uoff)) (let nul (get p ns_ulen))
+                                (let auo1 (get p a_uoff)) (let aul1 (get p a_ulen))
+                                (if (and (ge (len nu) MAX_NS) (ge (len nul) MAX_NS) (ge (len auo1) MAX_ATTRS) (ge (len aul1) MAX_ATTRS))
+                                  (then (store auo1 i (load nu nidx)) (store aul1 i (load nul nidx)))))
+                              (else
+                                (let uri (select (eq nidx -2) "http://www.w3.org/XML/1998/namespace" "http://www.w3.org/2000/xmlns/"))
+                                (let uoff (call pool_add p uri))
+                                (let auo3 (get p a_uoff)) (let aul3 (get p a_ulen))
+                                (if (and (ge (len auo3) MAX_ATTRS) (ge (len aul3) MAX_ATTRS))
+                                  (then (store auo3 i uoff) (store aul3 i (len uri))))))))))))))))
         (set i (add i 1)))
+      (if (call p_ok p) (then (do (call check_dup_expanded_attrs p a_start a_end))))
       (ret unit)))
 
   (fn store_attr_row
@@ -444,6 +458,7 @@
         (then (do (call set_err p "duplicate attribute")) (ret false)))
       (let noff (call pool_add p aname))
       (let voff (call pool_add p aval))
+      (if (not (call p_ok p)) (then (ret false)))
       (if (not (call store_attr_row p cur_ac noff (len aname) voff (len aval)))
         (then (ret false)))
       (if (call cur::bytes_eq aname "xmlns")
