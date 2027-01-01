@@ -126,8 +126,11 @@
         (if (eq (call xp_tag pv) XP_NUMBER)
           (then (set keep (eq (call xpath_val_to_i64 dom pv) (add i 1))))
           (else (set keep (call xpath_val_to_bool dom pv))))
-        (if keep
-          (then (set out_cnt (call ns_insert_sorted nids ap1s out_cnt nid (add aidx 1)))))
+        (if (and keep (lt out_cnt MAX_NS_ITEMS))
+          (then
+            (store nids out_cnt nid)
+            (store ap1s out_cnt (add aidx 1))
+            (set out_cnt (add out_cnt 1))))
         (set i (add i 1)))
       (ret (call ns_encode nids ap1s out_cnt))))
 

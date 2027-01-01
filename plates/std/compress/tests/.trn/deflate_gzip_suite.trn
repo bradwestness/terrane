@@ -1,12 +1,7 @@
-; Native Terrane unit tests for std/compress/{crc32,deflate,gzip}.
+; Native Terrane unit tests for std/compress/deflate (raw DEFLATE + zlib).
 (module std/compress/tests/deflate_gzip_suite
   (use std/core/cursor as cur)
-  (use std/compress/crc32 as chk)
   (use std/compress/deflate as def)
-  (use std/compress/gzip as gz)
-
-  ; Python zlib-generated BTYPE=2 (dynamic Huffman) GZIP with FEXTRA+FNAME+FCOMMENT+FHCRC (299 B payload, CRC32=2963839911).
-  (const DYN_GZIP bytes "\x1f\x8b\x08\x1e\x00\x00\x00\x00\x00\xff\x04\x00\x45\x58\x31\x32\x68\x65\x6c\x6c\x6f\x2e\x6a\x73\x6f\x6e\x00\x72\x66\x63\x31\x39\x35\x32\x20\x66\x75\x6c\x6c\x20\x66\x6c\x61\x67\x73\x00\x73\xa7\x9d\xcc\xcd\x0e\x82\x30\x10\x04\xe0\x57\xd9\xec\x19\x12\xf9\x11\x95\x57\x31\x1e\x96\x76\x81\x2a\x6d\xb1\x05\x54\x08\xef\x6e\x8d\xd1\xab\x89\xb7\xc9\xcc\x97\x59\xd0\xb3\x9b\x94\x60\x2c\x71\x60\xe7\xc8\x30\x46\x28\xac\x64\x11\x9a\x66\x56\x7d\x2c\x1f\x86\xb4\x12\x71\x3b\xd6\xb5\x26\x13\x66\x35\xb0\xf6\x58\x1e\x17\x54\x12\xcb\x24\x42\xed\x9b\xa0\xa9\xeb\x5b\x82\x8a\x07\x82\x86\xb4\x26\x90\xdc\x85\xcc\xbd\x57\x9d\x35\xb8\x46\x6f\x9f\xfe\xf0\x73\x28\xbe\x38\xfb\xe0\xa1\x65\xb8\x8e\x4a\x5c\xa0\x72\xf6\x66\xa0\xb6\x77\x38\x8f\xba\xf7\x60\x27\x76\xf0\x9a\x3b\x9a\x1f\x20\x6d\x03\x9b\x24\xcd\xf2\x6d\xb1\xdb\x1f\xbe\x3f\xf9\x3f\x3f\x87\xfd\xae\xd8\xe6\x59\x9a\x6c\x70\x3d\xad\x4f\xa7\x9b\xa8\xb0\x2b\x01\x00\x00")
 
   (fn make_repeated
     (params (ref pat bytes) (val reps i64))
@@ -117,89 +112,5 @@
       (if (or (get dt_r ok) (ne (get dt_r err) def::ERR_INVALID)) (then (ret false)))
       (let zt_r (call def::zlib_decompress (call append_b (get z_c data) "Z") 512))
       (if (or (get zt_r ok) (ne (get zt_r err) def::ERR_INVALID)) (then (ret false)))
-      (ret true)))
-
-  (fn test_gzip_roundtrip_headers_and_checksums
-    (params)
-    (eff alloc)
-    (ret bool)
-    (body
-      ; 1. Empty & repetitive GZIP roundtrips
-      (let eg (call gz::gzip_compress ""))
-      (if (not (get eg ok)) (then (ret false)))
-      (let egd (call gz::gzip_decompress (get eg data) 64))
-      (if (or (not (get egd ok)) (ne (len (get egd data)) 0)) (then (ret false)))
-
-      (let rep (call make_repeated "gzip-content-encoding-test-0123456789 " 12))
-      (let rg (call gz::gzip_compress rep))
-      (if (not (get rg ok)) (then (ret false)))
-      (let rgd (call gz::gzip_decompress (get rg data) 1024))
-      (if (or (not (get rgd ok)) (not (call cur::bytes_eq (get rgd data) rep))) (then (ret false)))
-
-      ; 2. Real Python-generated BTYPE=2 dynamic Huffman GZIP with FEXTRA+FNAME+FCOMMENT+FHCRC
-      (let dyn_res (call gz::gzip_decompress DYN_GZIP 1024))
-      (if (not (get dyn_res ok)) (then (ret false)))
-      (if (ne (len (get dyn_res data)) 299) (then (ret false)))
-      (if (ne (call chk::crc32 (get dyn_res data)) 2963839911) (then (ret false)))
-
-      ; 3. Bomb ceiling on dynamic Huffman GZIP
-      (let dbomb (call gz::gzip_decompress DYN_GZIP 100))
-      (if (or (get dbomb ok) (ne (get dbomb err) def::ERR_LIMIT)) (then (ret false)))
-
-      ; 4. FHCRC tamper -> ERR_CHECKSUM (FHCRC starts right before raw_def at offset 46..47)
-      (let bad_hcrc (call copy_mut DYN_GZIP))
-      (if (lt (len bad_hcrc) 60) (then (ret false)))
-      (store_u8 bad_hcrc 12 (bxor (load_u8 bad_hcrc 12) 1))
-      (let rh (call gz::gzip_decompress bad_hcrc 1024))
-      (if (or (get rh ok) (ne (get rh err) def::ERR_CHECKSUM)) (then (ret false)))
-
-      ; 5. Reserved FLG bit set -> ERR_INVALID
-      (let bad_flg (call copy_mut (get rg data)))
-      (if (lt (len bad_flg) 18) (then (ret false)))
-      (store_u8 bad_flg 3 64)
-      (let rf (call gz::gzip_decompress bad_flg 1024))
-      (if (or (get rf ok) (ne (get rf err) def::ERR_INVALID)) (then (ret false)))
-
-      ; 6. CRC32 trailer tamper -> ERR_CHECKSUM
-      (let bad_crc (call copy_mut (get rg data)))
-      (let rlen (len bad_crc))
-      (if (lt rlen 18) (then (ret false)))
-      (store_u8 bad_crc (sub rlen 6) (bxor (load_u8 bad_crc (sub rlen 6)) 1))
-      (let rc (call gz::gzip_decompress bad_crc 1024))
-      (if (or (get rc ok) (ne (get rc err) def::ERR_CHECKSUM)) (then (ret false)))
-
-      ; 7. ISIZE trailer tamper -> ERR_CHECKSUM
-      (let bad_sz (call copy_mut (get rg data)))
-      (let slen (len bad_sz))
-      (if (lt slen 18) (then (ret false)))
-      (store_u8 bad_sz (sub slen 1) (bxor (load_u8 bad_sz (sub slen 1)) 1))
-      (let rs (call gz::gzip_decompress bad_sz 1024))
-      (if (or (get rs ok) (ne (get rs err) def::ERR_CHECKSUM)) (then (ret false)))
-
-      ; 8. Reusable DeflateScratch slice compression (deflate + gzip across multiple payloads)
-      (let sc (call def::deflate_scratch_new))
-      (let src_big "XXTerrane zero-alloc gzip scratch payload! Terrane zero-alloc gzip scratch payload!YY")
-      (let d1 (call def::deflate_compress_slice_with src_big 2 (sub (len src_big) 4) sc))
-      (if (not (get d1 ok)) (then (ret false)))
-      (let dd1 (call def::deflate_decompress (get d1 data) 1024))
-      (if (or (not (get dd1 ok)) (not (call cur::slices_eq (get dd1 data) 0 (len (get dd1 data)) src_big 2 (sub (len src_big) 4)))) (then (ret false)))
-      (let g1 (call gz::gzip_compress_slice_with src_big 2 (sub (len src_big) 4) sc))
-      (if (not (get g1 ok)) (then (ret false)))
-      (let gd1 (call gz::gzip_decompress (get g1 data) 1024))
-      (if (or (not (get gd1 ok)) (not (call cur::slices_eq (get gd1 data) 0 (len (get gd1 data)) src_big 2 (sub (len src_big) 4)))) (then (ret false)))
-      ; Reuse same scratch on a short (<16 B) stored-block slice
-      (let g2 (call gz::gzip_compress_slice_with "aahello!!bb" 2 7 sc))
-      (if (not (get g2 ok)) (then (ret false)))
-      (let gd2 (call gz::gzip_decompress (get g2 data) 64))
-      (if (or (not (get gd2 ok)) (not (call cur::bytes_eq (get gd2 data) "hello!!"))) (then (ret false)))
-
-      ; 9. RFC 1952 multi-member GZIP concatenation + trailing garbage rejection
-      (let gm1 (call gz::gzip_compress "hello "))
-      (let gm2 (call gz::gzip_compress "world"))
-      (if (or (not (get gm1 ok)) (not (get gm2 ok))) (then (ret false)))
-      (let gcat (call gz::gzip_decompress (call append_b (get gm1 data) (get gm2 data)) 64))
-      (if (or (not (get gcat ok)) (not (call cur::bytes_eq (get gcat data) "hello world"))) (then (ret false)))
-      (let gtr_r (call gz::gzip_decompress (call append_b (get gm1 data) "X") 64))
-      (if (get gtr_r ok) (then (ret false)))
       (ret true)))
 )

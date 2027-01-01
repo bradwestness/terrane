@@ -154,6 +154,12 @@
           (if (ne rc4 zf::ERR_OK) (then (ret (call lit_err rc4))))))
       (ret (new LitRes true zf::ERR_OK (add hlen csize) out))))
 
+  (fn fr_ok
+    (params (val consumed i64) (ref tab zf::FseTable))
+    (eff alloc)
+    (ret FseReadRes)
+    (body (ret (new FseReadRes true zf::ERR_OK consumed tab))))
+
   (fn load_seq_table
     (params (val mode i64) (val has_prev bool) (ref prev zf::FseTable) (val kind i64) (val max_sym i64) (val max_alog i64) (ref src bytes) (val pos i64) (val end i64))
     (eff alloc)
@@ -163,19 +169,19 @@
       (let emp (call zf::fse_empty))
       (if (eq mode 0)
         (then
-          (if (eq kind 0) (then (ret (new FseReadRes true zf::ERR_OK 0 (call zf::fse_predef_ll)))))
-          (if (eq kind 1) (then (ret (new FseReadRes true zf::ERR_OK 0 (call zf::fse_predef_of)))))
-          (ret (new FseReadRes true zf::ERR_OK 0 (call zf::fse_predef_ml)))))
+          (if (eq kind 0) (then (ret (call fr_ok 0 (call zf::fse_predef_ll)))))
+          (if (eq kind 1) (then (ret (call fr_ok 0 (call zf::fse_predef_of)))))
+          (ret (call fr_ok 0 (call zf::fse_predef_ml)))))
       (if (eq mode 1)
         (then
-          (if (ge pos end) (then (ret (new FseReadRes false zf::ERR_TRUNCATED 0 emp))))
+          (if (ge pos end) (then (ret (call fr_err zf::ERR_TRUNCATED emp))))
           (let sym_v (load_u8 src pos))
-          (if (gt sym_v max_sym) (then (ret (new FseReadRes false zf::ERR_INVALID 0 emp))))
-          (ret (new FseReadRes true zf::ERR_OK 1 (call zf::fse_build_rle sym_v)))))
+          (if (gt sym_v max_sym) (then (ret (call fr_err zf::ERR_INVALID emp))))
+          (ret (call fr_ok 1 (call zf::fse_build_rle sym_v)))))
       (if (eq mode 2)
         (then (ret (call fse_read_table src pos end max_sym max_alog))))
-      (if (not has_prev) (then (ret (new FseReadRes false zf::ERR_INVALID 0 emp))))
-      (ret (new FseReadRes true zf::ERR_OK 0 prev))))
+      (if (not has_prev) (then (ret (call fr_err zf::ERR_INVALID emp))))
+      (ret (call fr_ok 0 prev))))
 
   (fn fse_step
     (params (mut rb RevBits) (ref t zf::FseTable) (val st_in i64))
@@ -409,6 +415,12 @@
     (ret FrameHdr)
     (body (ret (new FrameHdr false code start false 0 false 0))))
 
+  (fn fh_ok
+    (params (val pos i64) (val has_fcs bool) (val fcs i64) (val has_chk bool) (val ws i64))
+    (eff alloc)
+    (ret FrameHdr)
+    (body (ret (new FrameHdr true zf::ERR_OK pos has_fcs fcs has_chk ws))))
+
   (fn decode_window_descriptor
     (params (val wd i64))
     (eff)
@@ -453,22 +465,21 @@
         (then
           (if (ge pos end) (then (ret (call fh_err zf::ERR_TRUNCATED start))))
           (let f0 (load_u8 src pos))
-          (ret (new FrameHdr true zf::ERR_OK (add pos 1) true f0 has_chk f0))))
+          (ret (call fh_ok (add pos 1) true f0 has_chk f0))))
       (if (eq fcs_flag 1)
         (then
           (if (lt (sub end pos) 2) (then (ret (call fh_err zf::ERR_TRUNCATED start))))
           (let v (call cur::read_u16_le src pos))
           (if (lt v 0) (then (ret (call fh_err zf::ERR_TRUNCATED start))))
           (let f1 (add v 256))
-          (let ws1 (select (eq single_seg 1) f1 win_sz))
-          (ret (new FrameHdr true zf::ERR_OK (add pos 2) true f1 has_chk ws1))))
+          (ret (call fh_ok (add pos 2) true f1 has_chk (select (eq single_seg 1) f1 win_sz)))))
       (if (eq fcs_flag 2)
         (then
           (if (lt (sub end pos) 4) (then (ret (call fh_err zf::ERR_TRUNCATED start))))
           (let v (call cur::read_u32_le src pos))
           (if (lt v 0) (then (ret (call fh_err zf::ERR_TRUNCATED start))))
           (let ws2 (select (eq single_seg 1) (select (gt v zf::MAX_DECOMPRESS_BYTES) zf::MAX_DECOMPRESS_BYTES v) win_sz))
-          (ret (new FrameHdr true zf::ERR_OK (add pos 4) true v has_chk ws2))))
+          (ret (call fh_ok (add pos 4) true v has_chk ws2))))
       (if (eq fcs_flag 3)
         (then
           (if (lt (sub end pos) 8) (then (ret (call fh_err zf::ERR_TRUNCATED start))))
@@ -476,8 +487,8 @@
           (let hi (call cur::read_u32_le src (add pos 4)))
           (if (or (lt lo 0) (lt hi 0) (gt hi 0)) (then (ret (call fh_err zf::ERR_LIMIT start))))
           (let ws3 (select (eq single_seg 1) (select (gt lo zf::MAX_DECOMPRESS_BYTES) zf::MAX_DECOMPRESS_BYTES lo) win_sz))
-          (ret (new FrameHdr true zf::ERR_OK (add pos 8) true lo has_chk ws3))))
-      (ret (new FrameHdr true zf::ERR_OK pos false 0 has_chk win_sz))))
+          (ret (call fh_ok (add pos 8) true lo has_chk ws3))))
+      (ret (call fh_ok pos false 0 has_chk win_sz))))
 
   (fn decode_zstd_frame
     (params (ref src bytes) (val start i64) (val end i64) (mut o zf::OutBuf) (val max_out i64))

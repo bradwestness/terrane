@@ -47,7 +47,8 @@
   (struct HuffTable
     (field ok bool)
     (field count buf)
-    (field symbol buf))
+    (field symbol buf)
+    (field fast buf))
 
   (struct BitWriter
     (field data bytes)

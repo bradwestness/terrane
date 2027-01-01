@@ -454,7 +454,7 @@
       (let cur_ac (get p attr_cnt))
       (if (or (lt cur_ac a_start) (ge cur_ac MAX_ATTRS))
         (then (do (call set_err p "XML attribute limit exceeded")) (ret false)))
-      (if (call check_dup_attr p a_start cur_ac aname)
+      (if (and (le (sub cur_ac a_start) 16) (call check_dup_attr p a_start cur_ac aname))
         (then (do (call set_err p "duplicate attribute")) (ret false)))
       (let noff (call pool_add p aname))
       (let voff (call pool_add p aval))
