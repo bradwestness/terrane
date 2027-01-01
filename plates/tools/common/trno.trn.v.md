@@ -34,7 +34,7 @@ Derives a 64-byte lowercase hexadecimal BLAKE3 key over `("terrane-trno-mod-v1",
 
 ### `trno_artifact_key(target_triple: bytes, fmt_tag: bytes, compiler_ver: bytes, linked_src: bytes) -> bytes`
 
-Derives a 64-byte lowercase hexadecimal BLAKE3 key over `("terrane-trno-art-v1", target_triple, fmt_tag, compiler_ver, linked_src)` for caching compiled target artifacts.
+Derives a 64-byte lowercase hexadecimal BLAKE3 key over `("terrane-trno-art-v2", target_triple, fmt_tag, compiler_ver, linked_src)` for caching compiled target artifacts.
 
 - Returns `len(result) == 64`
 
