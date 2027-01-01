@@ -153,10 +153,7 @@
       (let lens (alloc 288))
       (let_mut i 0)
       (while (inv (and (ge i 0) (le i 288))) (decreases (sub 288 i)) (lt i 288)
-        (if (lt i 144) (then (store lens i 8))
-        (else (if (lt i 256) (then (store lens i 9))
-        (else (if (lt i 280) (then (store lens i 7))
-        (else (store lens i 8)))))))
+        (store lens i (select (lt i 144) 8 (select (lt i 256) 9 (select (lt i 280) 7 8))))
         (set i (add i 1)))
       (ret (call huff_build lens 288))))
 
@@ -198,24 +195,13 @@
             (set idx (add idx 1)))
           (else
             (let_mut rep_val 0)
-            (let_mut rep_cnt 0)
             (if (eq sym 16)
               (then
                 (if (eq idx 0) (then (ret ERR_INVALID)))
-                (set rep_val (load out_lens (sub idx 1)))
-                (let eb (call br_read_bits r 2))
-                (if (lt eb 0) (then (ret ERR_TRUNCATED)))
-                (set rep_cnt (add 3 eb)))
-              (else
-                (if (eq sym 17)
-                  (then
-                    (let eb (call br_read_bits r 3))
-                    (if (lt eb 0) (then (ret ERR_TRUNCATED)))
-                    (set rep_cnt (add 3 eb)))
-                  (else
-                    (let eb (call br_read_bits r 7))
-                    (if (lt eb 0) (then (ret ERR_TRUNCATED)))
-                    (set rep_cnt (add 11 eb))))))
+                (set rep_val (load out_lens (sub idx 1)))))
+            (let eb (call br_read_bits r (select (eq sym 16) 2 (select (eq sym 17) 3 7))))
+            (if (lt eb 0) (then (ret ERR_TRUNCATED)))
+            (let rep_cnt (add eb (select (eq sym 18) 11 3)))
             (if (or (le rep_cnt 0) (gt rep_cnt (sub total idx))) (then (ret ERR_INVALID)))
             (let idx0 idx)
             (let_mut k 0)
