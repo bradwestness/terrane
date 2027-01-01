@@ -168,7 +168,7 @@
       (do (call cm_set srv chosen CM_HS_RX_PN -1))
       (do (call cm_set srv chosen CM_APP_RX_PN -1))
       (do (call cm_set srv chosen CM_APP_ACKED -1))
-      (do (call cm_set srv chosen CM_MAX_BIDI 256))
+      (do (call cm_set srv chosen CM_MAX_BIDI 512))
       (do (call cm_set srv chosen CM_PEER_MAX_DATA 1048576))
       (do (call cm_set srv chosen CM_PEER_MAX_SDATA 262144))
       (let pbase (mul chosen 18))
@@ -703,9 +703,9 @@
         (then
           (let done_b (add done_b0 1))
           (do (call cm_set srv slot CM_DONE_BIDI done_b))
-          (if (ge (add done_b 128) max_b)
+          (if (ge (add done_b 256) max_b)
             (then
-              (let new_max (add max_b 256))
+              (let new_max (add max_b 512))
               (do (call cm_set srv slot CM_MAX_BIDI new_max))
               (do (call coalesce_push_max_bidi srv slot new_max now_ms))))))
       (ret unit)))
@@ -734,9 +734,9 @@
         (then
           (let done_b (add done_b0 1))
           (do (call cm_set srv slot CM_DONE_BIDI done_b))
-          (if (ge (add done_b 128) max_b)
+          (if (ge (add done_b 256) max_b)
             (then
-              (let new_max (add max_b 256))
+              (let new_max (add max_b 512))
               (do (call cm_set srv slot CM_MAX_BIDI new_max))
               (do (call coalesce_push_max_bidi srv slot new_max now_ms))))))
       (ret unit)))
@@ -987,7 +987,7 @@
       (let splen (call open_1rtt_fast srv sslot off dlen alpn))
       (if (or (lt splen 0) (lt (len (get srv op_out)) 2)) (then (ret unit)))
       (let spn (load (get srv op_out) 0))
-      (if (gt spn alpn) (then (do (call cm_set srv sslot CM_APP_RX_PN spn))))
+      (if (ge spn 0) (then (do (call record_app_rx_pn srv sslot spn))))
       (do (call process_1rtt_payload srv sslot splen handler now_ms))
       (ret unit)))
 
@@ -1043,13 +1043,18 @@
                 (if (and (gt plen 0) (le plen (len (get srv pl_buf)))) (then (copy_bytes pl_copy 0 (get srv pl_buf) 0 plen)))
                 (let fl (call parse_crypto_pkt_frames srv slot true pl_copy))
                 (if (ne (band fl 2) 0) (then (do (call release_conn srv slot)) (break)))
-                (do (call try_process_client_hello srv slot))
                 (let init_rx (call cm_get srv slot CM_INIT_RX_PN))
-                (if (and (eq (call cm_get srv slot CM_ACTIVE) 1) (eq (call cm_get srv slot CM_SH_SENT) 0) (ne (band fl 1) 0) (ge init_rx 0))
+                (if (and (eq (call cm_get srv slot CM_ACTIVE) 1) (eq (call cm_get srv slot CM_SH_SENT) 0))
                   (then
-                    (let ia (call sb::str_buf_new 16))
-                    (do (call push_ack_frame ia init_rx 0))
-                    (do (call send_long_pkt srv slot 0 (call sb::str_buf_finish ia)))))
+                    ; Send immediate lightweight Initial ACK before X25519/RSA signing so peer
+                    ; measures true network RTT (avoids head-of-line RTT inflation in client pacers).
+                    (if (and (ne (band fl 1) 0) (ge init_rx 0))
+                      (then
+                        (let ia (call sb::str_buf_new 16))
+                        (do (call push_ack_frame ia init_rx 0))
+                        (do (call send_long_pkt srv slot 0 (call sb::str_buf_finish ia)))))
+                    (if (ge (len (get srv tx_pkt_st)) 6)
+                      (then (store (get srv tx_pkt_st) 3 1)))))
                 (if (or (lt nxt off) (gt nxt dlen)) (then (break)))
                 (set off nxt)
                 (set pkts (add pkts 1))
@@ -1097,6 +1102,36 @@
         (set i (add i 1)))
       (ret unit)))
 
+  ; Processes at most one pending ClientHello per poll so Initial ACKs and 1-RTT traffic
+  ; are never head-of-line blocked behind X25519/RSA signing for concurrent handshakes.
+  (fn process_one_pending_ch
+    (params (mut srv QuicServer))
+    (eff alloc net rng)
+    (ens (and (ge result 0) (le result 1)))
+    (ret i64)
+    (body
+      (if (or (lt (len (get srv tx_pkt_st)) 6) (eq (load (get srv tx_pkt_st) 3) 0)) (then (ret 0)))
+      (let mc0 (get srv max_conns))
+      (let mc (select (lt mc0 0) 0 (select (gt mc0 256) 256 mc0)))
+      (let_mut did 0)
+      (let_mut more 0)
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i mc) (ge did 0) (le did 1))) (decreases (sub mc i)) (lt i mc)
+        (if (and (eq (call cm_get srv i CM_ACTIVE) 1)
+                 (eq (call cm_get srv i CM_SH_SENT) 0)
+                 (ge (call cm_get srv i CM_C_INIT_CONTIG) 4))
+          (then
+            (if (eq did 0)
+              (then
+                (do (call try_process_client_hello srv i))
+                (set did 1))
+              (else
+                (set more 1)
+                (break)))))
+        (set i (add i 1)))
+      (if (and (eq more 0) (ge (len (get srv tx_pkt_st)) 6)) (then (store (get srv tx_pkt_st) 3 0)))
+      (ret did)))
+
   (fn quic_server_poll_once
     (params (mut srv QuicServer) (val handler H3Handler))
     (eff alloc clock fs io net rng)
@@ -1125,7 +1160,8 @@
             (else (store st 4 now_ms)))))
       (if do_sweep (then (do (call sweep_idle_conns srv now_ms))))
       (do (call flush_coalesced_tx srv))
-      (ret processed)))
+      (let ch_did (call process_one_pending_ch srv))
+      (ret (add processed ch_did))))
 
   (fn quic_server_serve
     (params (mut srv QuicServer) (val handler H3Handler))

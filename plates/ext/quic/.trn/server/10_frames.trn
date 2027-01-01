@@ -37,7 +37,7 @@
   (const CM_KEYS_MASK i64 27)
   (const CM_PEER_MAX_DATA i64 28)
   (const CM_PEER_MAX_SDATA i64 29)
-  (const CM_APP_SENT_DATA i64 30)
+  (const CM_APP_RX_MASK i64 30)
   (const CM_SH_SENT i64 31)
 
   (const CID_STRIDE i64 48)
@@ -578,23 +578,48 @@
       (store_u8 dst (add pos 7) (band v 255))
       (ret (add pos 8))))
 
-  ; Zero-allocation RFC 9000 ACK frame writer into `dst[pos..lim)`.
-  (fn buf_write_ack
-    (params (mut dst bytes) (val pos i64) (val lim i64) (val largest_pn i64))
+  ; Zero-allocation RFC 9000 ACK frame writer into `dst[pos..lim)` using a 62-bit received-PN bitmask
+  ; (`bit 0 = largest_pn`, `bit k = largest_pn - k`). Emits 0 or 1 extra ACK range across gaps.
+  (fn buf_write_ack_mask
+    (params (mut dst bytes) (val pos i64) (val lim i64) (val largest_pn i64) (val rx_mask i64))
     (eff)
     (req (and (ge pos 0) (le pos lim) (le lim (len dst)) (ge largest_pn 0)))
     (ens (or (eq result -1) (and (ge result pos) (le result lim))))
     (ret i64)
     (body
-      (if (lt (sub lim pos) 4) (then (ret -1)))
+      (if (lt (sub lim pos) 12) (then (ret -1)))
+      (let_mut r1 0)
+      (while (inv (and (ge r1 0) (le r1 62))) (decreases (sub 62 r1))
+        (and (lt r1 62) (ne (band (shr_u rx_mask r1) 1) 0))
+        (set r1 (add r1 1)))
+      (let fr0 (select (gt r1 0) (sub r1 1) 0))
+      (let first_range (select (gt fr0 largest_pn) largest_pn fr0))
+      (let_mut z 0)
+      (while (inv (and (ge z 0) (le z 62) (le (add r1 z) 62))) (decreases (sub 62 (add r1 z)))
+        (and (lt (add r1 z) 62) (eq (band (shr_u rx_mask (add r1 z)) 1) 0))
+        (set z (add z 1)))
+      (let gstart (add r1 z))
+      (let_mut r2 0)
+      (if (and (gt z 0) (lt gstart 62) (le gstart largest_pn))
+        (then
+          (while (inv (and (ge r2 0) (le r2 62) (le (add gstart r2) 62))) (decreases (sub 62 (add gstart r2)))
+            (and (lt (add gstart r2) 62) (ne (band (shr_u rx_mask (add gstart r2)) 1) 0))
+            (set r2 (add r2 1)))))
       (store_u8 dst pos 2)
       (let p1 (call buf_write_varint dst (add pos 1) lim largest_pn))
       (if (lt p1 0) (then (ret -1)))
-      (if (lt (sub lim p1) 3) (then (ret -1)))
+      (if (lt (sub lim p1) 2) (then (ret -1)))
       (store_u8 dst p1 0)
-      (store_u8 dst (add p1 1) 0)
-      (store_u8 dst (add p1 2) 0)
-      (ret (add p1 3))))
+      (let has_r2 (and (gt r2 0) (gt z 0) (le gstart largest_pn)))
+      (store_u8 dst (add p1 1) (select has_r2 1 0))
+      (let p2 (call buf_write_varint dst (add p1 2) lim first_range))
+      (if (lt p2 0) (then (ret -1)))
+      (if (not has_r2) (then (ret p2)))
+      (let p3 (call buf_write_varint dst p2 lim (sub z 1)))
+      (if (lt p3 0) (then (ret -1)))
+      (let max_r2 (sub largest_pn gstart))
+      (let ar2 (select (gt (sub r2 1) max_r2) max_r2 (sub r2 1)))
+      (ret (call buf_write_varint dst p3 lim ar2))))
 
   ; Zero-allocation RFC 9000 STREAM frame writer into `dst[pos..lim)`.
   (fn buf_write_stream

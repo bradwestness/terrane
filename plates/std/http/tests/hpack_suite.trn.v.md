@@ -20,7 +20,8 @@ canonical Huffman, eviction, dynamic table size updates, and strict padding reje
 
 ### `test_hpack_huffman() -> bool`
 
-Verifies RFC 7541 Appendix C.4.1 Huffman encoding/decoding and strict non-1 padding rejection.
+Verifies RFC 7541 Appendix C.4.1 Huffman encoding/decoding, strict non-1 padding rejection, and
+`huffman_decode_slice_into` 8-bit fast-path + 10..30-bit canonical fallback parity.
 
 ### `test_hpack_rfc7541_c4() -> bool`
 
