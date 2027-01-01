@@ -71,12 +71,28 @@
     (body
       (ret (new QdrantConfig (get cfg endpoint) (get cfg api_key) ca_pem (get cfg timeout_ms)))))
 
+  (fn has_hdr_ctl_qd
+    (params (ref s bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len s))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 s i))
+        (if (or (lt c 32) (ge c 127)) (then (ret true)))
+        (set i (add i 1)))
+      (ret false)))
+
   (fn q_send
     (params (ref cfg QdrantConfig) (ref method bytes) (ref path bytes) (ref body bytes))
     (eff alloc clock fs http net rng)
     (ret QdrantResult)
     (body
-      (if (eq (len (get cfg endpoint)) 0) (then (ret (call q_err 0 "empty Qdrant endpoint"))))
+      (if (or (eq (len (get cfg endpoint)) 0) (call has_hdr_ctl_qd (get cfg endpoint)))
+        (then (ret (call q_err 0 "invalid Qdrant endpoint"))))
+      (if (call has_hdr_ctl_qd (get cfg api_key))
+        (then (ret (call q_err 0 "invalid control byte in Qdrant api_key"))))
       (let hdrs (call sb::str_buf_new 128))
       (do (call sb::str_buf_push_bytes hdrs "Accept: application/json"))
       (if (gt (len body) 0) (then (do (call sb::str_buf_push_bytes hdrs "\r\nContent-Type: application/json"))))

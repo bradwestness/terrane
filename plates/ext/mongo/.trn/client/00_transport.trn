@@ -284,6 +284,22 @@
         (set i (add i 1)))
       (ret out)))
 
+  (fn escape_scram_user
+    (params (ref u bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len u))
+      (let b (call sb::str_buf_new 64))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 u i))
+        (if (eq c 61) (then (do (call sb::str_buf_push_bytes b "=3D")))
+          (elif (eq c 44) (do (call sb::str_buf_push_bytes b "=2C")))
+          (else (do (call sb::str_buf_push_u8 b c))))
+        (set i (add i 1)))
+      (ret (call sb::str_buf_finish b))))
+
   (fn do_scram_sha256
     (params (mut conn MongoConn) (ref auth_db bytes) (ref user bytes) (ref password bytes))
     (eff alloc net rng)
@@ -292,7 +308,7 @@
       (let nonce (call rnd::url_token 18))
       (let_mut cfb_b (call sb::str_buf_new 64))
       (do (call sb::str_buf_push_bytes cfb_b "n="))
-      (do (call sb::str_buf_push_bytes cfb_b user))
+      (do (call sb::str_buf_push_bytes cfb_b (call escape_scram_user user)))
       (do (call sb::str_buf_push_bytes cfb_b ",r="))
       (do (call sb::str_buf_push_bytes cfb_b nonce))
       (let cfb (call sb::str_buf_finish cfb_b))
@@ -313,7 +329,7 @@
       (let snonce (call scram_attr sfirst 114))
       (let salt (call enc::b64_decode (call scram_attr sfirst 115)))
       (let iters (call parse_scram_iters (call scram_attr sfirst 105)))
-      (if (or (lt (len snonce) (len nonce)) (eq (len salt) 0) (lt iters 1) (gt iters 1000000))
+      (if (or (le (len snonce) (len nonce)) (eq (len salt) 0) (lt iters 4096) (gt iters 200000))
         (then (set_field conn last_err "invalid MongoDB SCRAM challenge") (ret false)))
       (if (not (call cur::slices_eq snonce 0 (len nonce) nonce 0 (len nonce)))
         (then (set_field conn last_err "MongoDB SCRAM nonce mismatch") (ret false)))
@@ -358,7 +374,8 @@
           (let d2 (call bson::bson_put_bin d1 "payload" 0 ""))
           (let d3 (call bson::bson_put_str d2 "$db" auth_db))
           (let r3 (call mongo_send_doc conn (call bson::bson_finish d3) false))
-          (if (or (not (get r3 ok)) (not (call bson::bson_get_ok (get r3 doc))))
+          (if (or (not (get r3 ok)) (not (call bson::bson_get_ok (get r3 doc)))
+                  (not (call bson::bson_get_bool (get r3 doc) "done")))
             (then (set_field conn last_err "MongoDB final saslContinue failed") (ret false)))))
       (ret true)))
 

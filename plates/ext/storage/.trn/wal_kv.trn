@@ -86,11 +86,31 @@
         (set off nxt))
       (ret (new WalLookup found val_out wm (get rep valid_frames_before_hole)))))
 
+  (fn is_valid_wal_path
+    (params (ref path bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len path))
+      (if (or (eq n 0) (gt n 490)) (then (ret false)))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (let c (load_u8 path i))
+        (if (eq c 0) (then (ret false)))
+        (if (and (eq c 46) (lt (add i 1) n) (eq (load_u8 path (add i 1)) 46))
+          (then
+            (let prev_ok (or (eq i 0) (eq (load_u8 path (sub i 1)) 47) (eq (load_u8 path (sub i 1)) 92)))
+            (let next_ok (or (eq (add i 2) n) (eq (load_u8 path (add i 2)) 47) (eq (load_u8 path (add i 2)) 92)))
+            (if (and prev_ok next_ok) (then (ret false)))))
+        (set i (add i 1)))
+      (ret true)))
+
   (fn wal_append_record
     (params (ref path bytes) (val op i64) (ref payload bytes))
     (eff alloc fs)
     (ret bool)
     (body
+      (if (not (call is_valid_wal_path path)) (then (ret false)))
       (let plen (len payload))
       (if (gt plen 1048552) (then (ret false)))
       (let wire (call la::frame_wire_size plen))
@@ -101,6 +121,7 @@
       (if (host fs.exists path)
         (then
           (let raw (host fs.read_bytes path))
+          (if (ge (len raw) 16777216) (then (ret false)))
           (let rep (call la::scan_log_recovery raw))
           (let raw_wm (get rep committed_watermark))
           (let wm (select (lt raw_wm 0) 0 (select (gt raw_wm (len raw)) (len raw) raw_wm)))
@@ -113,6 +134,7 @@
       (if (not (call la::arena_append ar op seq payload)) (then (ret false)))
       (let _sealed (call la::arena_seal_aligned ar))
       (let blk (call la::arena_flush_bytes ar))
+      (if (gt (len blk) (sub 16777216 (len prefix))) (then (ret false)))
       (let out (call sb::str_buf_new 4096))
       (if (gt (len prefix) 0) (then (do (call sb::str_buf_push_bytes out prefix))))
       (do (call sb::str_buf_push_bytes out blk))
@@ -121,19 +143,25 @@
       (do (call sb::str_buf_push_bytes tmp_b ".tmp"))
       (let tmp_path (call sb::str_buf_finish tmp_b))
       (if (not (host fs.write_bytes tmp_path (call sb::str_buf_finish out))) (then (ret false)))
-      (ret (host fs.rename tmp_path path))))
+      (if (host fs.rename tmp_path path) (then (ret true)))
+      (let _rm (host fs.delete tmp_path))
+      (ret false)))
 
   (fn wal_kv_put
     (params (ref path bytes) (ref key bytes) (ref value bytes))
     (eff alloc fs)
     (ret bool)
-    (body (ret (call wal_append_record path OP_PUT (call wal_encode_put key value)))))
+    (body
+      (if (or (gt (len key) MAX_KEY_BYTES) (gt (len value) MAX_VAL_BYTES)) (then (ret false)))
+      (ret (call wal_append_record path OP_PUT (call wal_encode_put key value)))))
 
   (fn wal_kv_delete
     (params (ref path bytes) (ref key bytes))
     (eff alloc fs)
     (ret bool)
-    (body (ret (call wal_append_record path OP_DELETE (call wal_encode_delete key)))))
+    (body
+      (if (gt (len key) MAX_KEY_BYTES) (then (ret false)))
+      (ret (call wal_append_record path OP_DELETE (call wal_encode_delete key)))))
 
   (fn wal_kv_get
     (params (ref path bytes) (ref key bytes))

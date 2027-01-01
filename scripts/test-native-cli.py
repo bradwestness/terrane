@@ -19377,7 +19377,7 @@ class NativeCliSuite:
                             cfb = cf[3:]
                             parts = dict(kv.split("=", 1) for kv in cfb.split(","))
                             salt = b"mongosalt1234567"
-                            iters = 16
+                            iters = 4096
                             full_nonce = parts["r"] + "mongosrv99"
                             sfirst = f"r={full_nonce},s={base64.b64encode(salt).decode()},i={iters}"
                             scram_st = {"user": parts["n"], "cfb": cfb, "sfirst": sfirst, "salt": salt, "iters": iters, "nonce": full_nonce}
