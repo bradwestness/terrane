@@ -3,7 +3,8 @@
 ; and emits a self-contained UTF-8 SMT-LIB2 query bundle (`bytes`) delimited by `;@@QUERY ` headers,
 ; proved 100% bounds-safe by Z3 and consumable directly by native `z3` or browser `z3.wasm`.
 (module compiler/smt_vcgen
-  (const ST_WORDS i64 27904)
+  (const ST_WORDS i64 29952)
+  (const ST_CONST_HT_BASE i64 27904)
   (const ST_I32_COUNT i64 27552)
   (const ST_I32_BASE i64 27553)
   (const MAX_I32_EXPRS i64 128)
@@ -446,7 +447,7 @@
       (let goal (call pool_sexpr1 st pool "not" both))
       (ret (call emit_obligation src st pool out kind span_meta goal))))
 
-  ; Looks up a module constant index (0..MAX_CONSTS-1) in `st[ST_CONSTS_BASE..]`, or -1 if not found.
+  ; Looks up a module constant index (0..MAX_CONSTS-1) in `st[ST_CONSTS_BASE..]` via O(1) hash table, or -1.
   (fn lookup_const
     (params (ref st buf) (val h i64) (val length i64))
     (eff)
@@ -456,15 +457,26 @@
       (let_mut cc (load st ST_CONST_COUNT))
       (if (lt cc 0) (then (set cc 0)))
       (if (gt cc MAX_CONSTS) (then (set cc MAX_CONSTS)))
-      (let_mut i 0)
+      (if (eq cc 0) (then (ret -1)))
+      (let h0 (band (bxor h (mul length 31)) 2047))
+      (let_mut p 0)
       (while
-        (inv (and (ge i 0) (le i cc)))
-        (decreases (sub cc i))
-        (lt i cc)
-        (let b (add ST_CONSTS_BASE (mul i 4)))
-        (if (and (eq (load st b) h) (eq (load st (add b 1)) length))
-          (then (ret i)))
-        (set i (add i 1)))
+        (inv (and (ge p 0) (le p 2048)))
+        (decreases (sub 2048 p))
+        (lt p 2048)
+        (let raw (add h0 p))
+        (let slot (select (ge raw 2048) (sub raw 2048) raw))
+        (let ent (load st (add ST_CONST_HT_BASE slot)))
+        (if (eq ent 0) (then (ret -1)))
+        (if (gt ent 0)
+          (then
+            (let i (sub ent 1))
+            (if (lt i cc)
+              (then
+                (let b (add ST_CONSTS_BASE (mul i 4)))
+                (if (and (eq (load st b) h) (eq (load st (add b 1)) length))
+                  (then (ret i)))))))
+        (set p (add p 1)))
       (ret -1)))
 
   ; Computes the decoded byte length of a quoted string literal slice `src[start..start+length]`.

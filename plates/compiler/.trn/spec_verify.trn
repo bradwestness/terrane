@@ -2867,51 +2867,95 @@
             (set fi (add fi 1)))))
       (ret unit)))
 
-  ; Looks up `mod_src[ns..ne]` in `fn_tbl` (5 words/fn: [nid, name_s, name_e, ret_sidx, mut_mask]).
-  (fn inv_lookup_fn
-    (params (ref mod_src bytes) (val ns i64) (val ne i64) (ref fn_tbl buf) (val fn_cnt i64))
+  ; Deterministic non-negative polynomial hash over `src[s..e]` (masked to 13-bit slot in `fn_tbl[20480..28672]`).
+  (fn inv_hash_slice
+    (params (ref src bytes) (val s i64) (val e i64))
     (eff)
-    (req (and (ge ns 0) (le ns ne) (le ne (len mod_src)) (ge fn_cnt 0) (le fn_cnt 4096) (ge (len fn_tbl) 20480)))
+    (req (and (ge s 0) (le s e) (le e (len src))))
+    (ens (and (ge result 0) (lt result 8192)))
+    (ret i64)
+    (body
+      (let_mut h 5381)
+      (let_mut i s)
+      (while (inv (and (ge i s) (le i e))) (decreases (sub e i)) (lt i e)
+        (set h (band (add (mul h 33) (load_u8 src i)) 536870911))
+        (set i (add i 1)))
+      (ret (band h 8191))))
+
+  (fn inv_ht_insert_fn
+    (params (mut fn_tbl buf) (val fn_idx i64) (val h i64))
+    (eff)
+    (req (and (ge (len fn_tbl) 28672) (ge fn_idx 0) (lt fn_idx 4096) (ge h 0) (lt h 8192)))
+    (ret unit)
+    (body
+      (let_mut p 0)
+      (while (inv (and (ge p 0) (le p 8192))) (decreases (sub 8192 p)) (lt p 8192)
+        (let raw (add h p))
+        (let slot (select (ge raw 8192) (sub raw 8192) raw))
+        (if (eq (load fn_tbl (add 20480 slot)) 0)
+          (then (store fn_tbl (add 20480 slot) (add fn_idx 1)) (ret unit)))
+        (set p (add p 1)))
+      (ret unit)))
+
+  ; O(1) lookup of `key_src[ns..ne]` in `fn_tbl` (5 words/fn in 0..20480 + 8192-slot open-addressed HT in 20480..28672).
+  (fn inv_lookup_fn
+    (params (ref mod_src bytes) (ref key_src bytes) (val ns i64) (val ne i64) (ref fn_tbl buf) (val fn_cnt i64))
+    (eff)
+    (req (and (ge ns 0) (le ns ne) (le ne (len key_src)) (ge fn_cnt 0) (le fn_cnt 4096) (ge (len fn_tbl) 28672)))
     (ens (and (ge result -1) (lt result fn_cnt)))
     (ret i64)
     (body
+      (if (eq fn_cnt 0) (then (ret -1)))
       (let mlen (len mod_src))
-      (let_mut i 0)
-      (while
-        (inv (and (ge i 0) (le i fn_cnt)))
-        (decreases (sub fn_cnt i))
-        (lt i fn_cnt)
-        (let fo (mul i 5))
-        (let fs (load fn_tbl (add fo 1)))
-        (let fe (load fn_tbl (add fo 2)))
-        (if (and (ge fs 0) (le fs fe) (le fe mlen))
+      (let start (call inv_hash_slice key_src ns ne))
+      (let_mut p 0)
+      (while (inv (and (ge p 0) (le p 8192))) (decreases (sub 8192 p)) (lt p 8192)
+        (let raw (add start p))
+        (let slot (select (ge raw 8192) (sub raw 8192) raw))
+        (let ent (load fn_tbl (add 20480 slot)))
+        (if (eq ent 0) (then (ret -1)))
+        (if (gt ent 0)
           (then
-            (if (call slice_eq mod_src ns ne mod_src fs fe)
-              (then (ret i)))))
-        (set i (add i 1)))
+            (let i (sub ent 1))
+            (if (lt i fn_cnt)
+              (then
+                (let fo (mul i 5))
+                (let fs (load fn_tbl (add fo 1)))
+                (let fe (load fn_tbl (add fo 2)))
+                (if (and (ge fs 0) (le fs fe) (le fe mlen))
+                  (then
+                    (if (call slice_eq key_src ns ne mod_src fs fe) (then (ret i)))))))))
+        (set p (add p 1)))
       (ret -1)))
 
-  ; Looks up most recent lexical binding for `mod_src[vs..ve]` in `vars` (3 words/var: [vs, ve, sidx]).
+  ; Looks up most recent lexical binding index (0..vcnt-1 or -1) for `mod_src[vs..ve]` in `vars`.
+  (fn inv_lookup_var_idx
+    (params (ref mod_src bytes) (val vs i64) (val ve i64) (ref vars buf) (val vcnt i64))
+    (eff)
+    (req (and (ge vs 0) (le vs ve) (le ve (len mod_src)) (ge vcnt 0) (le vcnt 128) (ge (len vars) 384)))
+    (ens (and (ge result -1) (lt result vcnt)))
+    (ret i64)
+    (body
+      (let mlen (len mod_src))
+      (let_mut i vcnt)
+      (while (inv (and (ge i 0) (le i vcnt))) (decreases i) (gt i 0)
+        (set i (sub i 1))
+        (let vo (mul i 3))
+        (let bs (load vars vo))
+        (let be (load vars (add vo 1)))
+        (if (and (ge bs 0) (le bs be) (le be mlen))
+          (then (if (call slice_eq mod_src vs ve mod_src bs be) (then (ret i))))))
+      (ret -1)))
+
+  ; Looks up most recent lexical binding struct index for `mod_src[vs..ve]` in `vars`.
   (fn inv_lookup_var
     (params (ref mod_src bytes) (val vs i64) (val ve i64) (ref vars buf) (val vcnt i64))
     (eff)
     (req (and (ge vs 0) (le vs ve) (le ve (len mod_src)) (ge vcnt 0) (le vcnt 128) (ge (len vars) 384)))
     (ret i64)
     (body
-      (let mlen (len mod_src))
-      (let_mut i vcnt)
-      (while
-        (inv (and (ge i 0) (le i vcnt)))
-        (decreases i)
-        (gt i 0)
-        (set i (sub i 1))
-        (let vo (mul i 3))
-        (let bs (load vars vo))
-        (let be (load vars (add vo 1)))
-        (if (and (ge bs 0) (le bs be) (le be mlen))
-          (then
-            (if (call slice_eq mod_src vs ve mod_src bs be)
-              (then (ret (load vars (add vo 2))))))))
+      (let vi (call inv_lookup_var_idx mod_src vs ve vars vcnt))
+      (if (ge vi 0) (then (ret (load vars (add (mul vi 3) 2)))))
       (ret -1)))
 
   ; Infers struct index in `stbl` produced by RHS AST expression `rhs` (`(call ...)`, `(new ...)`, `(struct ...)`, `(get ...)`, or var atom).
@@ -2919,7 +2963,7 @@
     (params (ref mod_src bytes) (ref mod_ast buf) (val node_count i64) (val rhs i64) (val depth i64) (ref fn_tbl buf) (val fn_cnt i64) (ref stbl buf) (val scnt i64) (ref fspans buf) (ref vars buf) (val vcnt i64))
     (eff)
     (req (and (ge node_count 1) (ge (len mod_ast) (add 4 (mul node_count 4)))
-              (ge fn_cnt 0) (le fn_cnt 4096) (ge (len fn_tbl) 20480)
+              (ge fn_cnt 0) (le fn_cnt 4096) (ge (len fn_tbl) 28672)
               (ge scnt 0) (le scnt 256) (ge (len stbl) 1024) (ge (len fspans) 6144)
               (ge vcnt 0) (le vcnt 128) (ge (len vars) 384)))
     (decreases (sub 8 depth))
@@ -2978,7 +3022,7 @@
       (if (or (lt as0 0) (lt al0 0) (gt al0 (sub mlen as0))) (then (ret -1)))
       (if (call ast_atom_eq mod_src mod_ast node_count fc "call")
         (then
-          (let slot (call inv_lookup_fn mod_src as0 (add as0 al0) fn_tbl fn_cnt))
+          (let slot (call inv_lookup_fn mod_src mod_src as0 (add as0 al0) fn_tbl fn_cnt))
           (if (ge slot 0)
             (then (ret (load fn_tbl (add (mul slot 5) 3)))))
           (ret -1)))
@@ -2987,25 +3031,24 @@
         (then (ret (call inv_find_struct mod_src as0 (add as0 al0) mod_src stbl scnt))))
       (ret -1)))
 
-  ; Returns true iff loop AST `nid` mutates variable `mod_src[vs..ve]` (of struct `target_sidx`) via
-  ; a `mut` parameter in `(call ...)` (including nested `(get ...)` projections) or a struct-returning `(set <var> <rhs>)`.
-  (fn inv_loop_mutates_var
+  ; Single-pass walk over loop AST `nid` marking `mut_flags[vi] = 1` for every unshadowed live struct var
+  ; in `vars[0..vcnt]` mutated via a `mut` parameter in `(call ...)` or a struct-returning `(set <var> <rhs>)`.
+  (fn inv_scan_loop_muts
     (params (ref mod_src bytes) (ref mod_ast buf) (val node_count i64) (val nid i64) (val depth i64) (val is_loop_root bool)
             (ref fn_tbl buf) (val fn_cnt i64) (ref stbl buf) (val scnt i64) (ref fspans buf) (ref vars buf) (val vcnt i64)
-            (val vs i64) (val ve i64) (val target_sidx i64))
+            (mut mut_flags buf))
     (eff)
     (req (and (ge node_count 1) (ge (len mod_ast) (add 4 (mul node_count 4)))
-              (ge fn_cnt 0) (le fn_cnt 4096) (ge (len fn_tbl) 20480)
+              (ge fn_cnt 0) (le fn_cnt 4096) (ge (len fn_tbl) 28672)
               (ge scnt 0) (le scnt 256) (ge (len stbl) 1024) (ge (len fspans) 6144)
-              (ge vcnt 0) (le vcnt 128) (ge (len vars) 384)
-              (ge vs 0) (le vs ve) (le ve (len mod_src))))
+              (ge vcnt 0) (le vcnt 128) (ge (len vars) 384) (ge (len mut_flags) 128)))
     (decreases (sub 48 depth))
-    (ret bool)
+    (ret unit)
     (body
-      (if (or (gt depth 48) (lt nid 0) (ge nid node_count)) (then (ret false)))
-      (if (ne (shr_u (load mod_ast (add 4 (mul nid 4))) 56) 1) (then (ret false)))
+      (if (or (gt depth 48) (lt nid 0) (ge nid node_count)) (then (ret unit)))
+      (if (ne (shr_u (load mod_ast (add 4 (mul nid 4))) 56) 1) (then (ret unit)))
       (let fc (load mod_ast (add 6 (mul nid 4))))
-      (if (or (lt fc 0) (ge fc node_count)) (then (ret false)))
+      (if (or (lt fc 0) (ge fc node_count)) (then (ret unit)))
       (let mlen (len mod_src))
 
       ; Check `(call <callee> arg0 arg1 ...)`
@@ -3019,23 +3062,19 @@
               (let cl (band cw MASK_U32))
               (if (and (ge cs 0) (ge cl 0) (le cl (sub mlen cs)))
                 (then
-                  (let slot (call inv_lookup_fn mod_src cs (add cs cl) fn_tbl fn_cnt))
+                  (let slot (call inv_lookup_fn mod_src mod_src cs (add cs cl) fn_tbl fn_cnt))
                   (if (ge slot 0)
                     (then
                       (let mm (load fn_tbl (add (mul slot 5) 4)))
                       (let_mut arg (load mod_ast (add 7 (mul callee_id 4))))
                       (let_mut pi 0)
-                      (while
-                        (inv (and (ge pi 0) (le pi node_count)))
-                        (decreases (sub node_count pi))
+                      (while (inv (and (ge pi 0) (le pi node_count))) (decreases (sub node_count pi))
                         (and (ge arg 0) (lt arg node_count) (lt pi node_count))
                         (if (and (lt pi 60) (ne (band (shr_u mm pi) 1) 0))
                           (then
                             (let_mut target_id arg)
                             (let_mut ug 0)
-                            (while
-                              (inv (and (ge ug 0) (le ug 8)))
-                              (decreases (sub 8 ug))
+                            (while (inv (and (ge ug 0) (le ug 8))) (decreases (sub 8 ug))
                               (and (lt ug 8) (ge target_id 0) (lt target_id node_count)
                                    (eq (shr_u (load mod_ast (add 4 (mul target_id 4))) 56) 1))
                               (let gfc (load mod_ast (add 6 (mul target_id 4))))
@@ -3050,12 +3089,12 @@
                                 (let al0 (band aw MASK_U32))
                                 (if (and (ge as0 0) (ge al0 0) (le al0 (sub mlen as0)))
                                   (then
-                                    (if (call slice_eq mod_src as0 (add as0 al0) mod_src vs ve)
-                                      (then (ret true)))))))))
+                                    (let vi (call inv_lookup_var_idx mod_src as0 (add as0 al0) vars vcnt))
+                                    (if (ge vi 0) (then (store mut_flags vi 1)))))))))
                         (set arg (load mod_ast (add 7 (mul arg 4))))
                         (set pi (add pi 1)))))))))))
 
-      ; Check `(set <var> <rhs>)` with struct-returning RHS matching `target_sidx`
+      ; Check `(set <var> <rhs>)` with struct-returning RHS matching `vars[vi].sidx`
       (if (and (not is_loop_root) (call ast_atom_eq mod_src mod_ast node_count fc "set"))
         (then
           (let lhs (load mod_ast (add 7 (mul fc 4))))
@@ -3066,18 +3105,18 @@
               (let ll (band lw MASK_U32))
               (if (and (ge ls 0) (ge ll 0) (le ll (sub mlen ls)))
                 (then
-                  (if (call slice_eq mod_src ls (add ls ll) mod_src vs ve)
+                  (let vi (call inv_lookup_var_idx mod_src ls (add ls ll) vars vcnt))
+                  (if (and (ge vi 0) (eq (load mut_flags vi) 0))
                     (then
                       (let rhs (load mod_ast (add 7 (mul lhs 4))))
+                      (let target_sidx (load vars (add (mul vi 3) 2)))
                       (if (eq (call inv_infer_rhs_sidx mod_src mod_ast node_count rhs 0 fn_tbl fn_cnt stbl scnt fspans vars vcnt) target_sidx)
-                        (then (ret true)))))))))))
+                        (then (store mut_flags vi 1)))))))))))
 
       ; Recurse through children (skipping leading `(inv ...)` / `(decreases ...)` at loop root)
       (let_mut ch (load mod_ast (add 7 (mul fc 4))))
       (let_mut g 0)
-      (while
-        (inv (and (ge g 0) (le g node_count)))
-        (decreases (sub node_count g))
+      (while (inv (and (ge g 0) (le g node_count))) (decreases (sub node_count g))
         (and (ge ch 0) (lt ch node_count) (lt g node_count))
         (let_mut skip false)
         (if (and is_loop_root (eq (shr_u (load mod_ast (add 4 (mul ch 4))) 56) 1))
@@ -3088,11 +3127,10 @@
               (then (set skip true)))))
         (if (not skip)
           (then
-            (if (call inv_loop_mutates_var mod_src mod_ast node_count ch (add depth 1) false fn_tbl fn_cnt stbl scnt fspans vars vcnt vs ve target_sidx)
-              (then (ret true)))))
+            (do (call inv_scan_loop_muts mod_src mod_ast node_count ch (add depth 1) false fn_tbl fn_cnt stbl scnt fspans vars vcnt mut_flags))))
         (set ch (load mod_ast (add 7 (mul ch 4))))
         (set g (add g 1)))
-      (ret false)))
+      (ret unit)))
 
   ; Emits automatic `(inv <expanded>)` clauses right after `(while`/`(loop` for every live struct
   ; variable in `vars[0..vcnt]` (including nested struct-typed fields) mutated inside `loop_nid`.
@@ -3103,13 +3141,25 @@
             (ref vars buf) (val vcnt i64) (mut out bytes) (mut wr buf))
     (eff alloc)
     (req (and (ge node_count 1) (ge (len mod_ast) (add 4 (mul node_count 4))) (ge loop_nid 0) (lt loop_nid node_count)
-              (ge fn_cnt 0) (le fn_cnt 4096) (ge (len fn_tbl) 20480)
+              (ge fn_cnt 0) (le fn_cnt 4096) (ge (len fn_tbl) 28672)
               (ge inv_cnt 0) (le inv_cnt 128) (ge scnt 0) (le scnt 256)
               (ge (len stbl) 1024) (ge (len fspans) 6144) (ge (len itbl) 640)
               (ge vcnt 0) (le vcnt 128) (ge (len vars) 384) (ge (len wr) 2)))
     (ret unit)
     (body
+      (if (eq vcnt 0) (then (ret unit)))
       (let mlen (len mod_src))
+      (let_mut any_inv false)
+      (let_mut chk 0)
+      (while (inv (and (ge chk 0) (le chk vcnt))) (decreases (sub vcnt chk)) (lt chk vcnt)
+        (let sidx0 (load vars (add (mul chk 3) 2)))
+        (if (and (ge sidx0 0) (lt sidx0 scnt)
+                 (call inv_struct_has_inv_rec mod_src 0 0 false stbl scnt fspans itbl inv_cnt sidx0 0))
+          (then (set any_inv true) (break)))
+        (set chk (add chk 1)))
+      (if (not any_inv) (then (ret unit)))
+      (let mut_flags (alloc 128))
+      (do (call inv_scan_loop_muts mod_src mod_ast node_count loop_nid 0 true fn_tbl fn_cnt stbl scnt fspans vars vcnt mut_flags))
       (let cfg (alloc 8))
       (store cfg 0 2)
       (store cfg 1 0)
@@ -3120,34 +3170,15 @@
       (let dummy_b (alloc_bytes 1))
       (let dummy_wr (alloc 2))
       (let_mut vi 0)
-      (while
-        (inv (and (ge vi 0) (le vi vcnt)))
-        (decreases (sub vcnt vi))
-        (lt vi vcnt)
-        (let vo (mul vi 3))
-        (let vs (load vars vo))
-        (let ve (load vars (add vo 1)))
-        (let sidx (load vars (add vo 2)))
-        (if (and (ge sidx 0) (lt sidx scnt) (ge vs 0) (le vs ve) (le ve mlen)
-                 (call inv_struct_has_inv_rec mod_src 0 0 false stbl scnt fspans itbl inv_cnt sidx 0))
+      (while (inv (and (ge vi 0) (le vi vcnt))) (decreases (sub vcnt vi)) (lt vi vcnt)
+        (if (ne (load mut_flags vi) 0)
           (then
-            ; Skip if shadowed by a later lexical binding with the same variable name
-            (let_mut shadowed false)
-            (let_mut vj (add vi 1))
-            (while
-              (inv (and (ge vj (add vi 1)) (le vj vcnt)))
-              (decreases (sub vcnt vj))
-              (lt vj vcnt)
-              (let vjo (mul vj 3))
-              (let bs (load vars vjo))
-              (let be (load vars (add vjo 1)))
-              (if (and (ge bs 0) (le bs be) (le be mlen))
-                (then
-                  (if (call slice_eq mod_src vs ve mod_src bs be)
-                    (then (set shadowed true) (break)))))
-              (set vj (add vj 1)))
-            (if (and (not shadowed)
-                     (call inv_loop_mutates_var mod_src mod_ast node_count loop_nid 0 true fn_tbl fn_cnt stbl scnt fspans vars vcnt vs ve sidx))
+            (let vo (mul vi 3))
+            (let vs (load vars vo))
+            (let ve (load vars (add vo 1)))
+            (let sidx (load vars (add vo 2)))
+            (if (and (ge sidx 0) (lt sidx scnt) (ge vs 0) (le vs ve) (le ve mlen)
+                     (call inv_struct_has_inv_rec mod_src 0 0 false stbl scnt fspans itbl inv_cnt sidx 0))
               (then
                 (do (call inv_emit_struct_invs mod_src invs_tlv inv_cnt stbl scnt fspans itbl mod_src vs ve sidx 0 cfg out wr dummy_b dummy_wr))))))
         (set vi (add vi 1)))
@@ -3161,7 +3192,7 @@
             (mut vars buf) (val vcnt i64) (mut out bytes) (mut wr buf))
     (eff alloc)
     (req (and (ge node_count 1) (ge (len mod_ast) (add 4 (mul node_count 4)))
-              (ge fn_cnt 0) (le fn_cnt 4096) (ge (len fn_tbl) 20480)
+              (ge fn_cnt 0) (le fn_cnt 4096) (ge (len fn_tbl) 28672)
               (ge inv_cnt 0) (le inv_cnt 128) (ge scnt 0) (le scnt 256)
               (ge (len stbl) 1024) (ge (len fspans) 6144) (ge (len itbl) 640)
               (ge vcnt 0) (le vcnt 128) (ge (len vars) 384) (ge (len wr) 2)))
@@ -3243,7 +3274,7 @@
     (eff alloc)
     (req (and (ge node_count 1) (ge (len mod_ast) (add 4 (mul node_count 4)))
               (ge mpc 0) (le mpc 32) (ge (len mp_spans) 128)
-              (ge fn_cnt 0) (le fn_cnt 4096) (ge (len fn_tbl) 20480)
+              (ge fn_cnt 0) (le fn_cnt 4096) (ge (len fn_tbl) 28672)
               (ge inv_cnt 0) (le inv_cnt 128) (ge scnt 0) (le scnt 256)
               (ge (len stbl) 1024) (ge (len fspans) 6144) (ge (len itbl) 640) (ge (len wr) 2)))
     (ret unit)
@@ -3278,7 +3309,7 @@
     (params (ref mod_src bytes) (ref mod_ast buf) (val node_count i64) (val cur i64) (ref fn_tbl buf) (val fn_cnt i64) (ref invs_tlv bytes) (val inv_cnt i64) (ref stbl buf) (val scnt i64) (ref fspans buf) (ref itbl buf) (mut out bytes) (mut wr buf))
     (eff alloc)
     (req (and (ge node_count 1) (ge (len mod_ast) (add 4 (mul node_count 4))) (ge cur 0) (lt cur node_count)
-              (ge fn_cnt 0) (le fn_cnt 4096) (ge (len fn_tbl) 20480)
+              (ge fn_cnt 0) (le fn_cnt 4096) (ge (len fn_tbl) 28672)
               (ge inv_cnt 0) (le inv_cnt 128) (ge scnt 0) (le scnt 256)
               (ge (len stbl) 1024) (ge (len fspans) 6144) (ge (len itbl) 640) (ge (len wr) 2)))
     (ret unit)
@@ -3462,7 +3493,8 @@
       (let first_item (load mod_ast (add 7 (mul mod_ns 4))))
 
       ; Index all top-level `(fn <name> ...)` in `mod_ast`: up to 4096 fns, 5 words each [nid, name_s, name_e, ret_sidx, mut_mask]
-      (let fn_tbl (alloc 20480))
+      ; plus trailing 8192-slot open-addressed hash table in `fn_tbl[20480..28672]`.
+      (let fn_tbl (alloc 28672))
       (let_mut fn_cnt 0)
       (let_mut cur first_item)
       (let_mut g 0)
@@ -3487,6 +3519,10 @@
                     (store fn_tbl (add fo 2) (add ns nl))
                     (store fn_tbl (add fo 3) -1)
                     (store fn_tbl (add fo 4) 0)
+                    (if (and (ge ns 0) (ge nl 0) (le nl (sub mlen ns)))
+                      (then
+                        (let fh (call inv_hash_slice mod_src ns (add ns nl)))
+                        (do (call inv_ht_insert_fn fn_tbl fn_cnt fh))))
                     (set fn_cnt (add fn_cnt 1))))))))
         (set cur (load mod_ast (add 7 (mul cur 4))))
         (set g (add g 1)))
@@ -3591,20 +3627,9 @@
             (if (and (gt ml 0) (le ml (len msg_buf)))
               (then (do (call push_err_msg err_out err_wr err_cnt (call trim_out msg_buf ml))))))
           (else
-            ; Find matching fn in fn_tbl
-            (let_mut fi 0)
-            (while
-              (inv (and (ge fi 0) (le fi fn_cnt)))
-              (decreases (sub fn_cnt fi))
-              (lt fi fn_cnt)
-              (let fo (mul fi 5))
-              (let fns (load fn_tbl (add fo 1)))
-              (let fne (load fn_tbl (add fo 2)))
-              (if (and (ge fns 0) (le fns fne) (le fne mlen))
-                (then
-                  (if (call slice_eq exports_tlv ns ne mod_src fns fne)
-                    (then (set matched_nid (load fn_tbl fo)) (break)))))
-              (set fi (add fi 1)))
+            ; O(1) lookup of matching fn in fn_tbl
+            (let fi (call inv_lookup_fn mod_src exports_tlv ns ne fn_tbl fn_cnt))
+            (if (ge fi 0) (then (set matched_nid (load fn_tbl (mul fi 5)))))
             (if (lt matched_nid 0)
               (then
                 (store msg_wr 0 0) (store msg_wr 1 0)

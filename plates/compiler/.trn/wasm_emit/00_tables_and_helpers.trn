@@ -12,7 +12,8 @@
 ;   - Section 10 (Code): locals + full Terrane IR expression/statement/control-flow/struct/bulk-memory lowering
 ;   - Section 11 (Data): static UTF-8 string literals at linear memory offset 16
 (module compiler/wasm_emit
-  (const MOD_INFO_WORDS i64 21504)
+  (const MOD_INFO_WORDS i64 23552)
+  (const CONST_HT_BASE i64 21504)
   (const NATIVE_HOST_BASE i64 6208)
   (const CONSTS_BASE i64 2080)
   (const MAX_CONSTS i64 1024)
@@ -56,12 +57,13 @@
   (const VFIELDS_BASE i64 14976)
   (const STRUCT_VAL_BASE i64 15488)
   (const FIELD_SCALAR_BASE i64 15744)
-  (const LOC_TBL_WORDS i64 5432)
+  (const LOC_TBL_WORDS i64 6200)
   (const MAX_LOCALS i64 1024)
   (const LOC_STRUCT_BASE i64 3136)
   (const LOC_PTR_BASE i64 4160)
   (const LOC_LOOP_STACK_BASE i64 5200)
   (const LOC_SCAN_STACK_BASE i64 5300)
+  (const LOC_HOT_BASE i64 5432)
   (const MASK_U32 i64 0xFFFF_FFFF)
   (const HASH_MASK i64 0x001F_FFFF_FFFF_FFFF)
 
@@ -587,6 +589,42 @@
       (set pos (call write_u8 out pos 0))
       (ret pos)))
 
+  ; Looks up function slot `0..fn_count-1` in `fn_tbl` (-1 if absent) via trailing 8192-slot O(1) hash table.
+  (fn lookup_fn_slot
+    (params (ref fn_tbl buf) (val fn_count i64) (val h i64) (val length i64))
+    (eff)
+    (req (and (ge fn_count 0) (ge (len fn_tbl) (mul fn_count 5))))
+    (ens (and (ge result -1) (lt result fn_count)))
+    (ret i64)
+    (body
+      (if (eq fn_count 0) (then (ret -1)))
+      (let ht_base (mul fn_count 5))
+      (if (ge (len fn_tbl) (add ht_base 8192))
+        (then
+          (let h0 (band (bxor h (mul length 31)) 8191))
+          (let_mut p 0)
+          (while (inv (and (ge p 0) (le p 8192))) (decreases (sub 8192 p)) (lt p 8192)
+            (let raw (add h0 p))
+            (let slot (select (ge raw 8192) (sub raw 8192) raw))
+            (let ent (load fn_tbl (add ht_base slot)))
+            (if (eq ent 0) (then (ret -1)))
+            (if (gt ent 0)
+              (then
+                (let i (sub ent 1))
+                (if (lt i fn_count)
+                  (then
+                    (let b (mul i 5))
+                    (if (and (eq (load fn_tbl b) h) (eq (load fn_tbl (add b 1)) length))
+                      (then (ret i)))))))
+            (set p (add p 1)))
+          (ret -1)))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i fn_count))) (decreases (sub fn_count i)) (lt i fn_count)
+        (let b (mul i 5))
+        (if (and (eq (load fn_tbl b) h) (eq (load fn_tbl (add b 1)) length)) (then (ret i)))
+        (set i (add i 1)))
+      (ret -1)))
+
   ; Looks up a defined function's Wasm function index in `fn_tbl` (-1 if not found).
   (fn lookup_fn_idx
     (params (ref fn_tbl buf) (val fn_count i64) (val h i64) (val length i64))
@@ -594,15 +632,8 @@
     (req (and (ge fn_count 0) (ge (len fn_tbl) (mul fn_count 5))))
     (ret i64)
     (body
-      (let_mut i 0)
-      (while
-        (inv (and (ge i 0) (le i fn_count)))
-        (decreases (sub fn_count i))
-        (lt i fn_count)
-        (let b (mul i 5))
-        (if (and (eq (load fn_tbl b) h) (eq (load fn_tbl (add b 1)) length))
-          (then (ret (load fn_tbl (add b 2)))))
-        (set i (add i 1)))
+      (let i (call lookup_fn_slot fn_tbl fn_count h length))
+      (if (ge i 0) (then (ret (load fn_tbl (add (mul i 5) 2)))))
       (ret -1)))
 
   ; Looks up a defined function's return Wasm ValType in `fn_tbl` (126 default).
@@ -612,15 +643,8 @@
     (req (and (ge fn_count 0) (ge (len fn_tbl) (mul fn_count 5))))
     (ret i64)
     (body
-      (let_mut i 0)
-      (while
-        (inv (and (ge i 0) (le i fn_count)))
-        (decreases (sub fn_count i))
-        (lt i fn_count)
-        (let b (mul i 5))
-        (if (and (eq (load fn_tbl b) h) (eq (load fn_tbl (add b 1)) length))
-          (then (ret (load fn_tbl (add b 3)))))
-        (set i (add i 1)))
+      (let i (call lookup_fn_slot fn_tbl fn_count h length))
+      (if (ge i 0) (then (ret (load fn_tbl (add (mul i 5) 3)))))
       (ret 126)))
 
   ; Looks up a defined function's return struct_id in `fn_tbl` (-1 if non-struct).
@@ -630,15 +654,8 @@
     (req (and (ge fn_count 0) (ge (len fn_tbl) (mul fn_count 5))))
     (ret i64)
     (body
-      (let_mut i 0)
-      (while
-        (inv (and (ge i 0) (le i fn_count)))
-        (decreases (sub fn_count i))
-        (lt i fn_count)
-        (let b (mul i 5))
-        (if (and (eq (load fn_tbl b) h) (eq (load fn_tbl (add b 1)) length))
-          (then (ret (load fn_tbl (add b 4)))))
-        (set i (add i 1)))
+      (let i (call lookup_fn_slot fn_tbl fn_count h length))
+      (if (ge i 0) (then (ret (load fn_tbl (add (mul i 5) 4)))))
       (ret -1)))
 
   ; Returns true iff struct `sid` is lowered as a zero-allocation Wasm 2.0 multi-value struct.
@@ -1063,7 +1080,7 @@
         (set i (add i 1)))
       (ret -1)))
 
-  ; Looks up a module constant index (0..MAX_CONSTS-1) in `mod_info[CONSTS_BASE..]`, or -1 if not found.
+  ; Looks up a module constant index (0..MAX_CONSTS-1) in `mod_info[CONSTS_BASE..]` via O(1) hash table.
   (fn lookup_const_idx
     (params (ref mod_info buf) (val h i64) (val length i64))
     (eff)
@@ -1073,15 +1090,23 @@
       (let_mut cc (load mod_info 13))
       (if (lt cc 0) (then (set cc 0)))
       (if (gt cc MAX_CONSTS) (then (set cc MAX_CONSTS)))
-      (let_mut i 0)
-      (while
-        (inv (and (ge i 0) (le i cc)))
-        (decreases (sub cc i))
-        (lt i cc)
-        (let b (add CONSTS_BASE (mul i 4)))
-        (if (and (eq (load mod_info b) h) (eq (load mod_info (add b 1)) length))
-          (then (ret i)))
-        (set i (add i 1)))
+      (if (eq cc 0) (then (ret -1)))
+      (let h0 (band (bxor h (mul length 31)) 2047))
+      (let_mut p 0)
+      (while (inv (and (ge p 0) (le p 2048))) (decreases (sub 2048 p)) (lt p 2048)
+        (let raw (add h0 p))
+        (let slot (select (ge raw 2048) (sub raw 2048) raw))
+        (let ent (load mod_info (add CONST_HT_BASE slot)))
+        (if (eq ent 0) (then (ret -1)))
+        (if (gt ent 0)
+          (then
+            (let i (sub ent 1))
+            (if (lt i cc)
+              (then
+                (let b (add CONSTS_BASE (mul i 4)))
+                (if (and (eq (load mod_info b) h) (eq (load mod_info (add b 1)) length))
+                  (then (ret i)))))))
+        (set p (add p 1)))
       (ret -1)))
 
   ; Looks up `(field_idx << 20) | packed_type` for `field` on `sid` (-1 if not found).
@@ -1569,21 +1594,21 @@
       (if (and (eq flen 12) (eq fh 299304087491771)) (then (ret true)))
       (ret false)))
 
-  ; Returns `true` if handle `(nh, nlen)` is dereferenced >= 2 times (or >= 1 time inside a loop)
-  ; starting at statement list `first_stmt`, justifying hoisting its `i32` base pointer into a Wasm local.
-  (fn handle_is_hot
-    (params (ref src bytes) (ref ast buf) (val node_count i64) (val first_stmt i64) (val nh i64) (val nlen i64) (mut loc_tbl buf))
+  ; Single-pass O(S_body) precomputation of deref scores for all handle variables in `first_stmt`,
+  ; storing `(h, len, score)` in a 256-slot open-addressing table at `loc_tbl[LOC_HOT_BASE..+768]`.
+  (fn precompute_hot_handles
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (val first_stmt i64) (mut loc_tbl buf))
     (eff)
-    (req (and
-      (ge node_count 0)
-      (ge (len ast) (add 4 (mul node_count 4)))
-      (ge (len loc_tbl) LOC_TBL_WORDS)))
-    (ret bool)
+    (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge (len loc_tbl) LOC_TBL_WORDS)))
+    (ret unit)
     (body
-      (if (or (lt first_stmt 0) (ge first_stmt node_count)) (then (ret false)))
+      (let_mut ci 0)
+      (while (inv (and (ge ci 0) (le ci 768))) (decreases (sub 768 ci)) (lt ci 768)
+        (store loc_tbl (add LOC_HOT_BASE ci) 0)
+        (set ci (add ci 1)))
+      (if (or (lt first_stmt 0) (ge first_stmt node_count)) (then (ret unit)))
       (let_mut sp 1)
       (store loc_tbl LOC_SCAN_STACK_BASE (bor (shl first_stmt 2) 1))
-      (let_mut score 0)
       (let_mut steps 0)
       (while
         (inv (and (ge sp 0) (le sp 128) (ge steps 0) (le steps node_count)))
@@ -1632,14 +1657,50 @@
                           (then
                             (let aspan (load ast (add ab 1)))
                             (let alen (band aspan MASK_U32))
-                            (if (and (eq alen nlen) (eq (call hash_slice src (shr_u aspan 32) alen) nh))
-                              (then
-                                (set score (add score (select (eq next_loop 1) 2 1)))
-                                (if (ge score 2) (then (ret true)))))))))
+                            (let ah (call hash_slice src (shr_u aspan 32) alen))
+                            (let delta (select (eq next_loop 1) 2 1))
+                            (let h0 (band (bxor ah (mul alen 31)) 255))
+                            (let_mut p 0)
+                            (while (inv (and (ge p 0) (le p 256))) (decreases (sub 256 p)) (lt p 256)
+                              (let raw (add h0 p))
+                              (let slot (select (ge raw 256) (sub raw 256) raw))
+                              (let hb (add LOC_HOT_BASE (mul slot 3)))
+                              (let sc (load loc_tbl (add hb 2)))
+                              (if (eq sc 0)
+                                (then
+                                  (store loc_tbl hb ah)
+                                  (store loc_tbl (add hb 1) alen)
+                                  (store loc_tbl (add hb 2) delta)
+                                  (break)))
+                              (if (and (eq (load loc_tbl hb) ah) (eq (load loc_tbl (add hb 1)) alen))
+                                (then
+                                  (if (lt sc 2) (then (store loc_tbl (add hb 2) (add sc delta))))
+                                  (break)))
+                              (set p (add p 1)))))))
                     (if (and (ge a1 0) (lt a1 node_count) (lt sp 128))
                       (then
                         (store loc_tbl (add LOC_SCAN_STACK_BASE sp) (bor (shl a1 2) (bor (shl next_loop 1) 1)))
                         (set sp (add sp 1)))))))))))
+      (ret unit)))
+
+  ; O(1) lookup of precomputed handle dereference heat in `loc_tbl[LOC_HOT_BASE..+768]`.
+  (fn handle_is_hot
+    (params (val nh i64) (val nlen i64) (ref loc_tbl buf))
+    (eff)
+    (req (ge (len loc_tbl) LOC_TBL_WORDS))
+    (ret bool)
+    (body
+      (let h0 (band (bxor nh (mul nlen 31)) 255))
+      (let_mut p 0)
+      (while (inv (and (ge p 0) (le p 256))) (decreases (sub 256 p)) (lt p 256)
+        (let raw (add h0 p))
+        (let slot (select (ge raw 256) (sub raw 256) raw))
+        (let hb (add LOC_HOT_BASE (mul slot 3)))
+        (let sc (load loc_tbl (add hb 2)))
+        (if (eq sc 0) (then (ret false)))
+        (if (and (eq (load loc_tbl hb) nh) (eq (load loc_tbl (add hb 1)) nlen))
+          (then (ret (ge sc 2))))
+        (set p (add p 1)))
       (ret false)))
 
   ; Emits the `i32` base pointer `(handle >> 32) as i32`, using the hoisted `i32` local cache when available.

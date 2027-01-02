@@ -36,7 +36,11 @@
   (const SCAN_STK_BASE i64 34480)  ; 256 words       -> ends 34736
   (const TMP_ARGS_BASE i64 34736)  ; 16 * 5   = 80   -> ends 34816
   (const CALL_CNT_BASE i64 34816)  ; 2048 words      -> ends 36864
-  (const ST_WORDS i64 36896)
+  ; Hash tables at end of `st`: CONST_HT (2048), STRUCT_HT (1024), FN_HT (4096)
+  (const CONST_HT_BASE i64 36896)
+  (const STRUCT_HT_BASE i64 38944)
+  (const FN_HT_BASE i64 39968)
+  (const ST_WORDS i64 44064)
 
   ; Returns `k` (`1..=62`) when `v == (1 << k)`, or `-1` otherwise.
   (fn pow2_shift
@@ -182,7 +186,54 @@
       (do (call w_node_raw_d src ast node_count nid 0 out wr))
       (ret unit)))
 
-  ; --- Table lookup helpers ---
+  ; --- O(1) open-addressed table lookup & insert helpers ---
+
+  (fn st_ht_insert
+    (params (mut st buf) (val ht_base i64) (val ht_mask i64) (val idx i64) (val h i64) (val length i64))
+    (eff)
+    (req (and (ge (len st) ST_WORDS) (ge ht_base 0) (ge ht_mask 1) (le ht_mask 8191)
+              (le (add ht_base (add ht_mask 1)) ST_WORDS) (ge idx 0) (lt idx 4096)))
+    (ret unit)
+    (body
+      (let cap (add ht_mask 1))
+      (let h0 (band (bxor h (mul length 31)) ht_mask))
+      (let start (select (and (ge h0 0) (lt h0 cap)) h0 0))
+      (let_mut p 0)
+      (while (inv (and (ge p 0) (le p cap))) (decreases (sub cap p)) (lt p cap)
+        (let raw (add start p))
+        (let slot (select (ge raw cap) (sub raw cap) raw))
+        (if (eq (load st (add ht_base slot)) 0)
+          (then (store st (add ht_base slot) (add idx 1)) (ret unit)))
+        (set p (add p 1)))
+      (ret unit)))
+
+  (fn st_ht_lookup
+    (params (ref st buf) (val ht_base i64) (val ht_mask i64) (val ent_base i64) (val stride i64) (val cnt i64) (val h i64) (val length i64))
+    (eff)
+    (req (and (ge (len st) ST_WORDS) (ge ht_base 0) (ge ht_mask 1) (le ht_mask 8191)
+              (le (add ht_base (add ht_mask 1)) ST_WORDS) (ge ent_base 0) (ge stride 2) (le stride 24)
+              (ge cnt 0) (le cnt 4096) (le (add ent_base (mul cnt stride)) ST_WORDS)))
+    (ret i64)
+    (body
+      (if (eq cnt 0) (then (ret -1)))
+      (let cap (add ht_mask 1))
+      (let h0 (band (bxor h (mul length 31)) ht_mask))
+      (let start (select (and (ge h0 0) (lt h0 cap)) h0 0))
+      (let_mut p 0)
+      (while (inv (and (ge p 0) (le p cap))) (decreases (sub cap p)) (lt p cap)
+        (let raw (add start p))
+        (let slot (select (ge raw cap) (sub raw cap) raw))
+        (let ent (load st (add ht_base slot)))
+        (if (eq ent 0) (then (ret -1)))
+        (if (gt ent 0)
+          (then
+            (let i (sub ent 1))
+            (if (lt i cnt)
+              (then
+                (let b (add ent_base (mul i stride)))
+                (if (and (eq (load st b) h) (eq (load st (add b 1)) length)) (then (ret i)))))))
+        (set p (add p 1)))
+      (ret -1)))
 
   (fn lookup_const
     (params (ref st buf) (val h i64) (val length i64))
@@ -193,15 +244,7 @@
       (let_mut n (load st 0))
       (if (lt n 0) (then (set n 0)))
       (if (gt n MAX_CONSTS) (then (set n MAX_CONSTS)))
-      (let_mut i 0)
-      (while
-        (inv (and (ge i 0) (le i n)))
-        (decreases (sub n i))
-        (lt i n)
-        (let b (add CONSTS_BASE (mul i 4)))
-        (if (and (eq (load st b) h) (eq (load st (add b 1)) length)) (then (ret i)))
-        (set i (add i 1)))
-      (ret -1)))
+      (ret (call st_ht_lookup st CONST_HT_BASE 2047 CONSTS_BASE 4 n h length))))
 
   (fn lookup_struct
     (params (ref st buf) (val h i64) (val length i64))
@@ -212,15 +255,7 @@
       (let_mut n (load st 1))
       (if (lt n 0) (then (set n 0)))
       (if (gt n MAX_STRUCTS) (then (set n MAX_STRUCTS)))
-      (let_mut i 0)
-      (while
-        (inv (and (ge i 0) (le i n)))
-        (decreases (sub n i))
-        (lt i n)
-        (let b (add STRUCTS_BASE (mul i 20)))
-        (if (and (eq (load st b) h) (eq (load st (add b 1)) length)) (then (ret i)))
-        (set i (add i 1)))
-      (ret -1)))
+      (ret (call st_ht_lookup st STRUCT_HT_BASE 1023 STRUCTS_BASE 20 n h length))))
 
   (fn lookup_struct_field
     (params (ref src bytes) (ref st buf) (val sid i64) (val fh i64) (val flen i64))
@@ -253,15 +288,7 @@
       (let_mut n (load st 2))
       (if (lt n 0) (then (set n 0)))
       (if (gt n MAX_FNS) (then (set n MAX_FNS)))
-      (let_mut i 0)
-      (while
-        (inv (and (ge i 0) (le i n)))
-        (decreases (sub n i))
-        (lt i n)
-        (let b (add FNS_BASE (mul i 8)))
-        (if (and (eq (load st b) h) (eq (load st (add b 1)) length)) (then (ret i)))
-        (set i (add i 1)))
-      (ret -1)))
+      (ret (call st_ht_lookup st FN_HT_BASE 4095 FNS_BASE 8 n h length))))
 
   (fn is_shadowed
     (params (ref st buf) (val h i64) (val length i64))
@@ -927,6 +954,7 @@
       (store st (add b 5) pcnt)
       (store st (add b 6) total_nodes)
       (store st (add b 7) flags)
+      (do (call st_ht_insert st FN_HT_BASE 4095 fidx nh nlen))
       (store st 2 (add fidx 1))
       (ret unit)))
 
@@ -979,6 +1007,7 @@
                                 (store st (add b 1) nlen)
                                 (store st (add b 2) 1)
                                 (store st (add b 3) (call tok::parse_int src vs vl))
+                                (do (call st_ht_insert st CONST_HT_BASE 2047 cidx nh nlen))
                                 (store st 0 (add cidx 1))))
                             (if (and (eq tlen 4) (eq th tok::H_BOOL))
                               (then
@@ -993,6 +1022,7 @@
                                     (store st (add b 1) nlen)
                                     (store st (add b 2) 2)
                                     (store st (add b 3) bv)
+                                    (do (call st_ht_insert st CONST_HT_BASE 2047 cidx nh nlen))
                                     (store st 0 (add cidx 1))))))))))))))
             ; (struct Name (field f0 ty0) ...)
             (if (and (eq flen 6) (eq fh tok::H_STRUCT) (ge a1 0) (lt a1 node_count))
@@ -1033,6 +1063,7 @@
                       (then
                         (store st (add sb 2) nf)
                         (store st (add sb 3) 0)
+                        (do (call st_ht_insert st STRUCT_HT_BASE 1023 sid sh slen))
                         (store st 1 (add sid 1))))))))
             ; (fn name ...)
             (if (and (eq flen 2) (eq fh tok::H_FN))

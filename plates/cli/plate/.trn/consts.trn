@@ -3,6 +3,7 @@
   (use std/core/cursor as cur)
   (use std/core/ascii as asc)
   (use std/alloc/str_buf as sb)
+  (use std/alloc/str_map as sm)
 
   (const MAX_PLATES i64 128)
   (const PLATE_STRIDE i64 8)
@@ -22,23 +23,50 @@
       (copy_bytes out 0 src s n)
       (ret out)))
 
-  (fn find_plate_idx
-    (params (ref plate_meta buf) (val plate_cnt i64) (ref cat_text bytes) (ref name bytes))
+  (fn is_ident_byte
+    (params (val c i64))
     (eff)
-    (req (and (ge plate_cnt 0) (le plate_cnt MAX_PLATES) (le (mul plate_cnt PLATE_STRIDE) (len plate_meta))))
-    (ens (and (ge result -1) (lt result plate_cnt)))
-    (ret i64)
+    (ret bool)
+    (body (ret (or (call asc::is_alnum c) (eq c 95)))))
+
+  ; Single-pass scan of `body_text` indexing all `Dep_<ident>` tokens into `tok_map`:
+  ;   val == 1 -> referenced in `body_text`
+  ;   val == 2 -> already declared via `(const Dep_<ident> ` in `body_text`
+  (fn index_body_dep_tokens
+    (params (ref body_text bytes))
+    (eff alloc)
+    (ret sm::StrMapI64)
     (body
-      (let_mut i 0)
+      (let m (call sm::str_map_new 128))
+      (let blen (len body_text))
+      (let_mut pos 0)
       (while
-        (inv (and (ge i 0) (le i plate_cnt)))
-        (decreases (sub plate_cnt i))
-        (lt i plate_cnt)
-        (let pb (mul i PLATE_STRIDE))
-        (if (call cur::slices_eq cat_text (load plate_meta pb) (load plate_meta (add pb 1)) name 0 (len name))
-          (then (ret i)))
-        (set i (add i 1)))
-      (ret -1)))
+        (inv (and (ge pos 0) (le pos blen)))
+        (decreases (sub blen pos))
+        (lt pos blen)
+        (let hit (call cur::index_of_slice body_text pos "Dep_"))
+        (if (lt hit 0) (then (break)))
+        (let_mut e (add hit 4))
+        (while
+          (inv (and (ge e (add hit 4)) (le e blen)))
+          (decreases (sub blen e))
+          (and (lt e blen) (call is_ident_byte (load_u8 body_text e)))
+          (set e (add e 1)))
+        (let tlen (sub e hit))
+        (if (and (gt tlen 4) (le tlen 256))
+          (then
+            (let tok (subslice_bytes body_text hit tlen))
+            (let is_decl (and (ge hit 7)
+                              (call cur::slices_eq body_text (sub hit 7) 7 "(const " 0 7)
+                              (lt e blen)
+                              (eq (load_u8 body_text e) 32)))
+            (let cur_v (call sm::str_map_get_or m tok 0))
+            (if is_decl
+              (then (do (call sm::str_map_insert m tok 2)))
+              (elif (eq cur_v 0)
+                (do (call sm::str_map_insert m tok 1))))))
+        (set pos (select (gt e hit) e (add hit 1))))
+      (ret m)))
 
   (fn mark_plate_members
     (params (ref plate_meta buf) (val plate_cnt i64) (val pidx i64) (val cat_mem_cnt i64) (mut allowed buf))
@@ -63,7 +91,7 @@
 
   (fn emit_dep_consts_for_member
     (params (ref cat_text bytes) (val ns_s i64) (val ns_n i64) (val c_s i64) (val c_n i64)
-            (ref body_text bytes) (mut out_sb sb::StrBuf))
+            (ref tok_map sm::StrMapI64) (mut emitted sm::StrMapI64) (mut out_sb sb::StrBuf))
     (eff alloc)
     (ret unit)
     (body
@@ -82,8 +110,6 @@
         (set k (add k 1)))
       (do (call sb::str_buf_push_bytes pfx_sb "__"))
       (let pfx (call sb::str_buf_finish pfx_sb))
-      (let pfx_hit (call cur::index_of_slice body_text 0 pfx))
-      (if (lt pfx_hit 0) (then (ret unit)))
 
       (let cend (add c_s c_n))
       (let_mut pos c_s)
@@ -106,15 +132,10 @@
             (do (call sb::str_buf_push_bytes fn_sb pfx))
             (do (call sb::str_buf_push_slice fn_sb cat_text pos nm_n))
             (let full_nm (call sb::str_buf_finish fn_sb))
-            (let decl_sb (call sb::str_buf_new 80))
-            (do (call sb::str_buf_push_bytes decl_sb "(const "))
-            (do (call sb::str_buf_push_bytes decl_sb full_nm))
-            (do (call sb::str_buf_push_u8 decl_sb 32))
-            (let decl_pat (call sb::str_buf_finish decl_sb))
-            (if (and (ge (call cur::index_of_slice body_text pfx_hit full_nm) 0)
-                     (lt (call cur::index_of_slice body_text 0 decl_pat) 0)
-                     (lt (call cur::index_of_slice (subslice_bytes (get out_sb data) 0 (get out_sb count)) 0 decl_pat) 0))
+            (if (and (eq (call sm::str_map_get_or tok_map full_nm 0) 1)
+                     (not (call sm::str_map_contains emitted full_nm)))
               (then
+                (do (call sm::str_map_insert emitted full_nm 1))
                 (do (call sb::str_buf_push_bytes out_sb "\n  (const "))
                 (do (call sb::str_buf_push_bytes out_sb full_nm))
                 (if (eq (load_u8 cat_text v_s) 34)
@@ -143,6 +164,26 @@
     (ens (ge (len result) 0))
     (ret bytes)
     (body
+      (let tok_map (call index_body_dep_tokens body_text))
+      (if (eq (call sm::str_map_len tok_map) 0) (then (ret (alloc_bytes 0))))
+
+      (let plate_map (call sm::str_map_new 64))
+      (let clen (len cat_text))
+      (let_mut pi0 0)
+      (while
+        (inv (and (ge pi0 0) (le pi0 plate_cnt)))
+        (decreases (sub plate_cnt pi0))
+        (lt pi0 plate_cnt)
+        (let pb (mul pi0 PLATE_STRIDE))
+        (let ps (load plate_meta pb))
+        (let pn (load plate_meta (add pb 1)))
+        (if (and (ge ps 0) (gt pn 0) (le ps clen) (le pn (sub clen ps)))
+          (then
+            (let pk (subslice_bytes cat_text ps pn))
+            (if (not (call sm::str_map_contains plate_map pk))
+              (then (do (call sm::str_map_insert plate_map pk pi0))))))
+        (set pi0 (add pi0 1)))
+
       (let allowed (alloc MAX_CAT_MEMS))
       (let_mut z 0)
       (while
@@ -178,12 +219,17 @@
                   (decreases (sub dc dk))
                   (lt dk dc)
                   (let db (mul (add ds dk) MEM_DEP_STRIDE))
-                  (let dp_nm (call copy_slice cat_text (load mem_deps (add db 1)) (load mem_deps (add db 2))))
-                  (let pidx (call find_plate_idx plate_meta plate_cnt cat_text dp_nm))
-                  (do (call mark_plate_members plate_meta plate_cnt pidx cat_mem_cnt allowed))
+                  (let dps (load mem_deps (add db 1)))
+                  (let dpn (load mem_deps (add db 2)))
+                  (if (and (ge dps 0) (gt dpn 0) (le dps clen) (le dpn (sub clen dps)))
+                    (then
+                      (let pidx (call sm::str_map_get_or plate_map (subslice_bytes cat_text dps dpn) -1))
+                      (do (call mark_plate_members plate_meta plate_cnt pidx cat_mem_cnt allowed))))
                   (set dk (add dk 1)))))))
         (set om (add om 1)))
 
+      (let seen_ns (call sm::str_map_new 64))
+      (let emitted (call sm::str_map_new 64))
       (let out_sb (call sb::str_buf_new 256))
       (let_mut mi 0)
       (while
@@ -197,22 +243,12 @@
             (let ns_s (load cat_mems (add mb 1)))
             (let ns_n (load cat_mems (add mb 2)))
             (let cn (load cat_mems (add mb 13)))
-            (if (gt cn 0)
+            (if (and (gt cn 0) (ge ns_s 0) (gt ns_n 0) (le ns_s clen) (le ns_n (sub clen ns_s)))
               (then
-                (let_mut dup_ns 0)
-                (let_mut pi 0)
-                (while
-                  (inv (and (ge pi 0) (le pi mi)))
-                  (decreases (sub mi pi))
-                  (lt pi mi)
-                  (if (ne (load allowed pi) 0)
-                    (then
-                      (let pb2 (mul pi CAT_MEM_STRIDE))
-                      (if (call cur::slices_eq cat_text (load cat_mems (add pb2 1)) (load cat_mems (add pb2 2)) cat_text ns_s ns_n)
-                        (then (set dup_ns 1) (break)))))
-                  (set pi (add pi 1)))
-                (if (eq dup_ns 0)
+                (let nsk (subslice_bytes cat_text ns_s ns_n))
+                (if (not (call sm::str_map_contains seen_ns nsk))
                   (then
-                    (do (call emit_dep_consts_for_member cat_text ns_s ns_n (load cat_mems (add mb 12)) cn body_text out_sb))))))))
+                    (do (call sm::str_map_insert seen_ns nsk 1))
+                    (do (call emit_dep_consts_for_member cat_text ns_s ns_n (load cat_mems (add mb 12)) cn tok_map emitted out_sb))))))))
         (set mi (add mi 1)))
       (ret (call sb::str_buf_finish out_sb)))))

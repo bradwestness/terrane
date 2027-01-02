@@ -1,0 +1,92 @@
+; O(1) open-addressed symbol hash tables inside `ctx.tables` for fns, consts, structs, and variants.
+(module native/common/state
+  (fn sym_hash_src
+    (params (ref src bytes) (val off i64) (val ln i64))
+    (eff)
+    (ens (and (ge result 0) (le result 2147483647)))
+    (ret i64)
+    (body
+      (let slen (len src))
+      (if (or (lt off 0) (le ln 0) (gt off slen) (gt ln (sub slen off))) (then (ret 0)))
+      (let_mut h 5381)
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i ln) (ge h 0) (le h 2147483647)))
+        (decreases (sub ln i))
+        (lt i ln)
+        (set h (band (add (mul h 33) (load_u8 src (add off i))) 2147483647))
+        (set i (add i 1)))
+      (ret h)))
+
+  (fn sym_ht_insert
+    (params (mut t buf) (ref src bytes) (val ht_off i64) (val ht_mask i64)
+            (val entry_off i64) (val stride i64) (val max_n i64) (val idx i64) (val off i64) (val ln i64))
+    (eff)
+    (req (and (ge ht_off 0) (ge ht_mask 1) (le ht_mask 8191)
+              (le (add ht_off (add ht_mask 1)) (len t))
+              (ge entry_off 0) (ge stride 2) (le stride 8)
+              (ge max_n 1) (le max_n 4096)
+              (le (add entry_off (mul max_n stride)) (len t))
+              (ge idx 0) (lt idx max_n)))
+    (ret unit)
+    (body
+      (let cap (add ht_mask 1))
+      (let h0 (band (call sym_hash_src src off ln) ht_mask))
+      (let h (select (and (ge h0 0) (lt h0 cap)) h0 0))
+      (let_mut p 0)
+      (while
+        (inv (and (ge p 0) (le p cap)))
+        (decreases (sub cap p))
+        (lt p cap)
+        (let raw (add h p))
+        (let slot (select (ge raw cap) (sub raw cap) raw))
+        (let ent (load t (add ht_off slot)))
+        (if (eq ent 0)
+          (then
+            (store t (add ht_off slot) (add idx 1))
+            (ret unit)))
+        (if (gt ent 0)
+          (then
+            (let ci (sub ent 1))
+            (if (lt ci max_n)
+              (then
+                (let b (add entry_off (mul ci stride)))
+                (if (call src_span_eq src (load t b) (load t (add b 1)) off ln) (then (ret unit)))))))
+        (set p (add p 1)))
+      (ret unit)))
+
+  (fn sym_ht_lookup
+    (params (ref t buf) (ref src bytes) (val ht_off i64) (val ht_mask i64)
+            (val entry_off i64) (val stride i64) (val cnt i64) (val off i64) (val ln i64))
+    (eff)
+    (req (and (ge ht_off 0) (ge ht_mask 1) (le ht_mask 8191)
+              (le (add ht_off (add ht_mask 1)) (len t))
+              (ge entry_off 0) (ge stride 2) (le stride 8)
+              (ge cnt 0) (le cnt 4096)
+              (le (add entry_off (mul cnt stride)) (len t))))
+    (ens (and (ge result -1) (lt result cnt)))
+    (ret i64)
+    (body
+      (if (le cnt 0) (then (ret -1)))
+      (let cap (add ht_mask 1))
+      (let h0 (band (call sym_hash_src src off ln) ht_mask))
+      (let h (select (and (ge h0 0) (lt h0 cap)) h0 0))
+      (let_mut p 0)
+      (while
+        (inv (and (ge p 0) (le p cap)))
+        (decreases (sub cap p))
+        (lt p cap)
+        (let raw (add h p))
+        (let slot (select (ge raw cap) (sub raw cap) raw))
+        (let ent (load t (add ht_off slot)))
+        (if (eq ent 0) (then (ret -1)))
+        (if (gt ent 0)
+          (then
+            (let ci (sub ent 1))
+            (if (lt ci cnt)
+              (then
+                (let b (add entry_off (mul ci stride)))
+                (if (call src_span_eq src (load t b) (load t (add b 1)) off ln) (then (ret ci)))))))
+        (set p (add p 1)))
+      (ret -1)))
+)

@@ -1105,8 +1105,7 @@
                         (then
                           (if (call is_handle_expr src ast str_tbl node_count loc_tbl val_id lsid)
                             (then
-                              (let next_s (load ast (add 7 (mul sid 4))))
-                              (if (call handle_is_hot src ast node_count next_s nh nlen loc_tbl)
+                              (if (call handle_is_hot nh nlen loc_tbl)
                                 (then
                                   (let ploc (call push_local loc_tbl 0 (add 1000 lidx) 127))
                                   (if (gt ploc 0)

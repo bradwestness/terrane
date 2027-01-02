@@ -81,7 +81,10 @@
   (const ENV_ORIG_BASE i64 111064)
   (const ENV_FLDH_BASE i64 112088)
   (const ENV_FLDL_BASE i64 113112)
-  (const ST_WORDS i64 114136)
+  (const FN_HT_BASE i64 114136)
+  (const CONST_HT_BASE i64 122328)
+  (const STRUCT_HT_BASE i64 124376)
+  (const ST_WORDS i64 124888)
   (const MASK_U32 i64 0xFFFF_FFFF)
   (const HASH_MASK i64 0x001F_FFFF_FFFF_FFFF)
   (const GHOST_FN_BIT i64 1073741824)
@@ -661,26 +664,66 @@
       (store out 2 next_d)
       (ret next_d)))
 
-  ; Looks up struct index (0..MAX_STRUCTS-1) or -1.
+  (fn st_ht_insert
+    (params (mut st buf) (val ht_base i64) (val ht_mask i64) (val idx i64) (val h i64) (val length i64))
+    (eff)
+    (req (and (ge (len st) ST_WORDS) (ge ht_base 0) (ge ht_mask 1) (le ht_mask 8191) (le (add ht_base (add ht_mask 1)) ST_WORDS) (ge idx 0) (lt idx 4096)))
+    (ret i64)
+    (body
+      (let cap (add ht_mask 1))
+      (let h0 (band (bxor h (mul length 31)) ht_mask))
+      (let start (select (and (ge h0 0) (lt h0 cap)) h0 0))
+      (let_mut p 0)
+      (while (inv (and (ge p 0) (le p cap))) (decreases (sub cap p)) (lt p cap)
+        (let raw (add start p))
+        (let slot (select (ge raw cap) (sub raw cap) raw))
+        (if (eq (load st (add ht_base slot)) 0) (then (store st (add ht_base slot) (add idx 1)) (ret 0)))
+        (set p (add p 1)))
+      (ret 0)))
+
+  (fn st_ht_lookup
+    (params (ref st buf) (val ht_base i64) (val ht_mask i64) (val ent_base i64) (val stride i64) (val cnt i64) (val h i64) (val length i64))
+    (eff)
+    (req (and (ge (len st) ST_WORDS) (ge ht_base 0) (ge ht_mask 1) (le ht_mask 8191) (le (add ht_base (add ht_mask 1)) ST_WORDS) (ge ent_base 0) (ge stride 2) (le stride 8) (ge cnt 0) (le cnt 4096) (le (add ent_base (mul cnt stride)) ST_WORDS)))
+    (ret i64)
+    (body
+      (if (eq cnt 0) (then (ret -1)))
+      (let cap (add ht_mask 1))
+      (let h0 (band (bxor h (mul length 31)) ht_mask))
+      (let start (select (and (ge h0 0) (lt h0 cap)) h0 0))
+      (let_mut p 0)
+      (while (inv (and (ge p 0) (le p cap))) (decreases (sub cap p)) (lt p cap)
+        (let raw (add start p))
+        (let slot (select (ge raw cap) (sub raw cap) raw))
+        (let ent (load st (add ht_base slot)))
+        (if (eq ent 0) (then (ret -1)))
+        (if (gt ent 0)
+          (then
+            (let i (sub ent 1))
+            (if (lt i cnt)
+              (then
+                (let b (add ent_base (mul i stride)))
+                (if (and (eq (load st b) h) (eq (load st (add b 1)) length)) (then (ret i)))))))
+        (set p (add p 1)))
+      (ret -1)))
+
   (fn lookup_struct
     (params (ref st buf) (val h i64) (val length i64))
     (eff)
     (req (ge (len st) ST_WORDS))
     (ret i64)
     (body
-      (let_mut n (load st 1))
-      (if (lt n 0) (then (set n 0)))
-      (if (gt n MAX_STRUCTS) (then (set n MAX_STRUCTS)))
-      (let_mut i 0)
-      (while
-        (inv (and (ge i 0) (le i n)))
-        (decreases (sub n i))
-        (lt i n)
-        (let b (add 16 (mul i 4)))
-        (if (and (eq (load st b) h) (eq (load st (add b 1)) length))
-          (then (ret i)))
-        (set i (add i 1)))
-      (ret -1)))
+      (let_mut n (load st 1)) (if (lt n 0) (then (set n 0))) (if (gt n MAX_STRUCTS) (then (set n MAX_STRUCTS)))
+      (ret (call st_ht_lookup st STRUCT_HT_BASE 511 16 4 n h length))))
+
+  (fn lookup_const
+    (params (ref st buf) (val h i64) (val length i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (let_mut n (load st 6)) (if (lt n 0) (then (set n 0))) (if (gt n MAX_CONSTS) (then (set n MAX_CONSTS)))
+      (ret (call st_ht_lookup st CONST_HT_BASE 2047 CONSTS_BASE 3 n h length))))
 
   ; Looks up enum index (0..MAX_ENUMS-1) or -1.
   (fn lookup_enum
@@ -825,16 +868,7 @@
       (let_mut n (load st 0))
       (if (lt n 0) (then (set n 0)))
       (if (gt n MAX_FNS) (then (set n MAX_FNS)))
-      (let_mut i 0)
-      (while
-        (inv (and (ge i 0) (le i n)))
-        (decreases (sub n i))
-        (lt i n)
-        (let b (add FNS_BASE (mul i 6)))
-        (if (and (eq (load st b) fh) (eq (load st (add b 1)) flen))
-          (then (ret i)))
-        (set i (add i 1)))
-      (ret -1)))
+      (ret (call st_ht_lookup st FN_HT_BASE 8191 FNS_BASE 6 n fh flen))))
 
   ; Pushes a binding `(vh, vlen, tid, mode)` into lexical `env` (`st[ENV_BASE..ST_WORDS]`).
   (fn env_push
@@ -1161,7 +1195,13 @@
                               (let gfsp (load ast (add 5 (mul gf 4))))
                               (set sfl (band gfsp MASK_U32))
                               (set sfh (call hash_slice src (shr_u gfsp 32) sfl))))))))))
-              (let _inv (call env_invalidate_borrows st slot sfh sfl 0 slot))))))
+              (let _inv (call env_invalidate_borrows st slot sfh sfl 0 slot)))
+            (else
+              (let cidx (call lookup_const st rh rlen))
+              (if (and (ge cidx 0) (lt cidx MAX_CONSTS))
+                (then
+                  (if (eq (load st (add CONSTS_BASE (add (mul cidx 3) 2))) 7)
+                    (then (let _dc (call record_diag out 26 meta 0))))))))))
       (ret 0)))
 
   ; Checks for concurrent aliasing conflicts between `acc_tbl[a0..a1]` and `acc_tbl[b0..b1]`.
@@ -1490,7 +1530,16 @@
                                         (let gfsp2 (load ast (add 5 (mul gf2 4))))
                                         (set dfl (band gfsp2 MASK_U32))
                                         (set dfh (call hash_slice src (shr_u gfsp2 32) dfl))))))))))
-                        (let _inv (call env_invalidate_borrows st slot dfh dfl (select (ne is_ex 0) 0 1) slot))))))))))
+                        (let _inv (call env_invalidate_borrows st slot dfh dfl (select (ne is_ex 0) 0 1) slot)))))
+                  (else
+                    (if (ne is_ex 0)
+                      (then
+                        (let cidx (call lookup_const st rh rlen))
+                        (if (and (ge cidx 0) (lt cidx MAX_CONSTS))
+                          (then
+                            (if (or (eq (load st (add CONSTS_BASE (add (mul cidx 3) 2))) 7)
+                                    (and (eq pmode 1) (call is_resource_type st ptid)))
+                              (then (let _dmc (call record_diag out 26 meta 0))))))))))))))
         (set ai (add ai 1))
         (set arg (load ast (add 7 (mul arg 4))))
         (set ag (add ag 1)))
@@ -1563,7 +1612,10 @@
                       (let vmode (load st (add ENV_MODE_BASE (mul slot 5))))
                       (if (or (eq vmode 1) (eq vmode 4))
                         (then (store st (add ENV_MV_BASE (mul slot 5)) 1))
-                        (else (let _dmv (call record_diag out 26 fm 0))))))))))
+                        (else (let _dmv (call record_diag out 26 fm 0)))))
+                    (else
+                      (if (ge (call lookup_const st rh rlen) 0)
+                        (then (let _dmvc (call record_diag out 26 fm 0))))))))))
           (if (and (eq pmode 3) is_res)
             (then (let _frz (call env_freeze_expr_resources src ast node_count st arg_id))))))
       (ret 2)))
@@ -1762,7 +1814,15 @@
                             (let slot (call env_find st vh vl))
                             (let_mut cmode 4)
                             (if (or (lt slot 0) (ge slot MAX_ENV))
-                              (then (let _du (call record_diag out 11 cm 0)))
+                              (then
+                                (let cidx (call lookup_const st vh vl))
+                                (if (and (ge cidx 0) (lt cidx MAX_CONSTS))
+                                  (then
+                                    (let ctid2 (load st (add CONSTS_BASE (add (mul cidx 3) 2))))
+                                    (if (eq ctid2 7) (then (set cmode 3)))
+                                    (if (and (gt ctid2 0) (gt ctid 0) (ne ctid2 ctid))
+                                      (then (let _dtm2 (call record_diag out 12 cm 0)))))
+                                  (else (let _du (call record_diag out 11 cm 0)))))
                               (else
                                 (let evb (add ENV_BASE (mul slot 5)))
                                 (if (ne (load st (add evb 4)) 0)
@@ -1843,31 +1903,27 @@
                   (set body_first (load ast (add 7 (mul cur 4))))))))))
       (if (ne p_cnt fnp) (then (let _da (call record_diag out 15 fm 0))))
 
-      ; Snapshot enclosing lexical locals above module consts, then check lambda body in isolated scope
-      (let_mut cc_n (load st 6))
-      (if (lt cc_n 0) (then (set cc_n 0)))
-      (if (gt cc_n MAX_CONSTS) (then (set cc_n MAX_CONSTS)))
+      ; Snapshot enclosing lexical locals, then check lambda body in isolated scope
       (let_mut old_env_n (load st 7))
-      (if (lt old_env_n cc_n) (then (set old_env_n cc_n)))
+      (if (lt old_env_n 0) (then (set old_env_n 0)))
       (if (gt old_env_n MAX_ENV) (then (set old_env_n MAX_ENV)))
-      (let save_cnt (sub old_env_n cc_n))
+      (let save_cnt old_env_n)
       (let saved (alloc (mul (select (gt save_cnt 0) save_cnt 1) 8)))
       (let_mut si 0)
       (while
         (inv (and (ge si 0) (le si save_cnt)))
         (decreases (sub save_cnt si))
         (lt si save_cnt)
-        (let sslot (add cc_n si))
-        (let sb (add ENV_BASE (mul sslot 5)))
+        (let sb (add ENV_BASE (mul si 5)))
         (let db (mul si 8))
         (store saved db (load st sb))
         (store saved (add db 1) (load st (add sb 1)))
         (store saved (add db 2) (load st (add sb 2)))
         (store saved (add db 3) (load st (add sb 3)))
         (store saved (add db 4) (load st (add sb 4)))
-        (store saved (add db 5) (load st (add ENV_ORIG_BASE sslot)))
-        (store saved (add db 6) (load st (add ENV_FLDH_BASE sslot)))
-        (store saved (add db 7) (load st (add ENV_FLDL_BASE sslot)))
+        (store saved (add db 5) (load st (add ENV_ORIG_BASE si)))
+        (store saved (add db 6) (load st (add ENV_FLDH_BASE si)))
+        (store saved (add db 7) (load st (add ENV_FLDL_BASE si)))
         (set si (add si 1)))
 
       (let old_eff (load st 9))
@@ -1875,7 +1931,7 @@
       (let old_loop (load st 12))
       (let old_ar (load st ST_ARENA_ENV_FLOOR))
       (let old_arl (load st ST_ARENA_LOOP_FLOOR))
-      (store st 7 cc_n)
+      (store st 7 0)
       (store st 9 fteff)
       (store st 10 ftret)
       (store st 12 0)
@@ -1913,17 +1969,16 @@
         (inv (and (ge si 0) (le si save_cnt)))
         (decreases (sub save_cnt si))
         (lt si save_cnt)
-        (let dslot (add cc_n si))
-        (let db (add ENV_BASE (mul dslot 5)))
+        (let db (add ENV_BASE (mul si 5)))
         (let sb (mul si 8))
         (store st db (load saved sb))
         (store st (add db 1) (load saved (add sb 1)))
         (store st (add db 2) (load saved (add sb 2)))
         (store st (add db 3) (load saved (add sb 3)))
         (store st (add db 4) (load saved (add sb 4)))
-        (store st (add ENV_ORIG_BASE dslot) (load saved (add sb 5)))
-        (store st (add ENV_FLDH_BASE dslot) (load saved (add sb 6)))
-        (store st (add ENV_FLDL_BASE dslot) (load saved (add sb 7)))
+        (store st (add ENV_ORIG_BASE si) (load saved (add sb 5)))
+        (store st (add ENV_FLDH_BASE si) (load saved (add sb 6)))
+        (store st (add ENV_FLDL_BASE si) (load saved (add sb 7)))
         (set si (add si 1)))
       (store st 7 old_env_n)
       (store st 9 old_eff)
@@ -1978,6 +2033,11 @@
           (let slot (call env_find st h nlen))
           (if (or (lt slot 0) (ge slot MAX_ENV))
             (then
+              (let cidx (call lookup_const st h nlen))
+              (if (and (ge cidx 0) (lt cidx MAX_CONSTS))
+                (then
+                  (let _rc (call record_access st h nlen 0))
+                  (ret (load st (add CONSTS_BASE (add (mul cidx 3) 2))))))
               (let _du (call record_diag out 11 nm 0))
               (ret 0)))
           (let eb (add ENV_BASE (mul slot 5)))
@@ -2789,23 +2849,14 @@
           (store ok_out 0 1)
           (ret (call parse_int_lit src kstart klen))))
       (let kh (call hash_slice src kstart klen))
-      (let_mut cc (load st 6))
-      (if (lt cc 0) (then (set cc 0)))
-      (if (gt cc MAX_CONSTS) (then (set cc MAX_CONSTS)))
-      (let_mut ci 0)
-      (while
-        (inv (and (ge ci 0) (le ci cc)))
-        (decreases (sub cc ci))
-        (lt ci cc)
-        (let cb (add CONSTS_BASE (mul ci 3)))
-        (if (and (eq (load st cb) kh) (eq (load st (add cb 1)) klen))
-          (then
-            (let ctid (load st (add cb 2)))
-            (if (or (eq ctid 1) (eq ctid 2))
-              (then
-                (store ok_out 0 1)
-                (ret (load st (add CONST_VALS_BASE ci)))))))
-        (set ci (add ci 1)))
+      (let ci (call lookup_const st kh klen))
+      (if (and (ge ci 0) (lt ci MAX_CONSTS))
+        (then
+          (let ctid (load st (add CONSTS_BASE (add (mul ci 3) 2))))
+          (if (or (eq ctid 1) (eq ctid 2))
+            (then
+              (store ok_out 0 1)
+              (ret (load st (add CONST_VALS_BASE ci)))))))
       (ret 0)))
 
   ; Checks `(switch expr (case K body...) ... [(default body...)])` with duplicate-key, post-default, and move-state checks.
@@ -3188,7 +3239,10 @@
               (let vt (call check_expr src ast node_count st out val_id (add depth 1)))
               (let slot (call env_find st nh nlen))
               (if (or (lt slot 0) (ge slot MAX_ENV))
-                (then (let _du (call record_diag out 11 fm 0)))
+                (then
+                  (if (ge (call lookup_const st nh nlen) 0)
+                    (then (let _dic (call record_diag out 27 fm 0)))
+                    (else (let _du (call record_diag out 11 fm 0)))))
                 (else
                   (let eb (add ENV_BASE (mul slot 5)))
                   (let etid (load st (add eb 2)))
@@ -3718,6 +3772,7 @@
                             (store st (add sb 1) slen)
                             (store st (add sb 2) 0)
                             (store st (add sb 3) 0)
+                            (let _hi (call st_ht_insert st STRUCT_HT_BASE 511 sc sh slen))
                             (store st 1 (add sc 1)))
                           (else (let _dcap (call record_diag out 32 sm 4))))))))))
             ; (enum Name ...)
@@ -3922,20 +3977,12 @@
                   (else
                     ; Check duplicate const or collision with struct/enum/fn_type (E0120 = code 24)
                     (let_mut dup_c 0)
-                    (if (or (ge (call lookup_struct st ch clen) 0) (ge (call lookup_enum st ch clen) 0) (ge (call lookup_ftype st ch clen) 0))
+                    (if (or (ge (call lookup_struct st ch clen) 0) (ge (call lookup_enum st ch clen) 0)
+                            (ge (call lookup_ftype st ch clen) 0) (ge (call lookup_const st ch clen) 0))
                       (then (set dup_c 1)))
                     (let_mut cc (load st 6))
                     (if (lt cc 0) (then (set cc 0)))
                     (if (gt cc MAX_CONSTS) (then (set cc MAX_CONSTS)))
-                    (let_mut ci 0)
-                    (while
-                      (inv (and (ge ci 0) (le ci cc)))
-                      (decreases (sub cc ci))
-                      (lt ci cc)
-                      (let cb (add CONSTS_BASE (mul ci 3)))
-                      (if (and (eq (load st cb) ch) (eq (load st (add cb 1)) clen))
-                        (then (set dup_c 1)))
-                      (set ci (add ci 1)))
                     (if (ne dup_c 0)
                       (then (let _d24 (call record_diag out 24 cm 0)))
                       (else
@@ -3945,6 +3992,7 @@
                             (store st cb ch)
                             (store st (add cb 1) clen)
                             (store st (add cb 2) ctid)
+                            (let _chi (call st_ht_insert st CONST_HT_BASE 2047 cc ch clen))
                             (let cvs (load ast (add 5 (mul cval_id 4))))
                             (if (eq ctid 7)
                               (then
@@ -4091,6 +4139,7 @@
                     (store st (add fb 3) np)
                     (store st (add fb 4) (select is_ghost_decl GHOST_FN_BIT feff))
                     (store st (add fb 5) fret)
+                    (let _fhi (call st_ht_insert st FN_HT_BASE 8191 fidx fh flen))
                     (store st 0 (add fidx 1)))
                   (else (let _dcap (call record_diag out 32 fm 1))))))
 
@@ -4224,74 +4273,37 @@
         (store st (add STRUCT_VAL_BASE si) ok)
         (set si (add si 1)))
 
-      ; Disqualify any struct nested as a field of another struct
-      (let_mut ftot (load st 2))
-      (if (lt ftot 0) (then (set ftot 0)))
-      (if (gt ftot MAX_FIELDS) (then (set ftot MAX_FIELDS)))
+      ; Disqualify nested struct fields, enum payloads, `mut` params, and `fn_type` params/returns
+      (let_mut ftot (load st 2)) (if (lt ftot 0) (then (set ftot 0))) (if (gt ftot MAX_FIELDS) (then (set ftot MAX_FIELDS)))
       (let_mut fi2 0)
-      (while
-        (inv (and (ge fi2 0) (le fi2 ftot)))
-        (decreases (sub ftot fi2))
-        (lt fi2 ftot)
+      (while (inv (and (ge fi2 0) (le fi2 ftot))) (decreases (sub ftot fi2)) (lt fi2 ftot)
         (let ftid2 (load st (add FIELDS_TID_BASE (mul fi2 3))))
-        (if (and (ge ftid2 100) (lt ftid2 STRUCT_TID_END))
-          (then (store st (add STRUCT_VAL_BASE (sub ftid2 100)) 0)))
+        (if (and (ge ftid2 100) (lt ftid2 STRUCT_TID_END)) (then (store st (add STRUCT_VAL_BASE (sub ftid2 100)) 0)))
         (set fi2 (add fi2 1)))
-
-      ; Disqualify any struct used as an enum variant payload
-      (let_mut vft (load st 5))
-      (if (lt vft 0) (then (set vft 0)))
-      (if (gt vft MAX_VFIELDS) (then (set vft MAX_VFIELDS)))
+      (let_mut vft (load st 5)) (if (lt vft 0) (then (set vft 0))) (if (gt vft MAX_VFIELDS) (then (set vft MAX_VFIELDS)))
       (let_mut vi 0)
-      (while
-        (inv (and (ge vi 0) (le vi vft)))
-        (decreases (sub vft vi))
-        (lt vi vft)
+      (while (inv (and (ge vi 0) (le vi vft))) (decreases (sub vft vi)) (lt vi vft)
         (let ttid (load st (add VFIELDS_BASE vi)))
-        (if (and (ge ttid 100) (lt ttid STRUCT_TID_END))
-          (then (store st (add STRUCT_VAL_BASE (sub ttid 100)) 0)))
+        (if (and (ge ttid 100) (lt ttid STRUCT_TID_END)) (then (store st (add STRUCT_VAL_BASE (sub ttid 100)) 0)))
         (set vi (add vi 1)))
-
-      ; Disqualify any struct passed as a `mut` (mode == 2) parameter
-      (let_mut ptot (load st 8))
-      (if (lt ptot 0) (then (set ptot 0)))
-      (if (gt ptot MAX_PARAMS) (then (set ptot MAX_PARAMS)))
+      (let_mut ptot (load st 8)) (if (lt ptot 0) (then (set ptot 0))) (if (gt ptot MAX_PARAMS) (then (set ptot MAX_PARAMS)))
       (let_mut pi 0)
-      (while
-        (inv (and (ge pi 0) (le pi ptot)))
-        (decreases (sub ptot pi))
-        (lt pi ptot)
+      (while (inv (and (ge pi 0) (le pi ptot))) (decreases (sub ptot pi)) (lt pi ptot)
         (let pb (add PARAMS_BASE (mul pi 2)))
-        (let pmode (load st pb))
         (let ptid (load st (add pb 1)))
-        (if (and (eq pmode 2) (ge ptid 100) (lt ptid STRUCT_TID_END))
-          (then (store st (add STRUCT_VAL_BASE (sub ptid 100)) 0)))
+        (if (and (eq (load st pb) 2) (ge ptid 100) (lt ptid STRUCT_TID_END)) (then (store st (add STRUCT_VAL_BASE (sub ptid 100)) 0)))
         (set pi (add pi 1)))
-
-      ; Disqualify any struct used as a parameter or return type of a `fn_type`
-      (let_mut fptot (load st ST_FPARAM_CNT))
-      (if (lt fptot 0) (then (set fptot 0)))
-      (if (gt fptot MAX_FPARAMS) (then (set fptot MAX_FPARAMS)))
+      (let_mut fptot (load st ST_FPARAM_CNT)) (if (lt fptot 0) (then (set fptot 0))) (if (gt fptot MAX_FPARAMS) (then (set fptot MAX_FPARAMS)))
       (let_mut fpi 0)
-      (while
-        (inv (and (ge fpi 0) (le fpi fptot)))
-        (decreases (sub fptot fpi))
-        (lt fpi fptot)
+      (while (inv (and (ge fpi 0) (le fpi fptot))) (decreases (sub fptot fpi)) (lt fpi fptot)
         (let fptid (load st (add FPARAMS_BASE fpi)))
-        (if (and (ge fptid 100) (lt fptid STRUCT_TID_END))
-          (then (store st (add STRUCT_VAL_BASE (sub fptid 100)) 0)))
+        (if (and (ge fptid 100) (lt fptid STRUCT_TID_END)) (then (store st (add STRUCT_VAL_BASE (sub fptid 100)) 0)))
         (set fpi (add fpi 1)))
-      (let_mut ftc (load st ST_FTYPE_CNT))
-      (if (lt ftc 0) (then (set ftc 0)))
-      (if (gt ftc MAX_FTYPES) (then (set ftc MAX_FTYPES)))
+      (let_mut ftc (load st ST_FTYPE_CNT)) (if (lt ftc 0) (then (set ftc 0))) (if (gt ftc MAX_FTYPES) (then (set ftc MAX_FTYPES)))
       (let_mut fti 0)
-      (while
-        (inv (and (ge fti 0) (le fti ftc)))
-        (decreases (sub ftc fti))
-        (lt fti ftc)
+      (while (inv (and (ge fti 0) (le fti ftc))) (decreases (sub ftc fti)) (lt fti ftc)
         (let frtid (load st (add FTYPES_BASE (add (mul fti 6) 5))))
-        (if (and (ge frtid 100) (lt frtid STRUCT_TID_END))
-          (then (store st (add STRUCT_VAL_BASE (sub frtid 100)) 0)))
+        (if (and (ge frtid 100) (lt frtid STRUCT_TID_END)) (then (store st (add STRUCT_VAL_BASE (sub frtid 100)) 0)))
         (set fti (add fti 1)))
       (ret 0)))
 
@@ -4335,22 +4347,7 @@
                 (store st ST_ARENA_LOOP_FLOOR 0)
                 (store st ST_SHORT_CIRCUIT 0)
 
-                ; Seed `env` with all module-level `const` bindings (mode 7=const_bytes, 6=const_scalar)
-                (let_mut cc (load st 6))
-                (if (lt cc 0) (then (set cc 0)))
-                (if (gt cc MAX_CONSTS) (then (set cc MAX_CONSTS)))
-                (let_mut ci 0)
-                (while
-                  (inv (and (ge ci 0) (le ci cc)))
-                  (decreases (sub cc ci))
-                  (lt ci cc)
-                  (let cb (add CONSTS_BASE (mul ci 3)))
-                  (let ctid (load st (add cb 2)))
-                  (let cmode (select (eq ctid 7) 7 6))
-                  (let _ep (call env_push st (load st cb) (load st (add cb 1)) ctid cmode))
-                  (set ci (add ci 1)))
-
-                ; Seed `env` with function parameters (checking duplicate parameter names)
+                ; Seed `env` with function parameters (module consts resolve in O(1) via `lookup_const`)
                 (let first_cl (load ast (add 7 (mul arg 4))))
                 (let param_base (load st 7))
                 (let_mut body_first -1)
