@@ -1,44 +1,140 @@
 ; Call-graph tree-shaking, intra-plate sibling discovery, and `link_module` entrypoint.
 (module cli/plate/linker
-  ; Extracts the canonical formatted `(fn <qname> ...)` line from `rw_buf[qs..qs+qn]` with zero re-parsing.
-  (fn extract_fn_source
-    (params (ref rw_buf bytes) (val qs i64) (val qn i64) (ref qname bytes))
+  (fn mk_tag_key
+    (params (val tag i64) (ref s bytes) (val off i64) (val ln i64))
     (eff alloc)
+    (req (and (ge off 0) (ge ln 0) (le off (len s)) (le ln (sub (len s) off))))
     (ret bytes)
     (body
-      (if (or (lt qs 0) (le qn 0) (gt qs (len rw_buf)) (gt qn (sub (len rw_buf) qs))) (then (ret (alloc_bytes 0))))
+      (let cl (select (le ln 4096) ln 4096))
+      (let out (alloc_bytes (add cl 2)))
+      (store_u8 out 0 (band tag 255))
+      (store_u8 out 1 9)
+      (if (gt cl 0) (then (copy_bytes out 2 s off cl)))
+      (ret out)))
+
+  ; Single-pass O(qn) indexer for all `  (fn <qname> ...)` / `  (ghost_fn <qname> ...)` lines in `rw_buf[qs..qs+qn)`.
+  (fn index_rw_fn_sources
+    (params (ref rw_buf bytes) (val qs i64) (val qn i64) (mut shake_map std/alloc/str_map::StrMapI64))
+    (eff alloc)
+    (req (and (gt (get shake_map cap) 0) (ge (len (get shake_map offs)) (get shake_map cap))
+              (ge (len (get shake_map lens)) (get shake_map cap)) (ge (len (get shake_map hashes)) (get shake_map cap))
+              (ge (len (get shake_map vals)) (get shake_map cap)) (ge (len (get shake_map states)) (get shake_map cap))
+              (ge (get shake_map arena_len) 0) (le (get shake_map arena_len) (len (get shake_map arena)))))
+    (ens (and (gt (get shake_map cap) 0) (ge (len (get shake_map offs)) (get shake_map cap))
+              (ge (len (get shake_map lens)) (get shake_map cap)) (ge (len (get shake_map hashes)) (get shake_map cap))
+              (ge (len (get shake_map vals)) (get shake_map cap)) (ge (len (get shake_map states)) (get shake_map cap))
+              (ge (get shake_map arena_len) 0) (le (get shake_map arena_len) (len (get shake_map arena)))))
+    (ret unit)
+    (body
+      (let rlen (len rw_buf))
+      (if (or (lt qs 0) (le qn 0) (gt qs rlen) (gt qn (sub rlen qs))) (then (ret unit)))
       (let qe (add qs qn))
-      (let qnl (len qname))
       (let_mut pos qs)
       (while
         (inv (and (ge pos qs) (le pos qe)))
         (decreases (sub qe pos))
         (lt pos qe)
-        (let_mut le_ pos)
-        (while
-          (inv (and (ge le_ pos) (le le_ qe)))
-          (decreases (sub qe le_))
-          (lt le_ qe)
-          (if (eq (load_u8 rw_buf le_) 10) (then (break)))
-          (set le_ (add le_ 1)))
-        ; Each qualified fn emitted by `qualify_rewritten_fns` begins with `  (fn <qname> ` or `  (ghost_fn <qname> `
+        (let nl (call std/core/cursor::index_of_byte rw_buf pos qe 10))
+        (let le_ (select (ge nl pos) nl qe))
         (let line_len (sub le_ pos))
-        (let is_fn_pfx (and (gt line_len (add qnl 7))
-                            (call std/core/cursor::slices_eq rw_buf pos 6 "  (fn " 0 6)
-                            (call std/core/cursor::slices_eq rw_buf (add pos 6) qnl qname 0 qnl)
-                            (eq (load_u8 rw_buf (add (add pos 6) qnl)) 32)))
-        (let is_ghost_pfx (and (gt line_len (add qnl 13))
-                               (call std/core/cursor::slices_eq rw_buf pos 12 "  (ghost_fn " 0 12)
-                               (call std/core/cursor::slices_eq rw_buf (add pos 12) qnl qname 0 qnl)
-                               (eq (load_u8 rw_buf (add (add pos 12) qnl)) 32)))
-        (if (or is_fn_pfx is_ghost_pfx)
+        (let_mut name_s -1)
+        (if (and (gt line_len 7) (call std/core/cursor::slices_eq rw_buf pos 6 "  (fn " 0 6))
+          (then (set name_s (add pos 6)))
+          (elif (and (gt line_len 13) (call std/core/cursor::slices_eq rw_buf pos 12 "  (ghost_fn " 0 12))
+            (set name_s (add pos 12))))
+        (if (and (ge name_s pos) (lt name_s le_))
           (then
-            (let fn_s (add pos 2))
-            ; Last line of `rw_qual` ends with the closing `)` of `(module ...)`: trim it if `le_ == qe`
-            (let fn_e (select (and (eq le_ qe) (gt le_ fn_s)) (sub le_ 1) le_))
-            (ret (call cli/plate/parts::copy_slice rw_buf fn_s (sub fn_e fn_s)))))
-        (if (lt le_ qe) (then (set pos (add le_ 1))) (else (set pos qe))))
-      (ret (alloc_bytes 0))))
+            (let sp (call std/core/cursor::index_of_byte rw_buf name_s le_ 32))
+            (if (and (gt sp name_s) (le sp le_))
+              (then
+                (let fn_s (add pos 2))
+                (let fn_e (select (and (eq le_ qe) (gt le_ fn_s)) (sub le_ 1) le_))
+                (let fn_l (sub fn_e fn_s))
+                (if (and (ge fn_s 0) (le fn_s 4294967295) (gt fn_l 0) (le fn_l 4294967295))
+                  (then
+                    (let key (call mk_tag_key 102 rw_buf name_s (sub sp name_s)))
+                    (if (not (call std/alloc/str_map::str_map_contains shake_map key))
+                      (then (do (call std/alloc/str_map::str_map_insert shake_map key (bor (shl fn_s 32) (band fn_l MASK32))))))))))))
+        (set pos (select (lt le_ qe) (add le_ 1) qe)))
+      (ret unit)))
+
+  ; Single-pass O(cn) indexer mapping each caller qname in `rw_buf[cs..cs+cn)` to `(rel_s << 32) | rel_l`
+  ; (or `-2` if a caller's lines are non-contiguous, falling back to full scan).
+  (fn index_rw_callees
+    (params (ref rw_buf bytes) (val cs i64) (val cn i64) (mut shake_map std/alloc/str_map::StrMapI64))
+    (eff alloc)
+    (req (and (gt (get shake_map cap) 0) (ge (len (get shake_map offs)) (get shake_map cap))
+              (ge (len (get shake_map lens)) (get shake_map cap)) (ge (len (get shake_map hashes)) (get shake_map cap))
+              (ge (len (get shake_map vals)) (get shake_map cap)) (ge (len (get shake_map states)) (get shake_map cap))
+              (ge (get shake_map arena_len) 0) (le (get shake_map arena_len) (len (get shake_map arena)))))
+    (ens (and (gt (get shake_map cap) 0) (ge (len (get shake_map offs)) (get shake_map cap))
+              (ge (len (get shake_map lens)) (get shake_map cap)) (ge (len (get shake_map hashes)) (get shake_map cap))
+              (ge (len (get shake_map vals)) (get shake_map cap)) (ge (len (get shake_map states)) (get shake_map cap))
+              (ge (get shake_map arena_len) 0) (le (get shake_map arena_len) (len (get shake_map arena)))))
+    (ret unit)
+    (body
+      (let rlen (len rw_buf))
+      (if (or (lt cs 0) (le cn 0) (gt cs rlen) (gt cn (sub rlen cs))) (then (ret unit)))
+      (let ce (add cs cn))
+      (let_mut pos cs)
+      (let_mut run_s -1)
+      (let_mut run_k_s -1)
+      (let_mut run_k_n 0)
+      (while
+        (inv (and (ge pos cs) (le pos ce)))
+        (decreases (sub ce pos))
+        (lt pos ce)
+        (let nl (call std/core/cursor::index_of_byte rw_buf pos ce 10))
+        (let le_ (select (ge nl pos) nl ce))
+        (let nxt (select (lt le_ ce) (add le_ 1) ce))
+        (let tab (call std/core/cursor::index_of_byte rw_buf pos le_ 9))
+        (if (and (gt tab pos) (lt (add tab 1) le_))
+          (then
+            (let kn (sub tab pos))
+            (let same (and (ge run_k_s cs) (eq kn run_k_n) (call std/core/cursor::slices_eq rw_buf run_k_s run_k_n rw_buf pos kn)))
+            (if (not same)
+              (then
+                (if (and (ge run_k_s cs) (ge run_s cs) (le run_s pos) (le run_k_s rlen) (ge run_k_n 0) (le run_k_n (sub rlen run_k_s)))
+                  (then
+                    (let pk (call mk_tag_key 99 rw_buf run_k_s run_k_n))
+                    (let prev_v (call std/alloc/str_map::str_map_get_or shake_map pk -1))
+                    (if (eq prev_v -1)
+                      (then
+                        (let rel_s (sub run_s cs))
+                        (let rel_l (sub pos run_s))
+                        (if (and (ge rel_s 0) (le rel_s 4294967295) (ge rel_l 0) (le rel_l 4294967295))
+                          (then (do (call std/alloc/str_map::str_map_insert shake_map pk (bor (shl rel_s 32) (band rel_l MASK32)))))))
+                      (else (do (call std/alloc/str_map::str_map_insert shake_map pk -2))))))
+                (set run_s pos)
+                (set run_k_s pos)
+                (set run_k_n kn)))))
+        (set pos nxt))
+      (if (and (ge run_k_s cs) (ge run_s cs) (le run_s ce) (le run_k_s rlen) (ge run_k_n 0) (le run_k_n (sub rlen run_k_s)))
+        (then
+          (let pk (call mk_tag_key 99 rw_buf run_k_s run_k_n))
+          (let prev_v (call std/alloc/str_map::str_map_get_or shake_map pk -1))
+          (if (eq prev_v -1)
+            (then
+              (let rel_s (sub run_s cs))
+              (let rel_l (sub ce run_s))
+              (if (and (ge rel_s 0) (le rel_s 4294967295) (ge rel_l 0) (le rel_l 4294967295))
+                (then (do (call std/alloc/str_map::str_map_insert shake_map pk (bor (shl rel_s 32) (band rel_l MASK32)))))))
+            (else (do (call std/alloc/str_map::str_map_insert shake_map pk -2))))))
+      (ret unit)))
+
+  ; Extracts the canonical formatted `(fn <qname> ...)` line from `rw_buf` in O(1) via `shake_map`.
+  (fn lookup_indexed_fn_source
+    (params (ref rw_buf bytes) (ref shake_map std/alloc/str_map::StrMapI64) (ref qname bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let key (call mk_tag_key 102 qname 0 (len qname)))
+      (let packed (call std/alloc/str_map::str_map_get_or shake_map key -1))
+      (if (lt packed 0) (then (ret (alloc_bytes 0))))
+      (let fn_s (shr_u packed 32))
+      (let fn_l (band packed MASK32))
+      (ret (call cli/plate/parts::copy_slice rw_buf fn_s fn_l))))
 
   ; Emits all top-level items of kind `kw` from `mod_src`/`mod_ast` into `out_sb` preceded by `\n  `.
   (fn emit_root_items_of_kind
@@ -620,8 +716,7 @@
     (ret bytes)
     (body
       (let_mut eq_tail eq_tail0)
-      (let vis_edges (alloc (mul MAX_VISITED VIS_STRIDE)))
-      (let_mut vis_cnt 0)
+      (let shake_map (call std/alloc/str_map::str_map_new 512))
       (let rw_meta (alloc (mul MAX_RW_MODS RW_MOD_STRIDE)))
       (let rw_cnt_b (alloc 1))
       (store rw_cnt_b 0 0)
@@ -641,7 +736,6 @@
       (let_mut eq_head 0)
       (while
         (inv (and (ge eq_head 0) (le eq_head MAX_EDGES) (ge eq_tail 0) (le eq_tail MAX_EDGES)
-                  (ge vis_cnt 0) (le vis_cnt MAX_VISITED)
                   (ge emitted_cnt 0) (le emitted_cnt MAX_EMITTED)
                   (ge (get eq_sb count) 0) (le (get eq_sb count) (len (get eq_sb data)))
                   (ge (get rw_sb count) 0) (le (get rw_sb count) (len (get rw_sb data)))
@@ -687,13 +781,17 @@
                 (if (lt rw_idx 0)
                   (then
                     (set rw_idx (call prepare_rewritten_member ns spec_rel mod_rel rw_meta rw_cnt_b rw_sb st_meta en_meta inv_meta ty_cnts ty_sb err_spans err_cnt err_sb))
-                    (if (ge rw_idx 0) (then (store cat_mems (add mb 7) rw_idx)))))
+                    (if (and (ge rw_idx 0) (lt rw_idx MAX_RW_MODS))
+                      (then
+                        (store cat_mems (add mb 7) rw_idx)
+                        (let rwb0 (mul rw_idx RW_MOD_STRIDE))
+                        (let rw_snap0 (get rw_sb data))
+                        (do (call index_rw_fn_sources rw_snap0 (load rw_meta rwb0) (load rw_meta (add rwb0 1)) shake_map))
+                        (do (call index_rw_callees rw_snap0 (load rw_meta (add rwb0 2)) (load rw_meta (add rwb0 3)) shake_map))))))
                 (if (and (ge rw_idx 0) (lt rw_idx MAX_RW_MODS))
                   (then
                     (let rwb (mul rw_idx RW_MOD_STRIDE))
                     (let rw_snap (get rw_sb data))
-                    (let rw_q_s (load rw_meta rwb))
-                    (let rw_q_n (load rw_meta (add rwb 1)))
                     (let fn_eff (call lookup_fn_eff_table rw_snap (load rw_meta (add rwb 4)) (load rw_meta (add rwb 5)) fname))
                     (if (lt fn_eff 0)
                       (then
@@ -720,43 +818,35 @@
                         (do (call std/alloc/str_buf::str_buf_push_bytes msb ".trn.v.md')"))
                         (do (call push_err err_spans err_cnt err_sb (call std/alloc/str_buf::str_buf_finish msb))))
                       (else
-                        (let_mut seen 0)
-                        (let_mut vi 0)
-                        (while
-                          (inv (and (ge vi 0) (le vi vis_cnt)))
-                          (decreases (sub vis_cnt vi))
-                          (lt vi vis_cnt)
-                          (let vb (mul vi VIS_STRIDE))
-                          (if (and (eq (load vis_edges (add vb 2)) e_allow)
-                                   (call std/core/cursor::slices_eq eq_snap qn_s qn_n eq_snap (load vis_edges vb) (load vis_edges (add vb 1))))
-                            (then (set seen 1) (break)))
-                          (set vi (add vi 1)))
-                        (if (eq seen 0)
+                        (let vkb (call std/alloc/str_buf::str_buf_new 64))
+                        (do (call std/alloc/str_buf::str_buf_push_bytes vkb "v\t"))
+                        (do (call std/alloc/str_buf::str_buf_push_bytes vkb qname))
+                        (do (call std/alloc/str_buf::str_buf_push_u8 vkb 9))
+                        (do (call std/alloc/str_buf::str_buf_push_i64 vkb e_allow))
+                        (let vkey (call std/alloc/str_buf::str_buf_finish vkb))
+                        (if (not (call std/alloc/str_map::str_map_contains shake_map vkey))
                           (then
-                            (if (lt vis_cnt MAX_VISITED)
-                              (then
-                                (let vb (mul vis_cnt VIS_STRIDE))
-                                (store vis_edges vb qn_s)
-                                (store vis_edges (add vb 1) qn_n)
-                                (store vis_edges (add vb 2) e_allow)
-                                (set vis_cnt (add vis_cnt 1))))
+                            (do (call std/alloc/str_map::str_map_insert shake_map vkey 1))
                             (do (call check_and_report_attenuation qname fn_eff pname e_allow err_spans err_cnt err_sb))
-                            (let rw_callees (call cli/plate/parts::copy_slice rw_snap (load rw_meta (add rwb 2)) (load rw_meta (add rwb 3))))
-                            (set eq_tail (call enqueue_member_callees qname ns e_pidx e_allow rw_callees (load cat_mems (add mb 10)) (load cat_mems (add mb 11)) plate_meta plate_cnt cat_mems cat_mem_cnt mem_deps mem_dep_cnt cat_text edge_q eq_tail eq_sb err_spans err_cnt err_sb))
-                            (let eq_snap2 (get eq_sb data))
-                            (let_mut already 0)
-                            (let_mut ei2 0)
-                            (while
-                              (inv (and (ge ei2 0) (le ei2 emitted_cnt)))
-                              (decreases (sub emitted_cnt ei2))
-                              (lt ei2 emitted_cnt)
-                              (let emb (mul ei2 EMIT_STRIDE))
-                              (if (call std/core/cursor::slices_eq eq_snap2 qn_s qn_n eq_snap2 (load emitted_meta emb) (load emitted_meta (add emb 1)))
-                                (then (set already 1) (break)))
-                              (set ei2 (add ei2 1)))
-                            (if (and (eq already 0) (lt emitted_cnt MAX_EMITTED))
+                            (let cs0 (load rw_meta (add rwb 2)))
+                            (let cn0 (load rw_meta (add rwb 3)))
+                            (let ckey (call mk_tag_key 99 qname 0 (len qname)))
+                            (let cspan (call std/alloc/str_map::str_map_get_or shake_map ckey -1))
+                            (if (and (ge cspan 0) (ge cs0 0) (le cs0 (len rw_snap)))
                               (then
-                                (let fn_src (call extract_fn_source rw_snap rw_q_s rw_q_n qname))
+                                (let rel_s (shr_u cspan 32))
+                                (let rel_l (band cspan MASK32))
+                                (if (le rel_s (sub (len rw_snap) cs0))
+                                  (then
+                                    (let rw_callees (call cli/plate/parts::copy_slice rw_snap (add cs0 rel_s) rel_l))
+                                    (set eq_tail (call enqueue_member_callees qname ns e_pidx e_allow rw_callees (load cat_mems (add mb 10)) (load cat_mems (add mb 11)) plate_meta plate_cnt cat_mems cat_mem_cnt mem_deps mem_dep_cnt cat_text edge_q eq_tail eq_sb err_spans err_cnt err_sb)))))
+                              (elif (eq cspan -2)
+                                (let rw_callees (call cli/plate/parts::copy_slice rw_snap cs0 cn0))
+                                (set eq_tail (call enqueue_member_callees qname ns e_pidx e_allow rw_callees (load cat_mems (add mb 10)) (load cat_mems (add mb 11)) plate_meta plate_cnt cat_mems cat_mem_cnt mem_deps mem_dep_cnt cat_text edge_q eq_tail eq_sb err_spans err_cnt err_sb))))
+                            (let ekey (call mk_tag_key 101 qname 0 (len qname)))
+                            (if (and (not (call std/alloc/str_map::str_map_contains shake_map ekey)) (lt emitted_cnt MAX_EMITTED))
+                              (then
+                                (let fn_src (call lookup_indexed_fn_source rw_snap shake_map qname))
                                 (if (eq (len fn_src) 0)
                                   (then
                                     (let msb (call std/alloc/str_buf::str_buf_new 160))
@@ -767,6 +857,7 @@
                                     (do (call std/alloc/str_buf::str_buf_push_bytes msb "'"))
                                     (do (call push_err err_spans err_cnt err_sb (call std/alloc/str_buf::str_buf_finish msb))))
                                   (else
+                                    (do (call std/alloc/str_map::str_map_insert shake_map ekey 1))
                                     (let emb (mul emitted_cnt EMIT_STRIDE))
                                     (store emitted_meta emb qn_s)
                                     (store emitted_meta (add emb 1) qn_n)

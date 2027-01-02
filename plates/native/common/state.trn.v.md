@@ -48,6 +48,11 @@ target-isolated native backends.
 - `OFF_LINE_CKPT = 291136`
 - `OFF_LINE_MAP = 278528`
 - `MAX_LINE_ENTRIES = 8192`
+- `OFF_FN_HASH = 299328`
+- `OFF_CONST_HASH = 307520`
+- `OFF_STRUCT_HASH = 311616`
+- `OFF_VAR_HASH = 312128`
+- `OFF_REG_HASH = 313152`
 
 ## Permissions
 - Only: `alloc`
@@ -63,7 +68,7 @@ target-isolated native backends.
 - Overflow: checked
 
 ## Invariants
-- `EmitState`: `len(st) == 192 and len(code) == 6291456 and len(ro) == 1048576 and len(tables) == 299328`
+- `EmitState`: `len(st) == 192 and len(code) == 6291456 and len(ro) == 1048576 and len(tables) == 313280`
 
 ## Behavior
 

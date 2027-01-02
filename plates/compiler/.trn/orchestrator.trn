@@ -273,24 +273,41 @@
         (set steps (add steps 1)))
       (ret (bor (shl cheats 32) (band arity MASK_U32)))))
 
-  ; Searches the module AST for `(fn <name> ...)` matching `spec_src[ns..ne]`.
-  ; Returns the `(fn ...)` AST node ID, or `-1` if not found.
-  (fn find_module_fn
-    (params (ref spec_src bytes) (val ns i64) (val ne i64) (ref mod_src bytes) (ref ast buf))
+  ; Fast 31-bit FNV/djb2 slice hash for O(1) export & function indexing in `verify_exports`.
+  (fn orch_hash_slice
+    (params (ref src bytes) (val s i64) (val e i64))
     (eff)
-    (req (ge (len ast) AST_HDR_LEN))
+    (ens (and (ge result 0) (le result 2147483647)))
     (ret i64)
     (body
-      (if (ne (load ast 0) 0) (then (ret -1)))
+      (let slen (len src))
+      (if (or (lt s 0) (lt e s) (gt e slen)) (then (ret 0)))
+      (let_mut h 5381)
+      (let_mut i s)
+      (while (inv (and (ge i s) (le i e) (ge h 0) (le h 2147483647))) (decreases (sub e i)) (lt i e)
+        (set h (band (add (mul h 33) (load_u8 src i)) 2147483647))
+        (set i (add i 1)))
+      (ret h)))
+
+  ; Indexes up to 512 top-level `(fn <name> ...)` AST nodes into `fn_nodes` + 1024-slot `fn_ht` in O(F).
+  (fn index_module_fns
+    (params (ref mod_src bytes) (ref ast buf) (mut fn_nodes buf) (mut fn_ht buf))
+    (eff)
+    (req (and (ge (len ast) AST_HDR_LEN) (ge (len fn_nodes) 1536) (ge (len fn_ht) 1024)))
+    (ens (and (ge result 0) (le result 512)))
+    (ret i64)
+    (body
+      (if (ne (load ast 0) 0) (then (ret 0)))
       (let top (load ast 2))
-      (if (ne (call ast_kind ast top) NODE_LIST) (then (ret -1)))
+      (if (ne (call ast_kind ast top) NODE_LIST) (then (ret 0)))
       (let m_kw (call ast_first_child ast top))
-      (if (not (call ast_atom_is mod_src ast m_kw "module")) (then (ret -1)))
+      (if (not (call ast_atom_is mod_src ast m_kw "module")) (then (ret 0)))
       (let m_nm (call ast_next_sib ast m_kw))
       (let_mut item (call ast_next_sib ast m_nm))
+      (let_mut fcnt 0)
       (let_mut steps 0)
       (while
-        (inv (and (ge steps 0) (le steps 512)))
+        (inv (and (ge steps 0) (le steps 512) (ge fcnt 0) (le fcnt steps)))
         (decreases (sub 512 steps))
         (and (ge item 0) (lt steps 512))
         (if (eq (call ast_kind ast item) NODE_LIST)
@@ -299,39 +316,85 @@
             (if (call ast_atom_is mod_src ast ik "fn")
               (then
                 (let fn_nm (call ast_next_sib ast ik))
-                (if (eq (call ast_kind ast fn_nm) NODE_ATOM)
+                (if (and (eq (call ast_kind ast fn_nm) NODE_ATOM) (lt fcnt 512))
                   (then
                     (let sp (call ast_span ast fn_nm))
                     (let s (shr_u sp 32))
                     (let n (band sp MASK_U32))
-                    (if (call slices_eq spec_src ns ne mod_src s (add s n))
-                      (then (ret item)))))))))
+                    (let fb (mul fcnt 3))
+                    (store fn_nodes fb item)
+                    (store fn_nodes (add fb 1) s)
+                    (store fn_nodes (add fb 2) (add s n))
+                    (let h0 (band (call orch_hash_slice mod_src s (add s n)) 1023))
+                    (let_mut p 0)
+                    (while (inv (and (ge p 0) (le p 1024))) (decreases (sub 1024 p)) (lt p 1024)
+                      (let raw (add h0 p))
+                      (let slot (select (ge raw 1024) (sub raw 1024) raw))
+                      (if (eq (load fn_ht slot) 0)
+                        (then (store fn_ht slot (add fcnt 1)) (break)))
+                      (set p (add p 1)))
+                    (set fcnt (add fcnt 1))))))))
         (set item (call ast_next_sib ast item))
         (set steps (add steps 1)))
+      (ret fcnt)))
+
+  ; Looks up `spec_src[ns..ne]` in indexed `(fn_nodes, fn_ht)` in O(1); returns AST node ID or -1.
+  (fn lookup_indexed_fn
+    (params (ref spec_src bytes) (val ns i64) (val ne i64) (ref mod_src bytes) (ref fn_nodes buf) (val fcnt i64) (ref fn_ht buf))
+    (eff)
+    (req (and (ge fcnt 0) (le fcnt 512) (ge (len fn_nodes) 1536) (ge (len fn_ht) 1024)))
+    (ret i64)
+    (body
+      (if (eq fcnt 0) (then (ret -1)))
+      (let h0 (band (call orch_hash_slice spec_src ns ne) 1023))
+      (let_mut p 0)
+      (while (inv (and (ge p 0) (le p 1024))) (decreases (sub 1024 p)) (lt p 1024)
+        (let raw (add h0 p))
+        (let slot (select (ge raw 1024) (sub raw 1024) raw))
+        (let ent (load fn_ht slot))
+        (if (eq ent 0) (then (ret -1)))
+        (if (gt ent 0)
+          (then
+            (let idx (sub ent 1))
+            (if (lt idx fcnt)
+              (then
+                (let fb (mul idx 3))
+                (if (call slices_eq spec_src ns ne mod_src (load fn_nodes (add fb 1)) (load fn_nodes (add fb 2)))
+                  (then (ret (load fn_nodes fb))))))))
+        (set p (add p 1)))
       (ret -1)))
 
-  ; Checks whether export record `r_idx` (`spec_src[ns..ne]`) duplicates an earlier `REC_EXPORT`.
-  (fn has_prior_export
-    (params (ref spec_src bytes) (ref spec_buf buf) (val r_idx i64) (val ns i64) (val ne i64))
+  ; Checks and inserts export span `(ns, ne)` into 512-slot `exp_ht` + `exp_spans`; returns true iff duplicate.
+  (fn check_insert_export_dup
+    (params (ref spec_src bytes) (val ns i64) (val ne i64) (mut exp_spans buf) (mut exp_cnt_b buf) (mut exp_ht buf))
     (eff)
-    (req (and (ge (len spec_buf) SPEC_HDR_LEN) (ge r_idx 0)))
+    (req (and (ge (len exp_spans) 512) (ge (len exp_cnt_b) 1) (ge (len exp_ht) 512)))
     (ret bool)
     (body
-      (let_mut j 0)
-      (while
-        (inv (and (ge j 0) (le j r_idx)))
-        (decreases (sub r_idx j))
-        (lt j r_idx)
-        (let off (add SPEC_HDR_LEN (mul j SPEC_REC_STRIDE)))
-        (if (le (add off SPEC_REC_STRIDE) (len spec_buf))
+      (let h0 (band (call orch_hash_slice spec_src ns ne) 511))
+      (let_mut p 0)
+      (while (inv (and (ge p 0) (le p 512))) (decreases (sub 512 p)) (lt p 512)
+        (let raw (add h0 p))
+        (let slot (select (ge raw 512) (sub raw 512) raw))
+        (let ent (load exp_ht slot))
+        (if (eq ent 0)
           (then
-            (if (eq (load spec_buf off) REC_EXPORT)
+            (let ec (load exp_cnt_b 0))
+            (if (and (ge ec 0) (lt ec 256))
               (then
-                (let ps (load spec_buf (add off 1)))
-                (let pe (load spec_buf (add off 2)))
-                (if (call slices_eq spec_src ns ne spec_src ps pe)
+                (store exp_spans (mul ec 2) ns)
+                (store exp_spans (add (mul ec 2) 1) ne)
+                (store exp_ht slot (add ec 1))
+                (store exp_cnt_b 0 (add ec 1))))
+            (ret false)))
+        (if (gt ent 0)
+          (then
+            (let idx (sub ent 1))
+            (if (lt idx 256)
+              (then
+                (if (call slices_eq spec_src ns ne spec_src (load exp_spans (mul idx 2)) (load exp_spans (add (mul idx 2) 1)))
                   (then (ret true)))))))
-        (set j (add j 1)))
+        (set p (add p 1)))
       (ret false)))
 
   ; Cross-verifies all exports declared in `spec_buf` (`spec_parser.wasm` output) against `ast`
@@ -345,6 +408,12 @@
     (ret buf)
     (body
       (let out (alloc 6))
+      (let fn_nodes (alloc 1536))
+      (let fn_ht (alloc 1024))
+      (let fcnt (call index_module_fns mod_src ast fn_nodes fn_ht))
+      (let exp_spans (alloc 512))
+      (let exp_cnt_b (alloc 1))
+      (let exp_ht (alloc 512))
       (let rec_count (load spec_buf 8))
       (let max_r (div (sub (len spec_buf) SPEC_HDR_LEN) SPEC_REC_STRIDE))
       (let lim0 (select (lt rec_count max_r) rec_count max_r))
@@ -368,9 +437,9 @@
                 (let ns (load spec_buf (add off 1)))
                 (let ne (load spec_buf (add off 2)))
                 (let exp_arity (load spec_buf (add off 5)))
-                (if (call has_prior_export spec_src spec_buf r ns ne)
+                (if (call check_insert_export_dup spec_src ns ne exp_spans exp_cnt_b exp_ht)
                   (then (set dups (add dups 1))))
-                (let fn_node (call find_module_fn spec_src ns ne mod_src ast))
+                (let fn_node (call lookup_indexed_fn spec_src ns ne mod_src fn_nodes fcnt fn_ht))
                 (if (lt fn_node 0)
                   (then (set missing (add missing 1)))
                   (else

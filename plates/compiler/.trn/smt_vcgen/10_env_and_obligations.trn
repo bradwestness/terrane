@@ -214,6 +214,7 @@
       (ret -1)))
 
   ; Copies all `fld` entries belonging to `src_h` onto `dst_h` (copy-on-write struct framing).
+  ; Fast-paths fresh `dst_h` (absent from `st[ST_FLD_BASE..]`) in O(M) direct appends instead of O(F*M).
   (fn copy_struct_fields
     (params (mut st buf) (val src_h i64) (val dst_h i64))
     (eff)
@@ -223,6 +224,31 @@
       (let_mut n (load st 12))
       (if (lt n 0) (then (set n 0)))
       (if (gt n MAX_FLDS) (then (set n MAX_FLDS)))
+      (let_mut has_dst 0)
+      (let_mut di 0)
+      (while (inv (and (ge di 0) (le di n))) (decreases (sub n di)) (lt di n)
+        (if (eq (load st (add ST_FLD_BASE (mul di 3))) dst_h)
+          (then (set has_dst 1) (break)))
+        (set di (add di 1)))
+      (if (eq has_dst 0)
+        (then
+          (let_mut cur_n n)
+          (let_mut i 0)
+          (while
+            (inv (and (ge i 0) (le i n) (ge cur_n n) (le cur_n MAX_FLDS)))
+            (decreases (sub n i))
+            (lt i n)
+            (let b (add ST_FLD_BASE (mul i 3)))
+            (if (and (eq (load st b) src_h) (lt cur_n MAX_FLDS))
+              (then
+                (let db (add ST_FLD_BASE (mul cur_n 3)))
+                (store st db dst_h)
+                (store st (add db 1) (load st (add b 1)))
+                (store st (add db 2) (load st (add b 2)))
+                (set cur_n (add cur_n 1))))
+            (set i (add i 1)))
+          (store st 12 cur_n)
+          (ret 0)))
       (let_mut i 0)
       (while
         (inv (and (ge i 0) (le i n)))
@@ -494,13 +520,34 @@
       (store st 10 (sub end_n 1))
       (ret 0)))
 
-  ; Looks up a function entry index in `fn_tbl` (-1 if not found).
+  ; Looks up a function entry index in `fn_tbl` (-1 if not found) via trailing 8192-slot O(1) hash table.
   (fn lookup_fn_slot
     (params (ref fn_tbl buf) (val fn_count i64) (val h i64) (val length i64))
     (eff)
     (req (and (ge fn_count 0) (ge (len fn_tbl) (mul fn_count 4))))
     (ret i64)
     (body
+      (if (eq fn_count 0) (then (ret -1)))
+      (let ht_base (mul fn_count 4))
+      (if (ge (len fn_tbl) (add ht_base 8192))
+        (then
+          (let h0 (band (bxor h (mul length 31)) 8191))
+          (let_mut p 0)
+          (while (inv (and (ge p 0) (le p 8192))) (decreases (sub 8192 p)) (lt p 8192)
+            (let raw (add h0 p))
+            (let slot (select (ge raw 8192) (sub raw 8192) raw))
+            (let ent (load fn_tbl (add ht_base slot)))
+            (if (eq ent 0) (then (ret -1)))
+            (if (gt ent 0)
+              (then
+                (let i (sub ent 1))
+                (if (lt i fn_count)
+                  (then
+                    (let b (mul i 4))
+                    (if (and (eq (load fn_tbl b) h) (eq (load fn_tbl (add b 1)) length))
+                      (then (ret i)))))))
+            (set p (add p 1)))
+          (ret -1)))
       (let_mut i 0)
       (while
         (inv (and (ge i 0) (le i fn_count)))

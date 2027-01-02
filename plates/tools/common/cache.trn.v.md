@@ -71,6 +71,39 @@ bounded `1,024 -> 512` rollover so per-function incremental proof caches stay pe
 
 - Unchecked: `writes live filesystem per-function proof shard index; covered by native CLI incremental cache tests`
 
+### `proof_cache_batch_has(keys_buf: bytes, count: int, hits: buf) -> unit`
+
+Checks `count` packed 64-byte hex proof keys (`keys_buf[i*64..i*64+64]`) against their sharded
+`.terrane/cache/proofs/s<xx>.idx` files (reading each touched shard at most once), setting
+`hits[i] = 1` on cache hit and `0` on miss.
+
+- Given `0 <= count <= 16384 and count * 64 <= len(keys_buf) and count <= len(hits)`
+- Unchecked: `reads live filesystem proof shard indices in batch; covered by native CLI cache integration tests`
+
+### `proof_cache_batch_put(keys_buf: bytes, count: int) -> unit`
+
+Records `count` packed 64-byte hex proof keys into their sharded `.terrane/cache/proofs/s<xx>.idx`
+files, reading and rewriting each touched shard at most once with bounded `1,024 -> 512` rollover.
+
+- Given `0 <= count <= 16384 and count * 64 <= len(keys_buf)`
+- Unchecked: `writes live filesystem proof shard indices in batch; covered by native CLI cache integration tests`
+
+### `fn_proof_cache_batch_get(keys_buf: bytes, count: int, counts_out: buf) -> unit`
+
+Looks up `count` packed 64-byte hex per-function proof keys in `.terrane/cache/proofs/f<xx>.idx`
+(reading each touched shard at most once), storing the cached proved count (`>= 0`) or `-1` in `counts_out[i]`.
+
+- Given `0 <= count <= 4096 and count * 64 <= len(keys_buf) and count <= len(counts_out)`
+- Unchecked: `reads live filesystem per-function proof shard indices in batch; covered by native CLI incremental cache tests`
+
+### `fn_proof_cache_batch_put(keys_buf: bytes, counts: buf, count: int) -> unit`
+
+Records `count` packed `(key_hex, count)` entries into `.terrane/cache/proofs/f<xx>.idx`, reading
+and rewriting each touched shard at most once with bounded `1,024 -> 512` rollover.
+
+- Given `0 <= count <= 4096 and count * 64 <= len(keys_buf) and count <= len(counts)`
+- Unchecked: `writes live filesystem per-function proof shard indices in batch; covered by native CLI incremental cache tests`
+
 ### `cache_touch_and_prune(subdir: bytes, fname: bytes, max_entries: int) -> int`
 
 Appends `fname` to `.terrane/cache/<subdir>/.index` and, whenever entry count exceeds

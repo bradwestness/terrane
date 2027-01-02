@@ -1,5 +1,7 @@
 ; Self-hosted BLAKE3 content-addressed semantic graph engine (`graph_node_hash`, `graph_analyze`).
 (module cli/workspace/graph
+  (use std/alloc/str_map as sm)
+
   (const MAX_BUF i64 67108864)
   (const MAX_NODES i64 1024)
   (const MAX_EDGES i64 8192)
@@ -17,24 +19,6 @@
       (if (gt n 0) (then (copy_bytes out 1 msg 0 n)))
       (ret out)))
 
-  (fn find_node
-    (params (ref req bytes) (val s i64) (val n i64) (ref nmeta buf) (val ncnt i64))
-    (eff)
-    (req (and (ge ncnt 0) (le ncnt MAX_NODES) (ge (len nmeta) (mul MAX_NODES 4))))
-    (ens (and (ge result -1) (lt result ncnt)))
-    (ret i64)
-    (body
-      (let_mut i 0)
-      (while
-        (inv (and (ge i 0) (le i ncnt)))
-        (decreases (sub ncnt i))
-        (lt i ncnt)
-        (let nb (mul i 4))
-        (if (call std/core/cursor::slices_eq req (load nmeta nb) (load nmeta (add nb 1)) req s n)
-          (then (ret i)))
-        (set i (add i 1)))
-      (ret -1)))
-
   (fn graph_node_hash
     (params (ref canonical_fn bytes))
     (eff alloc)
@@ -45,6 +29,48 @@
       (let out (alloc_bytes 16))
       (copy_bytes out 0 full 0 16)
       (ret out)))
+
+  ; Builds reverse CSR adjacency `(rev_off[0..ncnt+1], rev_src[0..res_ecnt])` in O(V+E).
+  ; Because `edges` are ordered by ascending `caller`, each node's reverse-caller list is sorted ascending.
+  (fn build_rev_csr
+    (params (val ncnt i64) (ref edges buf) (val res_ecnt i64) (mut rev_off buf) (mut rev_src buf))
+    (eff alloc)
+    (req (and (ge ncnt 0) (le ncnt MAX_NODES) (ge res_ecnt 0) (le res_ecnt MAX_EDGES)
+              (ge (len edges) (mul MAX_EDGES 2)) (ge (len rev_off) (add MAX_NODES 1)) (ge (len rev_src) MAX_EDGES)))
+    (ret unit)
+    (body
+      (let deg (alloc (add MAX_NODES 1)))
+      (let_mut ei 0)
+      (while (inv (and (ge ei 0) (le ei res_ecnt))) (decreases (sub res_ecnt ei)) (lt ei res_ecnt)
+        (let callee (load edges (add (mul ei 2) 1)))
+        (if (and (ge callee 0) (lt callee ncnt))
+          (then
+            (let d (load deg callee))
+            (if (and (ge d 0) (lt d MAX_EDGES)) (then (store deg callee (add d 1))))))
+        (set ei (add ei 1)))
+      (let cur (alloc (add MAX_NODES 1)))
+      (let_mut acc 0)
+      (let_mut ni 0)
+      (while (inv (and (ge ni 0) (le ni ncnt) (ge acc 0) (le acc MAX_EDGES))) (decreases (sub ncnt ni)) (lt ni ncnt)
+        (store rev_off ni acc)
+        (store cur ni acc)
+        (let d (load deg ni))
+        (if (and (ge d 0) (le d (sub MAX_EDGES acc))) (then (set acc (add acc d))))
+        (set ni (add ni 1)))
+      (store rev_off ncnt acc)
+      (set ei 0)
+      (while (inv (and (ge ei 0) (le ei res_ecnt))) (decreases (sub res_ecnt ei)) (lt ei res_ecnt)
+        (let caller (load edges (mul ei 2)))
+        (let callee (load edges (add (mul ei 2) 1)))
+        (if (and (ge callee 0) (lt callee ncnt))
+          (then
+            (let pos (load cur callee))
+            (if (and (ge pos 0) (lt pos MAX_EDGES))
+              (then
+                (store rev_src pos caller)
+                (store cur callee (add pos 1))))))
+        (set ei (add ei 1)))
+      (ret unit)))
 
   (fn graph_analyze
     (params (ref req_tlv bytes))
@@ -66,6 +92,7 @@
 
       ; Parse nodes into `nmeta` ([name_s, name_n, hash_s, hash_n]) & raw edges ([caller_idx, cs, cn])
       (let nmeta (alloc (mul MAX_NODES 4)))
+      (let node_map (call sm::str_map_new 128))
       (let raw_edges (alloc (mul MAX_EDGES 3)))
       (let_mut ecnt 0)
 
@@ -99,6 +126,9 @@
         (store nmeta (add nb 1) nn)
         (store nmeta (add nb 2) hs)
         (store nmeta (add nb 3) hn)
+        (let nk (subslice_bytes req_tlv ns nn))
+        (if (not (call sm::str_map_contains node_map nk))
+          (then (do (call sm::str_map_insert node_map nk ni))))
         (do (call std/alloc/str_buf::str_buf_push_slice hash_sb req_tlv ns nn))
         (do (call std/alloc/str_buf::str_buf_push_slice hash_sb req_tlv hs hn))
 
@@ -147,7 +177,7 @@
       (let root_hex (alloc_bytes 16))
       (copy_bytes root_hex 0 root_full 0 16)
 
-      ; Resolve raw edges into `(caller_idx, callee_idx)` pairs (only internal edges)
+      ; Resolve raw edges into `(caller_idx, callee_idx)` pairs (only internal edges) in O(E)
       (let edges (alloc (mul MAX_EDGES 2)))
       (let_mut res_ecnt 0)
       (let_mut ei 0)
@@ -157,13 +187,22 @@
         (lt ei ecnt)
         (let eb (mul ei 3))
         (let caller (load raw_edges eb))
-        (let cidx (call find_node req_tlv (load raw_edges (add eb 1)) (load raw_edges (add eb 2)) nmeta ncnt))
-        (if (and (ge cidx 0) (ge caller 0) (lt caller ncnt))
+        (let cs (load raw_edges (add eb 1)))
+        (let cn (load raw_edges (add eb 2)))
+        (let_mut cidx -1)
+        (if (and (ge cs 0) (ge cn 0) (le cs rlen) (le cn (sub rlen cs)))
+          (then (set cidx (call sm::str_map_get_or node_map (subslice_bytes req_tlv cs cn) -1))))
+        (if (and (ge cidx 0) (lt cidx ncnt) (ge caller 0) (lt caller ncnt))
           (then
             (store edges (mul res_ecnt 2) caller)
             (store edges (add (mul res_ecnt 2) 1) cidx)
             (set res_ecnt (add res_ecnt 1))))
         (set ei (add ei 1)))
+
+      ; Build O(V+E) reverse CSR adjacency
+      (let rev_off (alloc (add MAX_NODES 1)))
+      (let rev_src (alloc MAX_EDGES))
+      (do (call build_rev_csr ncnt edges res_ecnt rev_off rev_src))
 
       ; Emit response header: [0, u32-str root_hex, u32 ncnt]
       (let out (call std/alloc/str_buf::str_buf_new 1024))
@@ -172,46 +211,42 @@
       (do (call std/alloc/str_buf::str_buf_push_bytes out root_hex))
       (do (call std/alloc/str_buf::str_buf_push_u32_le out ncnt))
 
-      ; Emit sorted reverse callers for each node (deduping consecutive equal caller indices)
+      ; Emit sorted reverse callers for each node in O(V+E) (deduping consecutive equal caller indices)
       (set ni 0)
       (while
         (inv (and (ge ni 0) (le ni ncnt) (ge (get out count) 0) (le (get out count) (len (get out data)))))
         (decreases (sub ncnt ni))
         (lt ni ncnt)
+        (let r0 (load rev_off ni))
+        (let r1 (load rev_off (add ni 1)))
         (let_mut cnt_c 0)
-        (let_mut prev_c -1)
-        (set ei 0)
-        (while
-          (inv (and (ge ei 0) (le ei res_ecnt) (ge cnt_c 0) (le cnt_c ei)))
-          (decreases (sub res_ecnt ei))
-          (lt ei res_ecnt)
-          (if (eq (load edges (add (mul ei 2) 1)) ni)
-            (then
-              (let c (load edges (mul ei 2)))
+        (if (and (ge r0 0) (le r0 r1) (le r1 MAX_EDGES))
+          (then
+            (let_mut prev_c -1)
+            (let_mut ri r0)
+            (while (inv (and (ge ri r0) (le ri r1) (ge cnt_c 0) (le cnt_c (sub ri r0)))) (decreases (sub r1 ri)) (lt ri r1)
+              (let c (load rev_src ri))
               (if (ne c prev_c)
                 (then
                   (set cnt_c (add cnt_c 1))
-                  (set prev_c c)))))
-          (set ei (add ei 1)))
+                  (set prev_c c)))
+              (set ri (add ri 1)))))
         (do (call std/alloc/str_buf::str_buf_push_u32_le out cnt_c))
-        (set prev_c -1)
-        (set ei 0)
-        (while
-          (inv (and (ge ei 0) (le ei res_ecnt) (ge (get out count) 0) (le (get out count) (len (get out data)))))
-          (decreases (sub res_ecnt ei))
-          (lt ei res_ecnt)
-          (if (eq (load edges (add (mul ei 2) 1)) ni)
-            (then
-              (let c (load edges (mul ei 2)))
+        (if (and (ge r0 0) (le r0 r1) (le r1 MAX_EDGES))
+          (then
+            (let_mut prev_c -1)
+            (let_mut ri r0)
+            (while (inv (and (ge ri r0) (le ri r1) (ge (get out count) 0) (le (get out count) (len (get out data))))) (decreases (sub r1 ri)) (lt ri r1)
+              (let c (load rev_src ri))
               (if (and (ne c prev_c) (ge c 0) (lt c ncnt))
                 (then
                   (let cb (mul c 4))
                   (do (call std/alloc/str_buf::str_buf_push_u32_slice out req_tlv (load nmeta cb) (load nmeta (add cb 1))))
-                  (set prev_c c)))))
-          (set ei (add ei 1)))
+                  (set prev_c c)))
+              (set ri (add ri 1)))))
         (set ni (add ni 1)))
 
-      ; Transitive reverse-caller BFS invalidation from `seeds`
+      ; Transitive reverse-caller BFS invalidation from `seeds` in O(V+E)
       (let visited (alloc MAX_NODES))
       (let queue (alloc MAX_NODES))
       (let_mut qhead 0)
@@ -225,8 +260,10 @@
         (lt si scnt)
         (let ss (load seeds (mul si 2)))
         (let sn (load seeds (add (mul si 2) 1)))
-        (let idx (call find_node req_tlv ss sn nmeta ncnt))
-        (if (ge idx 0)
+        (let_mut idx -1)
+        (if (and (ge ss 0) (ge sn 0) (le ss rlen) (le sn (sub rlen ss)))
+          (then (set idx (call sm::str_map_get_or node_map (subslice_bytes req_tlv ss sn) -1))))
+        (if (and (ge idx 0) (lt idx ncnt))
           (then
             (if (and (eq (load visited idx) 0) (lt qtail MAX_NODES))
               (then
@@ -245,20 +282,21 @@
         (and (lt qhead qtail) (lt steps MAX_NODES))
         (let cur (load queue qhead))
         (set qhead (add qhead 1))
-        (set ei 0)
-        (while
-          (inv (and (ge ei 0) (le ei res_ecnt) (ge qtail qhead) (le qtail MAX_NODES)))
-          (decreases (sub res_ecnt ei))
-          (lt ei res_ecnt)
-          (if (eq (load edges (add (mul ei 2) 1)) cur)
-            (then
-              (let caller (load edges (mul ei 2)))
-              (if (and (ge caller 0) (lt caller ncnt) (eq (load visited caller) 0) (lt qtail MAX_NODES))
-                (then
-                  (store visited caller 1)
-                  (store queue qtail caller)
-                  (set qtail (add qtail 1))))))
-          (set ei (add ei 1)))
+        (if (and (ge cur 0) (lt cur ncnt))
+          (then
+            (let r0 (load rev_off cur))
+            (let r1 (load rev_off (add cur 1)))
+            (if (and (ge r0 0) (le r0 r1) (le r1 MAX_EDGES))
+              (then
+                (let_mut ri r0)
+                (while (inv (and (ge ri r0) (le ri r1) (ge qtail qhead) (le qtail MAX_NODES))) (decreases (sub r1 ri)) (lt ri r1)
+                  (let caller (load rev_src ri))
+                  (if (and (ge caller 0) (lt caller ncnt) (eq (load visited caller) 0) (lt qtail MAX_NODES))
+                    (then
+                      (store visited caller 1)
+                      (store queue qtail caller)
+                      (set qtail (add qtail 1))))
+                  (set ri (add ri 1)))))))
         (set steps (add steps 1)))
 
       ; Emit invalidated names (visited nodes in sorted order + any extra unmatched seeds)
