@@ -1,7 +1,7 @@
 # Language metadata for `the-benchmarker/web-frameworks`.
 # Copy to `terrane/config.yaml` when submitting upstream.
 language:
-  version: '1.1'
+  version: '1.2'
 
   files:
     - "*.trn.v.md"

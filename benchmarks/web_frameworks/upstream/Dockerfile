@@ -1,6 +1,6 @@
 # Mustache-templated language Dockerfile for `the-benchmarker/web-frameworks`.
 # Copy to `terrane/Dockerfile` when submitting upstream.
-FROM ghcr.io/bradwestness/terrane:1.1.0 AS build
+FROM ghcr.io/bradwestness/terrane:1.2.2 AS build
 
 WORKDIR /app
 
