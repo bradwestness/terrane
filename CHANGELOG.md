@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **`ext/postgres/client`:** Kept `wire::encode_bind_text` inside `arena_scope` in `pg_pipeline_add_prepared` (while preserving fail-closed empty-frame rejection on embedded NULs), eliminating per-query heap retention on high-throughput pipelined PostgreSQL workloads (e.g. HttpArena `async-db` / `fortunes`).
+
 ## [1.2.2] - 2027-01-01
 
 ### Changed
