@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.2] - 2027-01-01
+
 ### Changed
 - **Wave 1 Algorithmic Performance Optimizations — Network, QUIC, HTTP/2, HPACK, Weir, Pave, L1 Cache & Browser DOM (`plates/std/http/`, `plates/ext/{quic,http,weir,pave,cache,browser}/`):**
   - **`ext/quic/server`:** Added O(1) 1-RTT & Handshake DCID demux via a per-server secret-masked slot index byte in `scid[0]` (falling back to linear scan only for Initial `orig_dcid` packets) and per-connection `CM_TX_QUEUED` tracking so `flush_conn_tx` and `release_conn` skip empty TX slabs in O(1).
